@@ -1,0 +1,233 @@
+diff --git a/common/process/searcher_windows.go b/common/process/searcher_windows.go
+index f13b440e..6e5bbcd1 100644
+--- a/common/process/searcher_windows.go
++++ b/common/process/searcher_windows.go
+@@ -223,7 +223,11 @@ func getExecPathFromPID(pid uint32) (string, error) {
+ 	r1, _, err := syscall.SyscallN(
+ 		procQueryFullProcessImageNameW.Addr(),
+ 		uintptr(h),
+-		uintptr(1),
++		// dwFlags=0: Win32 path format (C:\...). PROCESS_NAME_NATIVE (1)
++		// returns an NT device path (\Device\HarddiskVolume2\...) that
++		// can never match a process_path rule written as a normal
++		// Windows path.
++		uintptr(0),
+ 		uintptr(unsafe.Pointer(&buf[0])),
+ 		uintptr(unsafe.Pointer(&size)),
+ 	)
+diff --git a/option/dns.go b/option/dns.go
+index 637f2c05..2affbf9e 100644
+--- a/option/dns.go
++++ b/option/dns.go
+@@ -96,6 +96,7 @@ type DefaultDNSRule struct {
+ 	PortRange       Listable[string]       `json:"port_range,omitempty"`
+ 	ProcessName     Listable[string]       `json:"process_name,omitempty"`
+ 	ProcessPath     Listable[string]       `json:"process_path,omitempty"`
++	ProcessPrefix   Listable[string]       `json:"process_path_prefix,omitempty"`
+ 	PackageName     Listable[string]       `json:"package_name,omitempty"`
+ 	User            Listable[string]       `json:"user,omitempty"`
+ 	UserID          Listable[int32]        `json:"user_id,omitempty"`
+diff --git a/option/route.go b/option/route.go
+index 308c4802..37539f38 100644
+--- a/option/route.go
++++ b/option/route.go
+@@ -98,6 +98,7 @@ type DefaultRule struct {
+ 	PortRange       Listable[string] `json:"port_range,omitempty"`
+ 	ProcessName     Listable[string] `json:"process_name,omitempty"`
+ 	ProcessPath     Listable[string] `json:"process_path,omitempty"`
++	ProcessPrefix   Listable[string] `json:"process_path_prefix,omitempty"`
+ 	PackageName     Listable[string] `json:"package_name,omitempty"`
+ 	User            Listable[string] `json:"user,omitempty"`
+ 	UserID          Listable[int32]  `json:"user_id,omitempty"`
+diff --git a/route/router.go b/route/router.go
+index 5534cea0..6c08cbe0 100644
+--- a/route/router.go
++++ b/route/router.go
+@@ -937,11 +937,11 @@ func isGeositeDNSRule(rule option.DefaultDNSRule) bool {
+ }
+ 
+ func isProcessRule(rule option.DefaultRule) bool {
+-	return len(rule.ProcessName) > 0 || len(rule.ProcessPath) > 0 || len(rule.PackageName) > 0 || len(rule.User) > 0 || len(rule.UserID) > 0
++	return len(rule.ProcessName) > 0 || len(rule.ProcessPath) > 0 || len(rule.ProcessPrefix) > 0 || len(rule.PackageName) > 0 || len(rule.User) > 0 || len(rule.UserID) > 0
+ }
+ 
+ func isProcessDNSRule(rule option.DefaultDNSRule) bool {
+-	return len(rule.ProcessName) > 0 || len(rule.ProcessPath) > 0 || len(rule.PackageName) > 0 || len(rule.User) > 0 || len(rule.UserID) > 0
++	return len(rule.ProcessName) > 0 || len(rule.ProcessPath) > 0 || len(rule.ProcessPrefix) > 0 || len(rule.PackageName) > 0 || len(rule.User) > 0 || len(rule.UserID) > 0
+ }
+ 
+ func notPrivateNode(code string) bool {
+diff --git a/route/rule.go b/route/rule.go
+index 6f2f3baa..616015ea 100644
+--- a/route/rule.go
++++ b/route/rule.go
+@@ -179,6 +179,11 @@ func NewDefaultRule(router adapter.Router, logger log.ContextLogger, options opt
+ 		rule.items = append(rule.items, item)
+ 		rule.allItems = append(rule.allItems, item)
+ 	}
++	if len(options.ProcessPrefix) > 0 {
++		item := NewProcessPathPrefixItem(options.ProcessPrefix)
++		rule.items = append(rule.items, item)
++		rule.allItems = append(rule.allItems, item)
++	}
+ 	if len(options.PackageName) > 0 {
+ 		item := NewPackageNameItem(options.PackageName)
+ 		rule.items = append(rule.items, item)
+diff --git a/route/rule_dns.go b/route/rule_dns.go
+index 3bfdb729..3efc9935 100644
+--- a/route/rule_dns.go
++++ b/route/rule_dns.go
+@@ -168,6 +168,11 @@ func NewDefaultDNSRule(router adapter.Router, logger log.ContextLogger, options
+ 		rule.items = append(rule.items, item)
+ 		rule.allItems = append(rule.allItems, item)
+ 	}
++	if len(options.ProcessPrefix) > 0 {
++		item := NewProcessPathPrefixItem(options.ProcessPrefix)
++		rule.items = append(rule.items, item)
++		rule.allItems = append(rule.allItems, item)
++	}
+ 	if len(options.PackageName) > 0 {
+ 		item := NewPackageNameItem(options.PackageName)
+ 		rule.items = append(rule.items, item)
+diff --git a/route/rule_process_name.go b/route/rule_process_name.go
+index ce051666..5a29ea30 100644
+--- a/route/rule_process_name.go
++++ b/route/rule_process_name.go
+@@ -20,7 +20,10 @@ func NewProcessItem(processNameList []string) *ProcessItem {
+ 		processMap: make(map[string]bool),
+ 	}
+ 	for _, processName := range processNameList {
+-		rule.processMap[processName] = true
++		// Process names are matched case-insensitively: on Windows the
++		// executable name's case (Chrome.exe vs chrome.exe) is not
++		// meaningful, and the GUI generates lowercased names.
++		rule.processMap[strings.ToLower(processName)] = true
+ 	}
+ 	return rule
+ }
+@@ -29,7 +32,7 @@ func (r *ProcessItem) Match(metadata *adapter.InboundContext) bool {
+ 	if metadata.ProcessInfo == nil || metadata.ProcessInfo.ProcessPath == "" {
+ 		return false
+ 	}
+-	return r.processMap[filepath.Base(metadata.ProcessInfo.ProcessPath)]
++	return r.processMap[strings.ToLower(filepath.Base(metadata.ProcessInfo.ProcessPath))]
+ }
+ 
+ func (r *ProcessItem) String() string {
+diff --git a/route/rule_process_path.go b/route/rule_process_path.go
+index feae4b27..b9cae41a 100644
+--- a/route/rule_process_path.go
++++ b/route/rule_process_path.go
+@@ -19,7 +19,10 @@ func NewProcessPathItem(processNameList []string) *ProcessPathItem {
+ 		processMap: make(map[string]bool),
+ 	}
+ 	for _, processName := range processNameList {
+-		rule.processMap[processName] = true
++		// Process paths are matched case-insensitively: Windows paths
++		// are case-insensitive, and the GUI generates lowercased paths
++		// while the resolved image path keeps its original case.
++		rule.processMap[strings.ToLower(processName)] = true
+ 	}
+ 	return rule
+ }
+@@ -28,7 +31,7 @@ func (r *ProcessPathItem) Match(metadata *adapter.InboundContext) bool {
+ 	if metadata.ProcessInfo == nil || metadata.ProcessInfo.ProcessPath == "" {
+ 		return false
+ 	}
+-	return r.processMap[metadata.ProcessInfo.ProcessPath]
++	return r.processMap[strings.ToLower(metadata.ProcessInfo.ProcessPath)]
+ }
+ 
+ func (r *ProcessPathItem) String() string {
+@@ -41,3 +44,52 @@ func (r *ProcessPathItem) String() string {
+ 	}
+ 	return description
+ }
++
++// ProcessPathPrefixItem matches any process whose executable path is
++// inside one of the given folders (including subfolders), like Netch
++// folder rules. Prefixes are normalized to lowercase backslash form
++// with a trailing backslash, so "d:\games\" matches
++// "d:\games\sub\game.exe" but not "d:\games2\game.exe".
++var _ RuleItem = (*ProcessPathPrefixItem)(nil)
++
++type ProcessPathPrefixItem struct {
++	prefixes []string
++}
++
++func normalizeProcessPathPrefix(prefix string) string {
++	prefix = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(prefix), "/", `\`))
++	if prefix != "" && !strings.HasSuffix(prefix, `\`) {
++		prefix += `\`
++	}
++	return prefix
++}
++
++func NewProcessPathPrefixItem(prefixList []string) *ProcessPathPrefixItem {
++	rule := &ProcessPathPrefixItem{}
++	for _, prefix := range prefixList {
++		if normalized := normalizeProcessPathPrefix(prefix); normalized != "" {
++			rule.prefixes = append(rule.prefixes, normalized)
++		}
++	}
++	return rule
++}
++
++func (r *ProcessPathPrefixItem) Match(metadata *adapter.InboundContext) bool {
++	if metadata.ProcessInfo == nil || metadata.ProcessInfo.ProcessPath == "" {
++		return false
++	}
++	path := strings.ToLower(strings.ReplaceAll(metadata.ProcessInfo.ProcessPath, "/", `\`))
++	for _, prefix := range r.prefixes {
++		if strings.HasPrefix(path, prefix) {
++			return true
++		}
++	}
++	return false
++}
++
++func (r *ProcessPathPrefixItem) String() string {
++	if len(r.prefixes) == 1 {
++		return "process_path_prefix=" + r.prefixes[0]
++	}
++	return "process_path_prefix=[" + strings.Join(r.prefixes, " ") + "]"
++}
+diff --git a/route/rule_process_prefix_mod6_test.go b/route/rule_process_prefix_mod6_test.go
+new file mode 100644
+index 00000000..17495efc
+--- /dev/null
++++ b/route/rule_process_prefix_mod6_test.go
+@@ -0,0 +1,33 @@
++package route
++
++import (
++	"testing"
++
++	"github.com/sagernet/sing-box/adapter"
++	"github.com/sagernet/sing-box/common/process"
++)
++
++func TestProcessPathPrefixItemMod6(t *testing.T) {
++	item := NewProcessPathPrefixItem([]string{`D:\Games`, `C:/Program Files/Steam/`})
++	cases := []struct {
++		path string
++		want bool
++	}{
++		{`D:\Games\game.exe`, true},
++		{`d:\games\sub\deep\game.exe`, true},
++		{`D:\Games2\game.exe`, false},
++		{`D:\Games`, false},
++		{`C:\Program Files\Steam\steam.exe`, true},
++		{`C:\Program Files\SteamApps\game.exe`, false},
++		{``, false},
++	}
++	for _, c := range cases {
++		md := &adapter.InboundContext{ProcessInfo: &process.Info{ProcessPath: c.path}}
++		if got := item.Match(md); got != c.want {
++			t.Errorf("Match(%q) = %v, want %v", c.path, got, c.want)
++		}
++	}
++	if item.Match(&adapter.InboundContext{}) {
++		t.Error("nil ProcessInfo must not match")
++	}
++}

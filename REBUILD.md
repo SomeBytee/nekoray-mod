@@ -1,0 +1,540 @@
+# Rebuild instructions — Nekoray 2.28-mod7 (mod1 + §8 + §9 + §10 + §11 + §12 + §13)
+
+Everything below is exactly what was used on 2026-12-25 on Ubuntu 24.04
+(x86-64, cross-compiling for Windows x64). The same source also builds
+with the upstream MSVC/Qt flow on Windows; only the cross-compile
+specifics are listed here.
+
+## 1. Source
+
+```bash
+git clone https://github.com/MatsuriDayo/nekoray.git
+cd nekoray
+git checkout 2.28            # commit 0b10200
+git submodule update --init  # 3rdparty/QHotkey, 3rdparty/qjs
+git apply ../nekoray-2.28-mod7.patch
+```
+
+(Or just unzip `nekoray-2.28-mod7-source.zip`, which is the same tree
+with the patch already applied, submodules included.)
+
+## 2. Original Go cores (unchanged code)
+
+Toolchain: Go **1.20.14** (the version era of 2.28; `go.mod` says 1.20).
+
+Sibling repos are pinned by `libs/get_source.sh`. Note: two upstream
+repos have moved since 2023, so fetch the pinned commits by SHA:
+
+```bash
+# in the parent folder of nekoray/
+git clone --no-checkout https://github.com/MatsuriDayo/sing-box-extra.git
+git -C sing-box-extra checkout ae31f9f1f745c88fc9430ad5903116536e88bab4
+for spec in \
+  "sing-box  https://github.com/MatsuriDayo/sing-box.git  6a21c618413c25c026953ce754c0ddfb1187c426" \
+  "sing-dns  https://github.com/SagerNet/sing-dns.git     63790a1843f8255ef4eae2e35e072c37ba8b72d1" \
+  "libneko   https://github.com/MatsuriDayo/libneko.git   9d7e3f3a79d170452e08c2ca926dcd8c4f9ff061" \
+  "v2ray-core https://github.com/MatsuriDayo/v2ray-core.git 8134d3cc23aa6b8e2a056887addf22d7d22bd969"
+do
+  set -- $spec
+  git clone --no-checkout "$2" "$1"
+  git -C "$1" checkout "$3" || { git -C "$1" fetch origin "$3" && git -C "$1" checkout "$3"; }
+done
+```
+
+(MatsuriDayo/sing-dns no longer exists; the pinned commit is fetchable
+from SagerNet/sing-dns. The sing-box pinned commit also needs the
+fetch-by-SHA fallback.)
+
+Then:
+
+```bash
+cd nekoray
+export PATH=/path/to/go1.20/bin:$PATH
+GOOS=windows GOARCH=amd64 bash libs/build_go.sh
+# -> deployment/windows64/{nekoray_core.exe,nekobox_core.exe,updater.exe}
+```
+
+## 3. sshcore (new)
+
+Toolchain: Go **1.23.4**. Only dependency: `golang.org/x/crypto v0.31.0`.
+
+```bash
+cd nekoray/go/cmd/sshcore
+go test ./...    # end-to-end SSH/SOCKS tests
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
+  go build -trimpath -ldflags "-s -w" -o sshcore.exe .
+```
+
+## 4. GUI (Qt5, MinGW cross-compile)
+
+Toolchains used:
+
+- `mingw-w64` from Ubuntu 24.04: GCC **13.0.0**, posix thread model
+  (`x86_64-w64-mingw32-g++-posix`)
+- Host Qt tools 5.15.13 (`qtbase5-dev`, `qttools5-dev-tools`) for
+  moc/uic/rcc/lrelease — the repo's `NKR_CROSS=1` mode points CMake at
+  `/usr/bin/{moc,uic,rcc,lrelease,lupdate}`
+- Target Qt **5.15.2 MinGW 8.1 x64** official archives from
+  `download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt5_5152/`
+  (`qt.qt5.5152.win64_mingw81` qtbase/qtsvg/qttools/qtimageformats),
+  extracted to `toolchain/qt/5.15.2/mingw81_64`
+- Ninja, CMake
+
+C++ deps (versions from `libs/build_deps_all.sh`), built static for
+MinGW into one prefix `deps-built/`:
+
+- zxing-cpp **2.0.0**, yaml-cpp **0.7.0**, protobuf **21.4**
+  (branch `v21.4` of protocolbuffers/protobuf)
+- protobuf needs a host `protoc` of the same version for code
+  generation: build `protoc` natively first, build the MinGW static
+  libprotobuf, install, then replace the installed
+  `deps-built/bin/protoc.exe` **and** `protoc.exe-3.21.4.0` with a
+  small shell wrapper that execs the host protoc (the imported
+  `protobuf::protoc` target points at the versioned name).
+
+Toolchain file (`mingw-toolchain.cmake`):
+
+```cmake
+set(CMAKE_SYSTEM_NAME Windows)
+set(CMAKE_SYSTEM_PROCESSOR x86_64)
+set(CMAKE_C_COMPILER x86_64-w64-mingw32-gcc-posix)
+set(CMAKE_CXX_COMPILER x86_64-w64-mingw32-g++-posix)
+set(CMAKE_RC_COMPILER x86_64-w64-mingw32-windres)
+set(CMAKE_FIND_ROOT_PATH /usr/x86_64-w64-mingw32
+    $ENV{HOME}/workspace/nekoray-mod/toolchain/qt/5.15.2/mingw81_64
+    $ENV{HOME}/workspace/nekoray-mod/deps-built)
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
+```
+
+Configure + build:
+
+```bash
+cmake -S nekoray -B build-gui -GNinja \
+  -DCMAKE_TOOLCHAIN_FILE=$PWD/toolchain/mingw-toolchain.cmake \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DNKR_CROSS=1 \
+  -DNKR_LIBS=$PWD/deps-built \
+  -DCMAKE_PREFIX_PATH="$PWD/toolchain/qt/5.15.2/mingw81_64;$PWD/deps-built"
+cmake --build build-gui -j2
+x86_64-w64-mingw32-strip build-gui/nekoray.exe   # optional, as shipped
+```
+
+## 5. Extra cores (official releases, hash-verified)
+
+- Hysteria **v2.14.1**: `hysteria-windows-amd64.exe` from
+  HyNetworks/hysteria (formerly apernet/hysteria) release `app/v2.14.1`,
+  verified against the release `hashes.txt`, renamed to `hysteria2.exe`.
+  SHA-256 `e7548e893a8af8e50126595795641201433ba820907ba63e8fd931899b39b84a`.
+- Xray-core **v26.12.22**: `xray.exe` from `Xray-windows-64.zip`
+  (XTLS/Xray-core), ZIP verified against the official `.dgst`.
+  `xray.exe` SHA-256 `ae822a90c80378365c4656b6606b3f226d36aa7cd4c1255c37fb8f031fcab3eb`.
+
+## 6. Bundle
+
+Portable folder `nekoray/` containing:
+
+- `nekoray.exe` (step 4), `nekoray_core.exe`, `nekobox_core.exe`,
+  `updater.exe` (step 2), `sshcore.exe` (step 3),
+  `hysteria2.exe`, `xray.exe` (step 5)
+- `geoip.dat`, `geosite.dat`, `geoip.db`, `geosite.db`, `nekoray.png`,
+  `nekobox.png`, `qtbase_zh_CN.qm` — unchanged from the official
+  Nekoray 2.28 Windows ZIP
+  (`nekoray-2.28-2023-05-03-windows64.zip`,
+  SHA-256 `5550ac7aa864bd1b650746abad9a4d61829c6626119fa1ddb3fc0ab49f8b8864`)
+- Qt 5.15.2 MinGW DLLs: `Qt5Core/Gui/Widgets/Network/Svg.dll`,
+  `libEGL.dll`, `libGLESv2.dll`
+- MinGW GCC 13 runtime: `libgcc_s_seh-1.dll`, `libstdc++-6.dll`,
+  `libwinpthread-1.dll`
+- Qt plugins: `platforms/qwindows.dll`, `styles/qwindowsvistastyle.dll`,
+  `imageformats/{qgif,qico,qjpeg,qsvg,qwebp}.dll`,
+  `iconengines/qsvgicon.dll`, `bearer/qgenericbearer.dll`
+
+DLL imports of the GUI and all bundled plugins were checked with
+`x86_64-w64-mingw32-objdump -p`: everything imported is either in the
+bundle or a Windows system DLL.
+
+## 7. Tests
+
+- Link/config harness (real GUI code, headless):
+  see the build command in the header of `test/mod1_harness.cpp`;
+  run with an output folder to also dump the generated external
+  configs. Result: 84/84 checks passed.
+- `xray run -test -c <generated config>` for each generated Xray config.
+- Loopback end-to-end tests with the official Linux builds of the same
+  Hysteria/Xray versions, plus `go test` in `go/cmd/sshcore`.
+- Not tested on real Windows.
+
+## 8. mod2: OpenSSL DLLs for Qt HTTPS (subscription fix)
+
+mod1 missed the OpenSSL DLLs Qt 5.15.2 loads at runtime
+(`libssl-1_1-x64.dll` / `libcrypto-1_1-x64.dll`), so every HTTPS
+subscription fetch failed with "TLS initialization failed" even with
+ignore-TLS on. Qt's own `tools_openssl_x64` (1.1.1) package no longer
+exists on download.qt.io (only OpenSSL 3.x, whose DLL names Qt 5.15.2
+does not load), so mod2 bundles:
+
+- **OpenSSL 1.1.1w** DLLs from Shining Light Productions'
+  `Win64OpenSSL_Light-1_1_1w.exe`
+  (https://slproweb.com/download/Win64OpenSSL_Light-1_1_1w.exe).
+  Installer SHA-256
+  `82fc564efc673be043dac12baefc5f4d3276a7e11b222d0f948a70c7367dd162`,
+  matching the publisher's official hash list
+  (github.com/slproweb/opensslhashes). Extracted with `innoextract`;
+  took `libssl-1_1-x64.dll` (SHA-256 `6ba837ce…f025f72`) and
+  `libcrypto-1_1-x64.dll` (SHA-256 `13071dc7…cdb51`) from `app/bin/`.
+  The installer/DLLs are unsigned; provenance is the publisher hash.
+- **`vcruntime140.dll`** (14.42.34226.3, SHA-256 `36585912…21e153`),
+  the MSVC runtime those OpenSSL DLLs import, taken from the official
+  Python 3.12.8 embeddable ZIP
+  (https://www.python.org/ftp/python/3.12.8/python-3.12.8-embed-amd64.zip);
+  Microsoft Authenticode signature verified with `osslsigncode`.
+
+No code change was needed for CA verification: Qt's Windows OpenSSL
+backend uses the Windows system CA store by default (plus on-demand
+root fetching). Verified under Wine: a Qt probe built with the same
+Qt/MinGW reports `supportsSsl=0` + "TLS initialization failed"
+without the DLLs, and with them `supportsSsl=1`, OpenSSL 1.1.1w,
+125 system CAs, and HTTPS GETs succeed verified and ignore-TLS.
+The mod2 GUI itself is the mod1 GUI rebuilt with only
+`nekoray_version.txt` bumped to `2.28-mod2`; it was also launched
+under Wine/Xvfb and stayed running (created its config folder).
+
+## 9. mod3: WireGuard/AmneziaWG, DNSTT, Slipstream, OpenVPN, allowInsecure
+
+### wgcore (WireGuard/AmneziaWG, new)
+
+Toolchain: Go **1.25** (amneziawg-go/v3 requires it; `GOTOOLCHAIN=auto`
+with Go 1.23.4 fetches it). Engine:
+`github.com/amnezia-vpn/amneziawg-go/v3 v3.1.20261221` (MIT), pinned in
+`go/cmd/wgcore/go.mod` (x/crypto pinned v0.42.0 — do not `go get -u`,
+newer x/crypto drags in Go 1.26).
+
+```bash
+cd nekoray/go/cmd/wgcore
+go vet ./... && go test ./...   # netstack loopback: WG + AWG 2.0/3.1
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
+  go build -trimpath -ldflags "-s -w" -o wgcore.exe .
+# SHA-256 47aaa3073c53ba213401ff53e444683901eba706b014a903e8f16891be70402c
+```
+
+### dnstt-client (built from official source)
+
+```bash
+git clone https://www.bamsoftware.com/git/dnstt.git
+cd dnstt && git checkout v1.20260501.0   # commit 0c5c52a, CC0
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
+  go build -trimpath -ldflags "-s -w" -o dnstt-client.exe ./dnstt-client
+# Go 1.23.4; SHA-256 57393d4b9101961a0f3da6d7f59b01569adf68be61c172ae2f89465ffc9e02fd
+```
+
+### slipstream-client (prebuilt, provenance note)
+
+Upstream `Mygod/slipstream-rust` (Apache-2.0) is archived and its Windows
+build is MSVC-only; there is no official Windows binary and no Rust/MSVC
+toolchain in this build environment. Bundled is the ecosystem prebuilt
+`slipstream-client-windows-amd64.exe` from
+`AliRezaBeigy/slipstream-rust-deploy` release `42e3e75`
+(SHA-256 `63988d9566ad3d7ceead07a5b75bbc9e62ed71a15056afeca9650e432330dbea`),
+renamed to `slipstream-client.exe`. Imports checked with objdump: only
+Windows system DLLs + `vcruntime140.dll` (already bundled since mod2).
+Launches under Wine; `--help` flags match the GUI's generated arguments.
+To rebuild it yourself: clone Mygod/slipstream-rust at `7de506b`, on
+Windows run `. ./scripts/build_picoquic_windows.ps1` then
+`cargo build --release -p slipstream-client`, or replace the exe via
+Basic Settings → Extra Core.
+
+### ovpncore (OpenVPN via sing-box endpoint)
+
+Official sing-box **v1.14.11** Windows amd64 release ZIP from
+SagerNet/sing-box (GPL-3.0), ZIP SHA-256
+`8cccfc8e6c8f1fe5c52095f62140b86c0b507a94b94010db4281b7dec7c27405`;
+bundled only `sing-box.exe` renamed to `ovpncore.exe`
+(SHA-256 `221a7ecb4e3caa723f77976ed4e085d625f54d776d1425492aeef4a90cb814d6`,
+imports only kernel32; `libcronet.dll` is NaiveProxy-only, omitted).
+The GUI translates the profile's `.ovpn` text into a sing-box config
+(socks inbound → `openvpn-client` endpoint, `system:false`).
+
+### xray-legacy (allowInsecure TLS)
+
+Official Xray-core **v26.1.23** Windows 64 ZIP (MPL-2.0), ZIP SHA-256
+`4a5e110939e2ab80f82c5605e92f16b7dc0f62b8e703f8635f81695bcdb9aa26`;
+bundled only `xray.exe` renamed to `xray-legacy.exe`
+(SHA-256 `ad8b3c1d3b71620497d6cb7f2603272bad97f2d38bd9ace381b6c4ddbe098416`).
+v26.1.23 is the newest Xray still supporting `allowInsecure` (removed in
+v26.2.6, verified empirically); the GUI routes only allow-insecure plain
+TLS profiles without a cert pin to it, generating the legacy
+vnext/servers settings format for it.
+
+### mod3 tests
+
+- `test/mod3_harness.cpp` (build command in its header; needs host
+  yaml-cpp 0.7.0 static lib): 87/87 checks. `test/mod1_harness.cpp`:
+  84/84 regression checks.
+- wgcore `go test`: WG/AWG netstack loopback (channel binds; sandbox
+  blocks UDP sockets).
+- OpenVPN TCP loopback with sing-box server+client; self-signed
+  VLESS+XHTTP+TLS loopback through legacy Xray allowInsecure.
+- All bundled Windows cores launch under Wine. DNSTT/Slipstream UDP
+  loopback and real-Windows runs remain to be confirmed by the user.
+
+## 10. mod4: Proxifier sniffing, defaults, speed/real-ping, flags, IP swap
+
+No new cores and no new toolchain: mod4 is GUI-only on top of mod3
+(same Qt 5.15.2 MinGW cross-compile as §4; `nekoray_version.txt` =
+`2.28-mod4`). The bundle is the mod3 bundle with only `nekoray.exe`
+replaced (plus the mod4 README). Real ping uses Windows
+`IcmpSendEcho`/`Icmp6SendEcho2` from `iphlpapi` (already linked since
+upstream) with a TCP-connect fallback; no new DLLs.
+
+New source files:
+
+- `main/ProfileTools.hpp/.cpp` — flag-emoji rich text, DoH-first
+  resolver (8.8.8.8/dns.google/Cloudflare/1.1.1.1 JSON API, system
+  fallback), domain/IP swap + SNI preservation, real ping, speed math.
+- `res/flags/*.png` (252 files, ~140 KiB) + `res/flags/LICENSE.txt` +
+  `res/flags.qrc` — Twemoji regional-indicator flags (jdecked/twemoji,
+  graphics CC-BY 4.0), downloaded 2026-12-25 and renamed unmodified to
+  lowercase ISO codes (`1f1f3-1f1f1.png` -> `nl.png`). Attribution:
+  flag graphics by Twemoji contributors / Twitter, Inc. and other
+  contributors, CC-BY 4.0.
+- `test/mod4_harness.cpp` — build command in its header (host Qt5 +
+  yaml-cpp, `-DNKR_NO_QUICKJS`, moc for GroupUpdater/HTTPRequestHelper,
+  `rcc -name flags res/flags.qrc`).
+
+Changed behavior worth knowing when rebuilding/testing:
+
+- `DataStore` defaults changed (fresh installs only; saved settings
+  win): theme `3` (blacksoft), `sub_insecure`, `skip_cert`,
+  `remember_enable`, `inbound_http_port=2081`, `remote_dns="8.8.8.8"`,
+  `fake_dns`, `sniffing_mode=FOR_DESTINATION`, new persisted
+  `proxifier_compat=true`, `vpn_implementation=1` (System),
+  `vpn_mtu=1500`. First-setup dialog pre-selects V2Ray.
+- `db/ConfigBuilder.cpp`: effective sniffing mode forces
+  FOR_DESTINATION when `proxifier_compat` is on; v2ray SOCKS+HTTP
+  inbounds always carry sniffing destOverride
+  `[fakedns,http,tls,quic]` (HTTP inbound previously missed sniffing
+  when FakeDNS was on but mode was DISABLE); sing-box mixed/TUN sniff +
+  override, plus a new sing-box HTTP inbound on the HTTP port;
+  sing-box `domain_strategy` values translated (`AsIs` -> `""`, etc.,
+  the v2ray names are invalid in sing-box); TUN helper config
+  (`res/vpn/sing-box-vpn.json`) sniff placeholders filled from the same
+  effective mode. Warning logged when sniffing ends up disabled.
+- Profile JSON: beans gain optional `addr_domain` / `addr_ips`;
+  ProxyEntity gains optional `real_ping` / `speed_report` /
+  `speed_time`. Old profiles without them load unchanged.
+
+### mod4 tests
+
+- `test/mod4_harness.cpp`: 72/72 checks (defaults, generated-config
+  sniffing for internal + external AWG in both cores incl. HTTP/TUN
+  inbounds and FakeDNS on/off, flag conversion, DoH parsing, swap/SNI,
+  speed math, real-ping TCP fallback, display string).
+- Regression: `test/mod3_harness.cpp` 87/87 (one check updated: global
+  `skip_cert` now defaults ON, so the harness turns it off to verify
+  per-profile `insecure=0` still selects current Xray),
+  `test/mod1_harness.cpp` 84/84.
+- Sniffing loopback: SOCKS5 connect to a FakeDNS-range IP
+  (198.18.0.5) with an HTTP `Host:` header through a sniffing inbound
+  (same destOverride object the GUI generates) reached a local HTTP
+  target by domain, using the Linux Xray build. The Matsuri v2ray core
+  shares this sniffing design; Proxifier itself was not tested (no
+  Windows/Proxifier here).
+- GUI launched under Wine/Xvfb from a fresh folder: stayed running,
+  first-setup dialog (V2Ray pre-selected). Not tested on real Windows.
+
+## 11. mod5: UI fixes, real-ping revert, app routing, Microsoft services, subscription full-replace
+
+GUI: same Qt 5.15.2 MinGW cross-compile as §4
+(`nekoray_version.txt` = `2.28-mod5`). New source files:
+`main/MsServices.hpp/.cpp` (Microsoft Store/services apply/restore),
+`test/mod5_harness.cpp`, `patches/` (core patches below). Bundle is
+the mod4 bundle with `nekoray.exe`, `nekoray_core.exe` and
+`nekobox_core.exe` replaced (plus the mod5 README).
+
+Real ping (mod4) is fully removed: ProfileTools ping functions,
+ProxyEntity `real_ping` field/JSON key, DisplayTestResult ping part,
+and the per-profile ping step in group tests. Old profile files with
+`real_ping` load unchanged (unknown JSON keys are ignored).
+
+### Core patches (app/process routing)
+
+Pinned V2Ray 5.3.0 has no process routing; pinned sing-box has it but
+case-sensitive with NT device paths. Apply before §2 core build:
+
+```bash
+cd ../v2ray-core && git apply ../nekoray/patches/v2ray-core-process-routing.patch
+cd ../sing-box  && git apply ../nekoray/patches/sing-box-process-case.patch
+```
+
+- `patches/v2ray-core-process-routing.patch` (SHA-256
+  `49a8a025a5e78d90d0938f3035a6d6e3196bdb477a042de5c42ba27fc6e50beb`):
+  `app/router/condition.go` AttributeMatcher resolves
+  `process_name`/`process_path` attrs once per connection from source
+  IP/port/network and caches them (empty on failure, lowercased,
+  backslash path); new `app/router/process_windows.go`
+  (GetExtendedTcp/UdpTable + QueryFullProcessImageNameW dwFlags=0) and
+  `process_other.go` stub; `features/routing/session/context.go`
+  lazily allocates the attributes map. GUI emits attrs rules like
+  `attrs.get("process_name","") in ["chrome.exe"]`. No protobuf change.
+- `patches/sing-box-process-case.patch` (SHA-256
+  `05741c1c5a1ae1703a315880cf94f0618f433115077a617fe5ffedf01265e3a6`):
+  case-insensitive `process_name`/`process_path` matching, and
+  QueryFullProcessImageNameW flag 1 -> 0 so paths are Win32
+  (`c:\...`) not NT device paths.
+- Rebuild cores exactly as §2 (Go 1.20.14, GOOS=windows GOARCH=amd64,
+  `libs/build_go.sh`); mod5 `nekoray_core.exe` SHA-256
+  `37821b5213d0a4221979735546e1103d8fe4f194d0d8e124ebab7740a1607daf`,
+  `nekobox_core.exe` SHA-256
+  `b48389d02381ec0fbe03827c05513e2fc0251df7e81499afb5993d9ede17876e`,
+  `updater.exe` unchanged.
+
+### mod5 tests
+
+- `test/mod5_harness.cpp`: 44/44 (app/MS config rules both cores,
+  MsServices script/parse, subscription full-replace vs local panel
+  incl. duplicates/unchanged/rematch/empty-response, real_ping compat).
+  Build command in its header; run in a scratch dir.
+- Regression: mod4 harness 66/66 (72 - 6 real-ping checks removed),
+  mod3 87/87, mod1 84/84. Note mod3/mod1 harnesses now also need
+  `db/ProfileFilter.cpp sys/ExternalProcess.cpp
+  main/HTTPRequestHelper.cpp main/ProfileTools.cpp main/MsServices.cpp`
+  + moc outputs + flags rcc on the link line (same list as mod5).
+- Patched V2Ray core Linux end-to-end: attrs process rules evaluate,
+  stub lookup fails gracefully, traffic falls through / blocks as
+  configured. Windows process lookup compile-verified only.
+- GUI under Wine/Xvfb (blacksoft, seeded flag profile): toolbar labels
+  inside buttons, single flag rendering, HTTP-only test result.
+  Real Windows / Store / WinHTTP / Proxifier still to confirm.
+
+## 12. mod6: theme UI fix + folder (Netch-style) app routing
+
+GUI: same Qt 5.15.2 MinGW cross-compile as §4
+(`nekoray_version.txt` = `2.28-mod6`). Bundle is the mod5 bundle with
+`nekoray.exe`, `nekoray_core.exe` and `nekobox_core.exe` replaced
+(plus the mod6 README). Do not mix mod6 GUI with mod5 cores.
+
+Theme fix: bundled QSS themes set
+`.QPushButton,.QToolButton{padding:5px;min-height:15px}`; Qt
+stylesheet polish writes that min-height into widgets, wiping
+code-set minimum heights on live theme switch (measured
+67px -> 27px System->blacksoft, -> 0 back). Fix: corrective QSS in
+`res/neko.css` for the six top-bar buttons (appended after every
+theme), extra slack rules in `ui/ThemeManager.cpp` for bundled QSS
+themes only, single `setStyleSheet` per apply, and
+`MainWindow::fixTopBarButtonSizes()` re-applied on
+StyleChange/FontChange with forced relayout.
+
+Folder app routing: same three settings lists; folder entries are
+trailing-slash paths, `folder:`-prefixed paths, or extensionless
+paths, normalized lowercase/backslash/trailing-backslash in
+`db/ConfigBuilder.cpp`. Precedence exact exe path > longer folder >
+shorter folder > exe name, block > direct > proxy per tier.
+V2Ray mode: attrs `process_path.startswith("<folder>")` (no core
+code change; `condition_mod6_test.go` covers it). sing-box mode:
+new `process_path_prefix` route/DNS rule item.
+
+Core patches (apply before §2 core build, replaces mod5 patches):
+
+```bash
+cd ../v2ray-core && git apply ../nekoray/patches/v2ray-core-process-routing.patch
+cd ../sing-box  && git apply ../nekoray/patches/sing-box-process-case.patch
+```
+
+- `patches/v2ray-core-process-routing.patch` (SHA-256
+  `65023f6925cbd413970136fb7cb0508c46c72ac6abe8f4e7979e90fabd00f226`):
+  mod5 patch + `app/router/condition_mod6_test.go` only; core code
+  unchanged from mod5 (binary differs by version string).
+- `patches/sing-box-process-case.patch` (SHA-256
+  `6f6e00721ed0675ebceb11b73346988b38381d184bcb143b5a204807270480d6`):
+  mod5 case/path patch + `process_path_prefix` (option fields in
+  `option/route.go`/`option/dns.go`, `ProcessPathPrefixItem` in
+  `route/rule_process_path.go`, wiring in `route/rule.go`,
+  `route/rule_dns.go`, `route/router.go`) +
+  `route/rule_process_prefix_mod6_test.go`.
+- Rebuild cores exactly as §2 (Go 1.20.14, GOOS=windows
+  GOARCH=amd64, `libs/build_go.sh`); mod6 `nekoray_core.exe`
+  SHA-256 `9af02b2b15e95fcc2bd1fe5d350af917f7da625f7850d4bbedcec251266da1ba`,
+  `nekobox_core.exe` SHA-256
+  `fc496d487b6168195d7125dd93865715e6b6983243834f6dfb61aa7f60e3a1b3`,
+  `updater.exe` unchanged.
+
+### mod6 tests
+
+- `test/mod6_harness.cpp`: 20/20 (folder variants, generated rules
+  both cores, precedence, mod5 compat). Same build command as mod5.
+- Core unit tests above pass (v2ray: run with `-vet=off` + overlay
+  replacing upstream's broken `router_test.go` mock).
+- Regression: mod5 44/44, mod4 66/66, mod3 87/87, mod1 84/84.
+- Wine/Xvfb screenshots: main window System/flatgray/lightblue/
+  blacksoft/Fusion, live System->blacksoft switch via Basic
+  Settings, Basic + Routing dialogs under blacksoft
+  (`tests/mod6-shots/`). Real Windows fonts/process matching still
+  to confirm.
+
+### mod6 crash + button fixes (same build)
+
+Dump analysis: `Qt5Widgets.dll+0x3f816` = `QWidget::adjustSize()`
+on null `this` (read @8), via QTimer -> queued `runOnUiThread`
+lambda from ProxyItem/GroupItem refresh
+(`parent()->adjustSize()` with null parent after item removal
+during subscription update; timer was not lifetime-bound).
+Fixes: context-bound connection in `runOnUiThread`
+(`main/NekoRay_Utils.cpp`), parent null-guards, single-flight
+`GroupUpdater::AsyncUpdate` (atomic), finish callbacks marshaled
+to UI thread. Button: `MainWindow::refreshUpdateSubButton()`
+based on selected tab's group, called on tab change/show_group/
+refresh_groups/refresh_status; click handler uses same group.
+Wine stress: 6 full-replace updates, 26 flag profiles, tab
+switching, no crash; button state per tab verified by screenshot.
+
+## 13. mod7 (app-entry management, group tabs, resizable dialogs)
+
+GUI/config only; cores byte-identical to mod6 (ZIP diff vs mod6:
+only `nekoray.exe` + README change). Rebuild GUI exactly as §4
+after bumping `nekoray_version.txt` to `2.28-mod7` — note CMake
+reads that file at **configure** time (`cmake/nkr.cmake`
+`file(STRINGS ...)`), so re-run the cmake configure step or the
+window title keeps the old version string.
+
+- App entries: `main/AppRoutingEntries.hpp` (header-only model:
+  parse/serialize/dedupe/classify). Same settings keys as
+  mod5/mod6; disabled entry = `#disabled: <entry>` comment line,
+  which config generation already skips (`SplitLinesSkipSharp`),
+  so no ConfigBuilder change and mod5/mod6 downgrade-safe.
+  Dialog: `ui/dialog_manage_routes.{h,cpp}` three checkable
+  `QListWidget`s + input/Add/Browse exe (multi)/Browse folder/
+  Remove selected/Delete key.
+- Group tabs: `ui/mainwindow.{h,cpp}` — `addGroupButton`
+  overlay positioned after last tab (`positionAddGroupButton`,
+  clamped on overflow, repositioned on resize/refresh/theme),
+  `QTabBar::tabBarDoubleClicked` -> `editGroupFromTab(index)`
+  using `tabData` gid; add flow reuses `DialogEditGroup` +
+  `ProfileManager::AddGroup`, selects new tab. Corrective QSS
+  for the "+" in `res/neko.css`.
+- Resizable dialogs: `MakeDialogResizableScrollable()` in
+  `main/GuiUtils.hpp` — moves dialog layout into a `QScrollArea`,
+  pins `QDialogButtonBox` below, compact group boxes
+  (vertical Maximum unless list/text/table inside), stretch-to-top
+  for non-growable vertical layouts, minimum 420x320, default
+  capped 1100x620/screen, size remembered in
+  `config/dialog-sizes.ini`. Applied in Basic/Routing/VPN/Hotkey/
+  Manage Groups/Edit Group/Edit Profile/First Setup constructors.
+  Profile editor `ADJUST_SIZE` no longer calls `adjustSize()`.
+
+### mod7 tests
+
+- `test/mod7_harness.cpp`: 34/34 (migration, disabled marker,
+  roundtrip, dedupe, add/re-enable, remove model, classify,
+  disabled excluded from both cores' generated config,
+  re-enable restores folder rule). Same build command as mod5.
+- Regression: mod6 20/20, mod5 44/44, mod4 66/66, mod3 87/87,
+  mod1 84/84.
+- Wine/Xvfb screenshots (`tests/mod7-shots/`): main blacksoft +
+  System ("+" after tabs), add group via "+" (new tab selected),
+  double-click Khodam tab (its settings + URL), Routing app
+  lists (checkboxes, disabled dimmed, folder icon), Basic +
+  Routing at 700x500 blacksoft/System scrolled top/bottom with
+  OK/Cancel pinned. Real-Windows confirmation still pending.

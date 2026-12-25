@@ -1,0 +1,433 @@
+diff --git a/app/router/condition.go b/app/router/condition.go
+index 58db8745..6011bc4e 100644
+--- a/app/router/condition.go
++++ b/app/router/condition.go
+@@ -276,6 +276,12 @@ func (m *ProtocolMatcher) Apply(ctx routing.Context) bool {
+ 
+ type AttributeMatcher struct {
+ 	program *starlark.Program
++	// needsProcess is true when the expression references the
++	// process_name/process_path attributes, which are not set by any
++	// inbound and must be resolved from the owning process on demand
++	// (see Apply). A substring check is enough: a false positive (the
++	// names appearing inside a string literal) only costs one lookup.
++	needsProcess bool
+ }
+ 
+ func NewAttributeMatcher(code string) (*AttributeMatcher, error) {
+@@ -290,7 +296,8 @@ func NewAttributeMatcher(code string) (*AttributeMatcher, error) {
+ 		return nil, err
+ 	}
+ 	return &AttributeMatcher{
+-		program: p,
++		program:      p,
++		needsProcess: strings.Contains(code, "process_name") || strings.Contains(code, "process_path"),
+ 	}, nil
+ }
+ 
+@@ -315,9 +322,58 @@ func (m *AttributeMatcher) Match(attrs map[string]string) bool {
+ 	return satisfied != nil && bool(satisfied.Truth())
+ }
+ 
++// resolveProcessAttrs resolves the process_name/process_path attributes
++// for a connection from its source IP/port/network. Both values are
++// lowercased and the path uses backslashes, matching the values the GUI
++// generates (e.g. process_name "chrome.exe", process_path
++// "c:\program files\google\chrome\application\chrome.exe"). On any
++// failure both are empty, so process rules simply do not match.
++func resolveProcessAttrs(ctx routing.Context) (name string, path string) {
++	// A lookup failure must never take down routing for the connection.
++	defer func() {
++		if recover() != nil {
++			name, path = "", ""
++		}
++	}()
++
++	port := ctx.GetSourcePort()
++	ips := ctx.GetSourceIPs()
++	if port == 0 || len(ips) == 0 {
++		return "", ""
++	}
++
++	name, path = lookupProcess(ctx.GetNetwork(), ips, port)
++	path = strings.ToLower(strings.ReplaceAll(path, "/", `\`))
++	name = strings.ToLower(name)
++	if len(name) == 0 && len(path) > 0 {
++		if i := strings.LastIndex(path, `\`); i >= 0 {
++			name = path[i+1:]
++		} else {
++			name = path
++		}
++	}
++	return name, path
++}
++
+ // Apply implements Condition.
+ func (m *AttributeMatcher) Apply(ctx routing.Context) bool {
+ 	attributes := ctx.GetAttributes()
++	if m.needsProcess {
++		if _, ok := attributes["process_name"]; !ok {
++			// Resolve once per connection and cache both keys in the
++			// attributes map (empty on failure), so later rules for
++			// the same connection do not repeat the lookup. The map
++			// is the session content's map, shared across rules; it
++			// is only nil when there is no session content at all, in
++			// which case a local map still lets this rule evaluate.
++			name, path := resolveProcessAttrs(ctx)
++			if attributes == nil {
++				attributes = make(map[string]string, 2)
++			}
++			attributes["process_name"] = name
++			attributes["process_path"] = path
++		}
++	}
+ 	if attributes == nil {
+ 		return false
+ 	}
+diff --git a/app/router/condition_mod6_test.go b/app/router/condition_mod6_test.go
+new file mode 100644
+index 00000000..c4854416
+--- /dev/null
++++ b/app/router/condition_mod6_test.go
+@@ -0,0 +1,25 @@
++package router
++
++import "testing"
++
++func TestAttributeMatcherProcessPrefixMod6(t *testing.T) {
++	m, err := NewAttributeMatcher(`attrs.get("process_path","").startswith("d:\\games\\")`)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if !m.needsProcess {
++		t.Fatal("needsProcess must be true")
++	}
++	cases := map[string]bool{
++		`d:\games\game.exe`:        true,
++		`d:\games\sub\game.exe`:    true,
++		`d:\games2\game.exe`:       false,
++		`d:\games`:                 false,
++		``:                         false,
++	}
++	for path, want := range cases {
++		if got := m.Match(map[string]string{"process_path": path}); got != want {
++			t.Errorf("Match(%q) = %v, want %v", path, got, want)
++		}
++	}
++}
+diff --git a/app/router/process_other.go b/app/router/process_other.go
+new file mode 100644
+index 00000000..fe8c1f73
+--- /dev/null
++++ b/app/router/process_other.go
+@@ -0,0 +1,16 @@
++//go:build !windows
++// +build !windows
++
++package router
++
++import (
++	"github.com/v2fly/v2ray-core/v5/common/net"
++)
++
++// lookupProcess is the non-Windows stub: process_name/process_path
++// routing attributes are only resolved on Windows, where the GUI runs.
++// Returning empty strings makes process rules simply not match instead
++// of failing routing on other platforms.
++func lookupProcess(network net.Network, sourceIPs []net.IP, sourcePort net.Port) (string, string) {
++	return "", ""
++}
+diff --git a/app/router/process_windows.go b/app/router/process_windows.go
+new file mode 100644
+index 00000000..b7d56b35
+--- /dev/null
++++ b/app/router/process_windows.go
+@@ -0,0 +1,271 @@
++//go:build windows
++// +build windows
++
++package router
++
++import (
++	"bytes"
++	"syscall"
++	"unsafe"
++
++	"golang.org/x/sys/windows"
++
++	"github.com/v2fly/v2ray-core/v5/common/net"
++)
++
++// Process lookup for process_name/process_path routing attributes.
++//
++// The logic is ported from sing-box's common/process/searcher_windows.go
++// (MatsuriDayo/sing-box 6a21c618): find the PID owning the inbound
++// connection's source IP/port in the extended TCP/UDP table, then resolve
++// the PID to its executable path. Two deliberate differences:
++//
++//   - QueryFullProcessImageNameW is called with dwFlags=0 (Win32 path,
++//     e.g. C:\Program Files\...\chrome.exe) instead of
++//     PROCESS_NAME_NATIVE (1), which would return an NT device path
++//     (\Device\HarddiskVolume2\...) that can never match the
++//     process_path values the GUI generates.
++//   - An exact source-IP match is preferred over the unspecified-address
++//     (0.0.0.0/[::]) UDP fallback, so another process bound to the same
++//     UDP port on all interfaces cannot shadow the real owner.
++//
++// Every failure returns empty strings: process routing must degrade to
++// "no match", never break routing.
++
++var (
++	modiphlpapi                    = windows.NewLazySystemDLL("iphlpapi.dll")
++	procGetExtendedTcpTable        = modiphlpapi.NewProc("GetExtendedTcpTable")
++	procGetExtendedUdpTable        = modiphlpapi.NewProc("GetExtendedUdpTable")
++	modkernel32                    = windows.NewLazySystemDLL("kernel32.dll")
++	procQueryFullProcessImageNameW = modkernel32.NewProc("QueryFullProcessImageNameW")
++)
++
++// lookupProcess returns the (name, path) of the process owning the
++// connection from sourceIPs:sourcePort. name is only set when it cannot
++// be derived from path (the kernel "system" process); the caller derives
++// and lowercases the basename otherwise. Both are empty on failure.
++func lookupProcess(network net.Network, sourceIPs []net.IP, sourcePort net.Port) (string, string) {
++	var networks []net.Network
++	switch network {
++	case net.Network_TCP:
++		networks = []net.Network{net.Network_TCP}
++	case net.Network_UDP:
++		networks = []net.Network{net.Network_UDP}
++	default:
++		// Unknown (e.g. no outbound target yet): TCP is by far the common
++		// case for socks/http inbounds, try it first.
++		networks = []net.Network{net.Network_TCP, net.Network_UDP}
++	}
++
++	for _, nw := range networks {
++		for _, ip := range sourceIPs {
++			pid, found := findProcessID(nw, ip, uint16(sourcePort))
++			if !found {
++				continue
++			}
++			return processNamePathFromPID(pid)
++		}
++	}
++	return "", ""
++}
++
++func findProcessID(network net.Network, ip net.IP, srcPort uint16) (uint32, bool) {
++	family := windows.AF_INET6
++	ipBytes := ip.To16()
++	if ip4 := ip.To4(); ip4 != nil {
++		// Also normalizes IPv4-mapped IPv6 sources (::ffff:127.0.0.1),
++		// whose sockets appear in the IPv4 table.
++		family = windows.AF_INET
++		ipBytes = ip4
++	}
++	if ipBytes == nil {
++		return 0, false
++	}
++
++	const (
++		tcpTableOwnerPidConnections = 4 // TCP_TABLE_OWNER_PID_CONNECTIONS
++		udpTableOwnerPid            = 1 // UDP_TABLE_OWNER_PID
++	)
++
++	var class int
++	var proc *windows.LazyProc
++	isTCP := network == net.Network_TCP
++	if isTCP {
++		proc = procGetExtendedTcpTable
++		class = tcpTableOwnerPidConnections
++	} else {
++		proc = procGetExtendedUdpTable
++		class = udpTableOwnerPid
++	}
++	if err := proc.Find(); err != nil {
++		return 0, false
++	}
++
++	buf := getTransportTable(proc.Addr(), family, class)
++	if buf == nil {
++		return 0, false
++	}
++	layout := processTableLayoutFor(family == windows.AF_INET, isTCP)
++	return searchProcessTable(buf, layout, ipBytes, srcPort, isTCP)
++}
++
++// processTableLayout describes one row of an extended TCP/UDP table:
++// field offsets in bytes, from the MIB_TCPROW_OWNER_PID /
++// MIB_TCP6ROW_OWNER_PID / MIB_UDPROW_OWNER_PID / MIB_UDP6ROW_OWNER_PID
++// structures. tcpState is -1 for UDP rows, which have no state field.
++type processTableLayout struct {
++	itemSize int
++	port     int
++	ip       int
++	ipSize   int
++	pid      int
++	tcpState int
++}
++
++func processTableLayoutFor(isV4, isTCP bool) processTableLayout {
++	switch {
++	case isV4 && isTCP:
++		return processTableLayout{itemSize: 24, port: 8, ip: 4, ipSize: 4, pid: 20, tcpState: 0}
++	case isV4 && !isTCP:
++		return processTableLayout{itemSize: 12, port: 4, ip: 0, ipSize: 4, pid: 8, tcpState: -1}
++	case !isV4 && isTCP:
++		return processTableLayout{itemSize: 56, port: 20, ip: 0, ipSize: 16, pid: 52, tcpState: 48}
++	default: // !isV4 && !isTCP
++		return processTableLayout{itemSize: 28, port: 20, ip: 0, ipSize: 16, pid: 24, tcpState: -1}
++	}
++}
++
++func searchProcessTable(b []byte, layout processTableLayout, ip []byte, port uint16, isTCP bool) (uint32, bool) {
++	if len(b) < 4 || layout.itemSize <= 0 {
++		return 0, false
++	}
++	n := int(readNativeUint32(b[:4]))
++	// Never trust the row count beyond the buffer we actually got.
++	if maxRows := (len(b) - 4) / layout.itemSize; n > maxRows {
++		n = maxRows
++	}
++
++	var fallbackPID uint32
++	fallbackFound := false
++	for i := 0; i < n; i++ {
++		row := b[4+layout.itemSize*i : 4+layout.itemSize*(i+1)]
++
++		if layout.tcpState >= 0 {
++			// MIB_TCP_STATE_ESTAB: only established connections own a
++			// live inbound source port; TIME_WAIT etc. would attribute
++			// the port to a previous, already closed connection.
++			if readNativeUint32(row[layout.tcpState:layout.tcpState+4]) != 5 {
++				continue
++			}
++		}
++
++		// Only the lower 16 bits of dwLocalPort are used, and the port
++		// is stored in network byte order.
++		srcPort := syscall.Ntohs(uint16(readNativeUint32(row[layout.port : layout.port+4])))
++		if srcPort != port {
++			continue
++		}
++
++		rowIP := row[layout.ip : layout.ip+layout.ipSize]
++		if bytes.Equal(rowIP, ip) {
++			return readNativeUint32(row[layout.pid : layout.pid+4]), true
++		}
++		// Windows binds an unbound UDP socket to 0.0.0.0/[::] on first
++		// sendto, so an unspecified local address can still be the
++		// owner; keep it only as a fallback behind an exact match.
++		if !isTCP && !fallbackFound && isUnspecifiedIP(rowIP) {
++			fallbackPID = readNativeUint32(row[layout.pid : layout.pid+4])
++			fallbackFound = true
++		}
++	}
++	return fallbackPID, fallbackFound
++}
++
++func isUnspecifiedIP(ip []byte) bool {
++	for _, c := range ip {
++		if c != 0 {
++			return false
++		}
++	}
++	return len(ip) > 0
++}
++
++func getTransportTable(fn uintptr, family int, class int) []byte {
++	size := uint32(8)
++	buf := make([]byte, size)
++	// The table can grow between the sizing call and the fill call, so
++	// retry a bounded number of times with the reported size.
++	for attempt := 0; attempt < 8; attempt++ {
++		r1, _, _ := syscall.SyscallN(fn,
++			uintptr(unsafe.Pointer(&buf[0])),
++			uintptr(unsafe.Pointer(&size)),
++			0, // bOrder: rows need not be sorted
++			uintptr(family),
++			uintptr(class),
++			0, // reserved
++		)
++		switch r1 {
++		case 0: // NO_ERROR
++			if size >= 4 && size <= uint32(len(buf)) {
++				return buf[:size]
++			}
++			return buf
++		case uintptr(syscall.ERROR_INSUFFICIENT_BUFFER):
++			if size <= uint32(len(buf)) {
++				size = uint32(len(buf)) * 2
++			}
++			if size > 64<<20 {
++				return nil
++			}
++			buf = make([]byte, size)
++		default:
++			return nil
++		}
++	}
++	return nil
++}
++
++func readNativeUint32(b []byte) uint32 {
++	return *(*uint32)(unsafe.Pointer(&b[0]))
++}
++
++func processNamePathFromPID(pid uint32) (string, string) {
++	switch pid {
++	case 0:
++		// System Idle Process: never a routing target.
++		return "", ""
++	case 4:
++		// Windows kernel ("System"): no image path to query.
++		return "system", ""
++	}
++
++	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
++	if err != nil {
++		return "", ""
++	}
++	defer windows.CloseHandle(h)
++
++	if err := procQueryFullProcessImageNameW.Find(); err != nil {
++		return "", ""
++	}
++
++	buf := make([]uint16, 1024)
++	for {
++		size := uint32(len(buf))
++		r1, _, errno := syscall.SyscallN(
++			procQueryFullProcessImageNameW.Addr(),
++			uintptr(h),
++			0, // dwFlags: Win32 path format (C:\...), not native NT path
++			uintptr(unsafe.Pointer(&buf[0])),
++			uintptr(unsafe.Pointer(&size)),
++		)
++		if r1 != 0 {
++			return "", syscall.UTF16ToString(buf[:size])
++		}
++		if errno == syscall.ERROR_INSUFFICIENT_BUFFER && size > uint32(len(buf)) && size <= 2*syscall.MAX_LONG_PATH {
++			buf = make([]uint16, size+1)
++			continue
++		}
++		return "", ""
++	}
++}
+diff --git a/features/routing/session/context.go b/features/routing/session/context.go
+index fdcbe4fe..0dffcc3e 100644
+--- a/features/routing/session/context.go
++++ b/features/routing/session/context.go
+@@ -111,6 +111,12 @@ func (ctx *Context) GetAttributes() map[string]string {
+ 	if ctx.Content == nil {
+ 		return nil
+ 	}
++	// Lazily allocate the map: inbounds create Content without
++	// Attributes, and attribute matchers (process_name/process_path
++	// routing) cache resolved values in this map across rules.
++	if ctx.Content.Attributes == nil {
++		ctx.Content.Attributes = make(map[string]string)
++	}
+ 	return ctx.Content.Attributes
+ }
+ 

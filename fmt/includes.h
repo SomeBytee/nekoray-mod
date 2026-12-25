@@ -1,0 +1,16 @@
+#pragma once
+
+#include "SocksHttpBean.hpp"
+#include "ShadowSocksBean.hpp"
+#include "ChainBean.hpp"
+#include "VMessBean.hpp"
+#include "TrojanVLESSBean.hpp"
+#include "NaiveBean.hpp"
+#include "HysteriaBean.hpp"
+#include "Hysteria2Bean.hpp"
+#include "SSHBean.hpp"
+#include "WireGuardBean.hpp"
+#include "DnsttBean.hpp"
+#include "SlipstreamBean.hpp"
+#include "OpenVpnBean.hpp"
+#include "CustomBean.hpp"

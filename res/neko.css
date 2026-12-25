@@ -1,0 +1,27 @@
+QMessageBox {
+    messagebox-text-interaction-flags: 5;
+}
+
+/* mod6: top-bar icon+text-under-icon buttons must never clip their
+   label. The bundled QSS themes set ".QToolButton{padding:5px;
+   min-height:15px}", and Qt's stylesheet polish writes that
+   min-height into the widget, wiping out the minimum height set in
+   code (measured: 67px -> 27px on live switch to blacksoft, -> 0
+   back on System). This rule is appended after every theme, so the
+   content box is always tall enough for icon (24) + label + spacing
+   with slack for larger Windows font metrics. */
+QToolButton#toolButton_program, QToolButton#toolButton_preferences,
+QToolButton#toolButton_server, QToolButton#toolButton_ads,
+QToolButton#toolButton_document, QToolButton#toolButton_update {
+    padding: 4px 8px;
+    min-height: 56px;
+}
+
+/* mod7: "+" add-group button after the group tabs. Bundled QSS themes
+   pad buttons (padding:5px; min-height:15px), which would clip the
+   "+" in a tab-height box; keep its content box tight. */
+QToolButton#addGroupTabButton {
+    padding: 0px;
+    min-width: 24px;
+    min-height: 0px;
+}
