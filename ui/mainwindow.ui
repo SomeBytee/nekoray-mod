@@ -141,7 +141,7 @@
       <item>
        <widget class="QToolButton" name="toolButton_update">
         <property name="text">
-         <string>Update</string>
+         <string>Update app</string>
         </property>
         <property name="icon">
          <iconset theme="b-system-software-update">

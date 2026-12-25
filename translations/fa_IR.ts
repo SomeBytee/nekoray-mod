@@ -1379,7 +1379,7 @@ This needs to be run NekoBox with administrator privileges.</source>
     </message>
     <message>
         <source>Update</source>
-        <translation>بروزرسانی</translation>
+        <translation type="vanished">بروزرسانی</translation>
     </message>
     <message>
         <source>VPN Mode</source>
@@ -1952,6 +1952,181 @@ End: %2</source>
         <source>Add group</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Update app</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Check for a new Nekoray version on GitHub and update</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Update] Already checking/downloading...</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Update] Checking %1 ...</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Update] Check failed: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Could not check for updates:
+%1
+
+If GitHub is unreachable directly, start a profile and enable &quot;Use proxy for subscription update&quot; in Basic Settings, then try again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Update] Check failed: %1 (HTTP %2)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Could not check for updates:
+%1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Update] Current %1, latest release %2</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>You are up to date.
+Current version: %1
+Latest release: %2</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Release %1 has no windows64 ZIP asset yet (build may still be running). Try again in a few minutes.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Update found: %1 (you have %2)
+Download: %3 (%4 MB)%5
+
+Release notes:
+%6</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>
+(no SHA256SUMS.txt in this release)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>(none)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Download &amp;&amp; install</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Open release page</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Update] %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Downloading %1 ...</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Cannot write to %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Download cancelled.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Download failed: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Cannot save downloaded file to %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Verifying SHA-256...</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>SHA-256 mismatch, update aborted.
+Expected: %1
+Actual: %2</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Update] SHA-256 verified: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Extracting...</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Extraction failed. The downloaded ZIP is kept at:
+%1
+Extract it manually over this folder (keep your config folder).</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The install folder is not writable:
+%1
+
+Run Nekoray as administrator and retry, or extract the downloaded ZIP manually over this folder (keep your config folder):
+%2</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Update %1 is downloaded and verified.
+
+Nekoray will now close, replace its files (your config folder, profiles and settings are kept), and restart as %1.
+
+Continue?</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Update] Install postponed; ZIP kept at %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Cannot write updater script %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Update] Applying %1, restarting...</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Downloading SHA256SUMS.txt...</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Update] %1 not listed in SHA256SUMS.txt; continuing without checksum</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Update] SHA256SUMS.txt download failed; continuing without checksum</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>tunnel did not come up within %1 s (handshake/DNS cold start); connect the profile once and check the log, then retry</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Speed] Waiting for %1 tunnel (handshake)...</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Speed] Tunnel is up after %1 ms, measuring...</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>ProxyItem</name>
@@ -1983,29 +2158,23 @@ End: %2</source>
     </message>
     <message>
         <source>Update</source>
-        <translation>بروزرسانی</translation>
+        <translation type="vanished">بروزرسانی</translation>
     </message>
     <message>
         <source>No update</source>
-        <translation>بدون بروزرسانی جدید</translation>
-    </message>
-    <message>
-        <source>Update found: %1
-Release note:
-%2</source>
-        <translation type="unfinished"></translation>
+        <translation type="vanished">بدون بروزرسانی جدید</translation>
     </message>
     <message>
         <source>Open in browser</source>
-        <translation>در مرور گر باز شود</translation>
+        <translation type="vanished">در مرور گر باز شود</translation>
     </message>
     <message>
         <source>Close</source>
-        <translation>بستن</translation>
+        <translation type="vanished">بستن</translation>
     </message>
     <message>
         <source>Update is ready, restart to install?</source>
-        <translation>به روز رسانی آماده است، برای نصب مجدد راه اندازی شود؟</translation>
+        <translation type="vanished">به روز رسانی آماده است، برای نصب مجدد راه اندازی شود؟</translation>
     </message>
     <message>
         <source>As Subscription</source>

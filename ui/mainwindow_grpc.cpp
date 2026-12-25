@@ -6,6 +6,7 @@
 #include "db/TrafficLooper.hpp"
 #include "rpc/gRPC.h"
 #include "main/ProfileTools.hpp"
+#include "main/TestPolicy.hpp"
 
 #include <QTimer>
 #include <QThread>
@@ -19,6 +20,7 @@
 #include <QNetworkRequest>
 #include <QProgressDialog>
 #include <QElapsedTimer>
+#include <QTcpSocket>
 #include <QDateTime>
 #include <QRegularExpression>
 
@@ -103,16 +105,47 @@ void MainWindow::speedtest_current_group(int mode) {
 
                     //
                     std::list<std::pair<NekoRay::fmt::ExternalBuildResult, QSharedPointer<NekoRay::sys::ExternalProcess>>> exts;
+                    QString testType = profile->type; // mod8, may upgrade for chains
 
                     if (mode == libcore::TestMode::UrlTest || mode == libcore::FullTest) {
                         auto c = NekoRay::BuildConfig(profile, true, false);
-                        // TODO refactor external test
+                        // mod8: cold-start external types (WireGuard/
+                        // AmneziaWG/DNSTT/Slipstream/OpenVPN) establish
+                        // their tunnel on first packet; a single 3 s
+                        // test from cold always failed for them while
+                        // the running profile tested fine. Wait for the
+                        // external SOCKS port, use a longer timeout,
+                        // and retry (below) while the external process
+                        // stays alive so the handshake carries over.
+                        for (const auto &ext: c->exts) {
+                            if (NekoRay::testpolicy::IsSlowColdStartProgram(ext.first.program)) {
+                                testType = "wireguard"; // slow cold-start class
+                            }
+                        }
+                        req.set_timeout(NekoRay::testpolicy::UrlTestTimeoutMs(
+                            testType, !c->exts.empty()));
                         if (!c->exts.empty()) {
                             exts = c->exts;
                             for (const auto &ext: exts) {
                                 ext.second->Start();
                             }
-                            QThread::msleep(500);
+                            // wait until each external SOCKS port
+                            // accepts (max ~5 s), instead of fixed 500 ms
+                            for (const auto &ext: exts) {
+                                if (ext.first.socks_port <= 0) continue;
+                                QElapsedTimer waitTimer;
+                                waitTimer.start();
+                                while (waitTimer.elapsed() < 5000) {
+                                    QTcpSocket probe;
+                                    probe.connectToHost("127.0.0.1",
+                                                        (quint16) ext.first.socks_port);
+                                    if (probe.waitForConnected(200)) {
+                                        probe.disconnectFromHost();
+                                        break;
+                                    }
+                                    QThread::msleep(100);
+                                }
+                            }
                         }
                         //
                         auto config = new libcore::LoadConfigReq;
@@ -128,8 +161,22 @@ void MainWindow::speedtest_current_group(int mode) {
                         req.set_address(profile->bean->DisplayAddress().toStdString());
                     }
 
-                    bool rpcOK;
+                    bool rpcOK = false;
+                    // mod8: retry URL tests for external profiles; the
+                    // first attempt triggers the WireGuard/AmneziaWG
+                    // handshake (5 s retransmit timer) + in-tunnel DNS,
+                    // a later attempt measures the established tunnel.
+                    int attempts = mode == libcore::TestMode::UrlTest
+                                       ? NekoRay::testpolicy::UrlTestAttempts(
+                                             testType, !exts.empty())
+                                       : 1;
                     auto result = defaultClient->Test(&rpcOK, req);
+                    for (int attempt = 2; attempt <= attempts && rpcOK &&
+                                          !result.error().empty();
+                         attempt++) {
+                        QThread::msleep(700);
+                        result = defaultClient->Test(&rpcOK, req);
+                    }
                     for (const auto &ext: exts) {
                         ext.second->Kill();
                     }
@@ -299,71 +346,6 @@ void MainWindow::neko_stop(bool crash) {
     refresh_proxy_list(id);
 }
 
-void MainWindow::CheckUpdate() {
-    // on new thread...
-#ifndef NKR_NO_GRPC
-    bool ok;
-    libcore::UpdateReq request;
-    request.set_action(libcore::UpdateAction::Check);
-    request.set_check_pre_release(NekoRay::dataStore->check_include_pre);
-    auto response = NekoRay::rpc::defaultClient->Update(&ok, request);
-    if (!ok) return;
-
-    auto err = response.error();
-    if (!err.empty()) {
-        runOnUiThread([=] {
-            MessageBoxWarning(QObject::tr("Update"), err.c_str());
-        });
-        return;
-    }
-
-    if (response.release_download_url() == nullptr) {
-        runOnUiThread([=] {
-            MessageBoxInfo(QObject::tr("Update"), QObject::tr("No update"));
-        });
-        return;
-    }
-
-    runOnUiThread([=] {
-        auto allow_updater = !NekoRay::dataStore->flag_use_appdata;
-        auto note_pre_release = response.is_pre_release() ? " (Pre-release)" : "";
-        QMessageBox box(QMessageBox::Question, QObject::tr("Update") + note_pre_release,
-                        QObject::tr("Update found: %1\nRelease note:\n%2").arg(response.assets_name().c_str(), response.release_note().c_str()));
-        //
-        QAbstractButton *btn1 = nullptr;
-        if (allow_updater) {
-            btn1 = box.addButton(QObject::tr("Update"), QMessageBox::AcceptRole);
-        }
-        QAbstractButton *btn2 = box.addButton(QObject::tr("Open in browser"), QMessageBox::AcceptRole);
-        box.addButton(QObject::tr("Close"), QMessageBox::RejectRole);
-        box.exec();
-        //
-        if (btn1 == box.clickedButton() && allow_updater) {
-            // Download Update
-            runOnNewThread([=] {
-                bool ok2;
-                libcore::UpdateReq request2;
-                request2.set_action(libcore::UpdateAction::Download);
-                auto response2 = NekoRay::rpc::defaultClient->Update(&ok2, request2);
-                runOnUiThread([=] {
-                    if (response2.error().empty()) {
-                        auto q = QMessageBox::question(nullptr, QObject::tr("Update"),
-                                                       QObject::tr("Update is ready, restart to install?"));
-                        if (q == QMessageBox::StandardButton::Yes) {
-                            this->exit_reason = 1;
-                            on_menu_exit_triggered();
-                        }
-                    } else {
-                        MessageBoxWarning(QObject::tr("Update"), response2.error().c_str());
-                    }
-                });
-            });
-        } else if (btn2 == box.clickedButton()) {
-            QDesktopServices::openUrl(QUrl(response.release_url().c_str()));
-        }
-    });
-#endif
-}
 
 // mod4: individual download/upload speed test for one profile.
 // Uses the live SOCKS inbound; if the profile is not the running one it
@@ -579,12 +561,64 @@ void MainWindow::speedtest_profile_bandwidth(bool download, bool upload) {
     });
     st->dialog->show();
 
-    // give external cores a moment to come up
-    QTimer::singleShot(st->needSwitch ? 1500 : 0, this, [=] {
+    // mod8: warm the tunnel up before measuring. A just-started
+    // WireGuard/AmneziaWG (or DNSTT/Slipstream/OpenVPN) profile has
+    // no handshake/session yet; the first real request used to be
+    // the download itself and failed during cold start, while the
+    // already-connected profile measured fine. Send lightweight
+    // requests through the same SOCKS inbound until one succeeds
+    // (handshake + in-tunnel DNS done), then measure.
+    if (!st->needSwitch) {
+        (*runPhase)(st->doDownload);
+        return;
+    }
+    auto warmup = QSharedPointer<std::function<void(qint64)>>(
+        new std::function<void(qint64)>());
+    auto warmupStart = QSharedPointer<QElapsedTimer>(new QElapsedTimer());
+    warmupStart->start();
+    const int warmupBudget = NekoRay::testpolicy::WarmupBudgetMs(ent->type);
+    *warmup = [=](qint64 /*unused*/) {
         if (st->cancelled) {
             (*finish)(tr("cancelled by user"));
             return;
         }
-        (*runPhase)(st->doDownload);
-    });
+        if (warmupStart->elapsed() > warmupBudget) {
+            (*finish)(tr("tunnel did not come up within %1 s (handshake/DNS "
+                         "cold start); connect the profile once and check "
+                         "the log, then retry")
+                          .arg(warmupBudget / 1000));
+            return;
+        }
+        st->dialog->setLabelText(
+            tr("[Speed] Waiting for %1 tunnel (handshake)...")
+                .arg(ent->bean->DisplayTypeAndName()));
+        QNetworkRequest req(QUrl(NekoRay::dataStore->test_url));
+        req.setHeader(QNetworkRequest::UserAgentHeader, "Nekoray speed test warmup");
+        req.setRawHeader("Cache-Control", "no-store");
+        auto *reply = st->nam->get(req);
+        st->reply = reply;
+        auto *timeout = new QTimer(reply);
+        timeout->setSingleShot(true);
+        connect(timeout, &QTimer::timeout, reply, &QNetworkReply::abort);
+        timeout->start(5000);
+        connect(reply, &QNetworkReply::finished, this, [=] {
+            auto err = reply->error();
+            reply->readAll();
+            reply->deleteLater();
+            st->reply = nullptr;
+            if (st->cancelled) {
+                (*finish)(tr("cancelled by user"));
+                return;
+            }
+            if (err == QNetworkReply::NoError) {
+                show_log_impl(tr("[Speed] Tunnel is up after %1 ms, measuring...")
+                                  .arg(warmupStart->elapsed()));
+                (*runPhase)(st->doDownload);
+            } else {
+                QTimer::singleShot(500, this, [=] { (*warmup)(0); });
+            }
+        });
+    };
+    // brief settle for the external core process itself, then warm up
+    QTimer::singleShot(800, this, [=] { (*warmup)(0); });
 }

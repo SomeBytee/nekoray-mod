@@ -184,6 +184,7 @@ set(PROJECT_SOURCES
         ui/Icon.cpp
 
         ui/mainwindow_grpc.cpp
+        ui/app_update.cpp
         ui/mainwindow.cpp
         ui/mainwindow.h
         ui/mainwindow.ui

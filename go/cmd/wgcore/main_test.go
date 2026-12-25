@@ -116,6 +116,14 @@ func TestLoopback(t *testing.T) {
 			}
 			defer client.dev.Close()
 
+			// mod8: cold-start warmup must establish the handshake
+			// on its own (this is what URL/speed tests rely on when
+			// the profile was not connected before).
+			if !warmupHandshake(client) {
+				t.Fatal("warmupHandshake did not complete from cold start")
+			}
+			t.Log("warmup handshake OK")
+
 			socksLn, err := net.Listen("tcp", "127.0.0.1:0")
 			if err != nil {
 				t.Fatal(err)

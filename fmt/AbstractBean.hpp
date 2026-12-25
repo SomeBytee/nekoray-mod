@@ -19,6 +19,10 @@ namespace NekoRay::fmt {
         QStringList arguments;
         QString error;
         QString config_export;
+        // mod8: filled in by ConfigBuilder so test paths can wait for
+        // the external core's SOCKS port instead of a fixed sleep.
+        int mapping_port = 0;
+        int socks_port = 0;
     };
 
     class AbstractBean : public JsonStore {

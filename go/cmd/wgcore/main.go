@@ -411,6 +411,51 @@ func (co *core) udpAssociate(ctrl net.Conn) {
 	}
 }
 
+// warmupHandshake initiates the WireGuard handshake immediately at
+// startup instead of waiting for the first SOCKS dial. WireGuard is
+// lazy: nothing is sent until a data packet needs the tunnel, so a
+// cold profile's first test/download had to absorb junk packets
+// (AmneziaWG) + handshake (5 s retransmit timer) + in-tunnel DNS
+// inside a short test budget and failed, while the already-running
+// profile tested fine. Sending one DNS query through the netstack
+// triggers the handshake now; retries cover a lost first initiation.
+// Harmless if the DNS server is outside allowedIPs (packet is
+// dropped by cryptokey routing and warmup just gives up).
+func warmupHandshake(co *core) bool {
+	if len(co.cfg.DNS) == 0 {
+		return false
+	}
+	dnsIP := co.cfg.DNS[0]
+	// minimal DNS query: A example.com, RD set
+	query := []byte{
+		0x6e, 0x6b, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x00,
+		7, 'e', 'x', 'a', 'm', 'p', 'l', 'e', 3, 'c', 'o', 'm', 0,
+		0x00, 0x01, 0x00, 0x01,
+	}
+	deadline := time.Now().Add(25 * time.Second)
+	for time.Now().Before(deadline) {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		conn, err := co.tnet.DialContext(ctx, "udp", net.JoinHostPort(dnsIP, "53"))
+		cancel()
+		if err == nil {
+			conn.SetDeadline(time.Now().Add(3 * time.Second))
+			if _, err = conn.Write(query); err == nil {
+				buf := make([]byte, 512)
+				if _, err = conn.Read(buf); err == nil {
+					conn.Close()
+					log.Printf("wgcore handshake warmup ok (dns %s)", dnsIP)
+					return true
+				}
+			}
+			conn.Close()
+		}
+		time.Sleep(700 * time.Millisecond)
+	}
+	log.Printf("wgcore handshake warmup: no DNS reply via %s (tunnel may still work on first dial)", dnsIP)
+	return false
+}
+
 func main() {
 	cfgPath := flag.String("c", "", "config.json")
 	flag.Parse()
@@ -432,6 +477,7 @@ func main() {
 		log.Fatal(err)
 	}
 	log.Printf("wgcore socks5 on %s mtu=%d awg=%v", cfg.Listen, cfg.MTU, cfg.AWG != nil)
+	go warmupHandshake(co) // mod8: handshake now, not on first test packet
 	go func() {
 		sig := make(chan os.Signal, 1)
 		signal.Notify(sig, os.Interrupt, syscall.SIGTERM)

@@ -1,4 +1,4 @@
-# Nekoray 2.28-mod7 — Windows x64 (portable)
+# Nekoray 2.28-mod8 — Windows x64 (portable)
 
 Our modded build of Nekoray 2.28, kept exactly as the original
 looks and works, with modern protocol support and UI/routing
@@ -6,10 +6,20 @@ improvements added on top. Existing profiles and saved settings
 are preserved. Unsigned exe; SmartScreen may warn.
 
 **Download:** see the [Releases](../../releases) page for the
-Windows ZIP. Extract fresh and copy your old `config` folder over.
+Windows ZIP (`nekoray-2.28-mod8-windows64.zip`, tag `2.28-mod8`).
+Extract fresh and copy your old `config` folder over. Verify the
+ZIP against the release's `SHA256SUMS.txt` (the CI-built ZIP hash
+is published there; it differs from any locally built copy).
 
-- `nekoray-2.28-mod7-windows64.zip`
-  SHA-256 `c7c6258f532199804a643d2d2eea6acdaeffb91cc44b486aa356194fd89f4dea`
+New in mod8:
+- HTTP (URL) test and download/upload speed test now work for
+  WireGuard/AmneziaWG profiles that are **not** connected
+  (cold-start handshake warmup + test retries; same treatment for
+  DNSTT/Slipstream/OpenVPN)
+- **Update app** button in the top bar: checks this repo's latest
+  release, downloads with progress + SHA-256 verification, and
+  replaces the current install in place, keeping your `config`
+  folder, then restarts
 
 ## What's added over stock 2.28
 
@@ -36,9 +46,9 @@ explicitly says `insecure=0`.
   DNS routing on, VPN System/MTU 1500, FakeDNS on,
   remember last profile on (fresh installs)
 - Per-profile download/upload speed test
-- "Update current subscription group" button in the top bar,
-  "+" add-group button next to the tabs, double-click a tab for
-  group settings
+- "Update app" self-update button and "Update current
+  subscription group" button in the top bar, "+" add-group button
+  next to the tabs, double-click a tab for group settings
 - Flag emoji render as real flags in profile names
 - Duplicate a config with its domain replaced by the resolved IP,
   plus a domain/IP swap button in the editor
@@ -47,10 +57,10 @@ explicitly says `insecure=0`.
 
 ## Source
 
-This repository is the mod7 source tree (text files). Binary
+This repository is the mod8 source tree (text files). Binary
 assets (flag/icon PNGs) and the upstream GitHub workflow file are
 carried encoded in
-[`patches/nekoray-2.28-mod7.patch`](patches/nekoray-2.28-mod7.patch),
+[`patches/nekoray-2.28-mod8.patch`](patches/nekoray-2.28-mod8.patch),
 which applies to the pristine upstream 2.28 tree and reproduces
 this source exactly. Build instructions: [`REBUILD.md`](REBUILD.md).
 

@@ -538,3 +538,77 @@ window title keeps the old version string.
   lists (checkboxes, disabled dimmed, folder icon), Basic +
   Routing at 700x500 blacksoft/System scrolled top/bottom with
   OK/Cancel pinned. Real-Windows confirmation still pending.
+
+## 14. mod8 (WG/AWG cold-start tests, Update app button)
+
+GUI + wgcore; all other cores byte-identical to mod7/mod6 (ZIP diff
+vs mod7: `nekoray.exe`, `wgcore.exe`, README). Rebuild GUI as §4
+after bumping `nekoray_version.txt` to `2.28-mod8` and re-running
+cmake configure (version is read at configure time). Rebuild
+wgcore as §9 (`go vet`, `go test`, windows build;
+SHA-256 `1f71a1d1315bb8b640df7df0a163b8986768e9348c1e8b22ddc2d26baf870b29`).
+
+Cold-start test fix. Root cause: WireGuard establishes its tunnel
+lazily on first data packet; the unconnected URL test was a single
+3 s attempt after a fixed 500 ms external-core wait, so AmneziaWG
+junk + handshake (5 s retransmit) + in-tunnel DNS + TCP could not
+fit — while the running profile (handshake done) tested fine. The
+bandwidth test likewise made the 10 MB download the first packet
+after a 1.5 s wait.
+
+- `main/TestPolicy.hpp`: slow cold-start types
+  (wireguard/amneziawg/dnstt/slipstream/openvpn/chain, plus
+  detection by external program name for chains) get URL-test
+  6 s x 3 attempts; other external 4 s x 2; internal unchanged
+  3 s x 1. Bandwidth warmup budget 25 s / 8 s.
+- `fmt/AbstractBean.hpp` + `db/ConfigBuilder.cpp`:
+  `ExternalBuildResult` now carries `mapping_port`/`socks_port`.
+- `ui/mainwindow_grpc.cpp`: URL test waits for each external SOCKS
+  port to accept (<=5 s) instead of `msleep(500)`, retries the
+  Test RPC while the external process stays alive (handshake
+  carries over). Bandwidth test warms up with lightweight GETs of
+  `test_url` through the live SOCKS inbound until one succeeds
+  before measuring, when it had to start the profile temporarily.
+- `go/cmd/wgcore/main.go`: `warmupHandshake` goroutine at startup
+  sends one in-tunnel DNS query (retries ~25 s) so the handshake
+  starts immediately, not on first SOCKS dial. Harmless if the DNS
+  server is outside allowedIPs.
+
+Update app button: top-bar `toolButton_update` relabelled
+"Update app" (`ui/mainwindow.ui` + `ui/mainwindow.cpp`), old
+upstream-core `CheckUpdate` removed from `ui/mainwindow_grpc.cpp`,
+new flow in `ui/app_update.cpp` (added to `CMakeLists.txt`),
+pure helpers in `main/AppUpdate.hpp` (version compare numeric per
+component, release JSON parse, asset selection exact
+`nekoray-<tag>-windows64.zip` -> `*windows64.zip` -> largest zip,
+SHA256SUMS parse, https GitHub-host URL allowlist, updater .bat
+generation). Flow: GET
+`api.github.com/repos/SomeBytee/nekoray-mod/releases/latest`
+(UA `Nekoray-<version>`, proxy/TLS follow subscription settings),
+confirm dialog with notes+size, download to `.update/` with
+progress/cancel, SHA-256 verify when `SHA256SUMS.txt` exists
+(mismatch aborts), extract via `tar.exe` (fallback PowerShell
+`Expand-Archive`) to `.update/staging`, writability probe,
+confirm, write `.update/apply-update.bat` (waits for
+nekoray/nekoray_core/nekobox_core exit <=120 s, backs up
+`nekoray.exe.bak`, `robocopy /E` without `/PURGE`, `/XD config
+.update`, relaunches, logs `.update/update.log`), launch it and
+exit via `on_menu_exit_triggered()` (normal cleanup: profile,
+System Proxy, VPN, MS-services, core daemon). No startup
+auto-check.
+
+### mod8 tests
+
+- `test/mod8_harness.cpp`: 40/40 (cold-start policy, AWG test
+  config ext ports, version compare incl. mod10>mod9, release
+  fixture parse/asset/checksum selection, rate-limit error, URL
+  allowlist, SHA256SUMS parse, updater script contents). Same
+  build command as mod5.
+- wgcore `go test`: plain WG + AWG 2.0/3.1 loopback incl. new
+  cold-start `warmupHandshake` assertion (channel binds; sandbox
+  blocks real UDP).
+- Regression: mod7 34/34, mod6 20/20, mod5 44/44, mod4 66/66,
+  mod3 87/87, mod1 84/84.
+- Wine/Xvfb screenshot of top bar (blacksoft + System) with the
+  "Update app" button. Real-Windows WG/AWG unconnected tests and
+  the self-update replace/restart still need user confirmation.

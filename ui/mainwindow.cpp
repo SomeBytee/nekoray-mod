@@ -137,7 +137,14 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWi
     ui->menubar->setVisible(false);
     connect(ui->toolButton_document, &QToolButton::clicked, this, [=] { QDesktopServices::openUrl(QUrl("https://matsuridayo.github.io/")); });
     connect(ui->toolButton_ads, &QToolButton::clicked, this, [=] { QDesktopServices::openUrl(QUrl("https://matsuricom.github.io/")); });
-    connect(ui->toolButton_update, &QToolButton::clicked, this, [=] { runOnNewThread([=] { CheckUpdate(); }); });
+    // mod8: top "Update app" button checks the user's own GitHub
+    // repo (SomeBytee/nekoray-mod) and self-updates; see
+    // ui/app_update.cpp. (Previously this called the upstream
+    // core updater.)
+    ui->toolButton_update->setText(tr("Update app"));
+    ui->toolButton_update->setToolTip(
+        tr("Check for a new Nekoray version on GitHub and update"));
+    connect(ui->toolButton_update, &QToolButton::clicked, this, [=] { CheckUpdate(); });
 
     // Setup log UI
     ui->splitter->restoreState(DecodeB64IfValid(NekoRay::dataStore->splitter_state));

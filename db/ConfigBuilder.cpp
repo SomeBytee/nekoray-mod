@@ -769,7 +769,9 @@ namespace NekoRay {
             QJsonObject outbound;
 
             if (thisExternalStat > 0) {
-                const auto extR = ent->bean->BuildExternal(ext_mapping_port, ext_socks_port, thisExternalStat);
+                auto extR = ent->bean->BuildExternal(ext_mapping_port, ext_socks_port, thisExternalStat);
+                extR.mapping_port = ext_mapping_port; // mod8
+                extR.socks_port = ext_socks_port;     // mod8
                 if (extR.program.isEmpty()) {
                     status->result->error = QObject::tr("Core not found: %1").arg(ent->bean->DisplayType());
                     return {};
