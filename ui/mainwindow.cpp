@@ -387,6 +387,12 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWi
     updateSubButton->setToolTip(tr("Update the current group's subscription"));
     ui->horizontalLayout_2->insertWidget(ui->horizontalLayout_2->count() - 2, updateSubButton);
     connect(updateSubButton, &QPushButton::clicked, this, [=] { on_menu_update_subscription_triggered(); });
+    // mod10: App selection (App Mode) next to Update subscription /
+    // VPN mode / System Proxy.
+    appModeButton = new QPushButton(tr("App selection"), this);
+    ui->horizontalLayout_2->insertWidget(ui->horizontalLayout_2->count() - 2, appModeButton);
+    connect(appModeButton, &QPushButton::clicked, this, [=] { openAppModeDialog(); });
+    refreshAppModeButton();
     // mod5: Microsoft Store & services sub-option, directly below
     // System Proxy; visible only while System Proxy is checked,
     // checked by default, uncheckable. Applying needs admin (UAC):
@@ -763,6 +769,7 @@ void MainWindow::on_commitDataRequest() {
 }
 
 void MainWindow::on_menu_exit_triggered() {
+    stopAppMode(); // mod10: clean App Mode shutdown on any exit path
     // mod5: neko_set_spmode_system_proxy(false) also restores the
     // Microsoft WinHTTP/loopback state; call Restore directly too in
     // case system proxy was already off but state was left applied.
@@ -2049,6 +2056,10 @@ void MainWindow::fixTopBarButtonSizes() {
     if (updateSubButton != nullptr) {
         updateSubButton->setMinimumHeight(updateSubButton->fontMetrics().height() + 20);
         updateSubButton->updateGeometry();
+    }
+    if (appModeButton != nullptr) {
+        appModeButton->setMinimumHeight(appModeButton->fontMetrics().height() + 20);
+        appModeButton->updateGeometry();
     }
     for (auto *c: {ui->checkBox_VPN, ui->checkBox_SystemProxy, checkBox_MsServices}) {
         if (c == nullptr) continue;

@@ -155,6 +155,17 @@ private:
     void updateSubscriptionForGroup(int gid); // mod9: shared by button + tab menu
     void refreshUpdateSubButton(); // mod6: track selected tab group
     QCheckBox *checkBox_MsServices = nullptr; // mod5
+    // mod10: App Mode (per-app full tunnel)
+    QPushButton *appModeButton = nullptr;
+    bool appModeRunning = false;
+    bool appModeStarting = false;
+    int appModeProfileId = -1919;
+    QString appModeStatusText;
+    void openAppModeDialog();
+    bool startAppMode(QString *errorOut = nullptr);
+    void stopAppMode(bool logIt = true);
+    void refreshAppModeButton();
+    friend class DialogAppMode;
     QSystemTrayIcon *tray;
     QShortcut *shortcut_ctrl_f = new QShortcut(QKeySequence("Ctrl+F"), this);
     QShortcut *shortcut_esc = new QShortcut(QKeySequence("Esc"), this);

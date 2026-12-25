@@ -1,4 +1,4 @@
-# Nekoray 2.28-mod9 — Windows x64 (portable)
+# Nekoray 2.28-mod10 — Windows x64 (portable)
 
 Our modded build of Nekoray 2.28, kept exactly as the original
 looks and works, with modern protocol support and UI/routing
@@ -6,10 +6,17 @@ improvements added on top. Existing profiles and saved settings
 are preserved. Unsigned exe; SmartScreen may warn.
 
 **Download:** see the [Releases](../../releases) page for the
-Windows ZIP (`nekoray-2.28-mod9-windows64.zip`, tag `2.28-mod9`).
+Windows ZIP (`nekoray-2.28-mod10-windows64.zip`, tag `2.28-mod10`).
 Extract fresh and copy your old `config` folder over. Verify the
 ZIP against the release's `SHA256SUMS.txt` (the CI-built ZIP hash
 is published there; it differs from any locally built copy).
+
+New in mod10:
+- **App selection (App Mode)**: per-app full tunnel like Netch
+  Process Mode — only listed apps/folders (TCP, UDP and DNS) go
+  through a chosen existing config, alongside System Proxy / VPN
+  mode / main connection; no TUN adapter, no route changes
+  (WinDivert capture driver, admin approval on Start)
 
 New in mod9:
 - Right-click a group tab: **Open subscription link in browser**,

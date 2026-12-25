@@ -185,6 +185,9 @@ set(PROJECT_SOURCES
 
         ui/mainwindow_grpc.cpp
         ui/app_update.cpp
+        ui/app_mode.cpp
+        ui/dialog_app_mode.cpp
+        ui/dialog_app_mode.h
         ui/mainwindow.cpp
         ui/mainwindow.h
         ui/mainwindow.ui

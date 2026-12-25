@@ -1,0 +1,643 @@
+//go:build windows
+
+package main
+
+import (
+	"encoding/binary"
+	"fmt"
+	"net"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+	"unsafe"
+)
+
+// WinDivert 2.2.2 via dynamic loading (no cgo). DLL + WinDivert64.sys
+// must sit beside appcore.exe (parent packaging bundles them).
+
+const (
+	wdLayerNetwork     = 0
+	wdLayerSocket      = 3
+	wdFlagSniff        = 0x0001
+	wdParamQueueLength = 0
+	wdParamQueueTime   = 1
+	wdParamQueueSize   = 2
+	wdShutdownBoth     = 0x3
+	invalidHandle      = ^uintptr(0)
+)
+
+type wdAddr [80]byte // WINDIVERT_ADDRESS
+
+func (a *wdAddr) flags() uint32 { return binary.LittleEndian.Uint32(a[8:12]) }
+func (a *wdAddr) setFlags(f uint32) {
+	binary.LittleEndian.PutUint32(a[8:12], f)
+}
+func (a *wdAddr) outbound() bool { return a.flags()&(1<<17) != 0 }
+func (a *wdAddr) loopback() bool { return a.flags()&(1<<18) != 0 }
+func (a *wdAddr) event() uint8   { return uint8(a.flags() >> 8) }
+func (a *wdAddr) setOutbound(v bool) {
+	f := a.flags()
+	if v {
+		f |= 1 << 17
+	} else {
+		f &^= 1 << 17
+	}
+	a.setFlags(f)
+}
+func (a *wdAddr) setLoopback(v bool) {
+	f := a.flags()
+	if v {
+		f |= 1 << 18
+	} else {
+		f &^= 1 << 18
+	}
+	a.setFlags(f)
+}
+func (a *wdAddr) markChecksumsValid() {
+	a.setFlags(a.flags() | (1 << 21) | (1 << 22) | (1 << 23))
+}
+func (a *wdAddr) setIfIdx(idx uint32) {
+	binary.LittleEndian.PutUint32(a[16:20], idx)
+	binary.LittleEndian.PutUint32(a[20:24], 0)
+}
+
+// SOCKET-layer data (offset 16): EndpointId, ParentEndpointId,
+// ProcessId@32, LocalAddr[4]@36, RemoteAddr[4]@52, LocalPort@68,
+// RemotePort@70, Protocol@72. Ports are host byte order.
+func (a *wdAddr) socketPID() uint32 { return binary.LittleEndian.Uint32(a[32:36]) }
+func (a *wdAddr) socketLocalPort() uint16 {
+	return binary.LittleEndian.Uint16(a[68:70])
+}
+func (a *wdAddr) socketProto() uint8 { return a[72] }
+func (a *wdAddr) ipv6() bool         { return a.flags()&(1<<20) != 0 }
+
+type winDivert struct {
+	dll      *syscall.LazyDLL
+	open     *syscall.LazyProc
+	recv     *syscall.LazyProc
+	send     *syscall.LazyProc
+	closeP   *syscall.LazyProc
+	shutdown *syscall.LazyProc
+	setParam *syscall.LazyProc
+}
+
+func loadWinDivert(dir string) (*winDivert, int, error) {
+	dllPath := filepath.Join(dir, "WinDivert.dll")
+	sysPath := filepath.Join(dir, "WinDivert64.sys")
+	for _, p := range []string{dllPath, sysPath} {
+		if _, err := os.Stat(p); err != nil {
+			return nil, 3, fmt.Errorf("%s missing beside appcore.exe (expected in %s); reinstall/repair the Nekoray bundle", filepath.Base(p), dir)
+		}
+	}
+	dll := syscall.NewLazyDLL(dllPath)
+	w := &winDivert{
+		dll:  dll,
+		open: dll.NewProc("WinDivertOpen"), recv: dll.NewProc("WinDivertRecv"),
+		send: dll.NewProc("WinDivertSend"), closeP: dll.NewProc("WinDivertClose"),
+		shutdown: dll.NewProc("WinDivertShutdown"), setParam: dll.NewProc("WinDivertSetParam"),
+	}
+	if err := dll.Load(); err != nil {
+		return nil, 3, fmt.Errorf("load WinDivert.dll: %w", err)
+	}
+	return w, 0, nil
+}
+
+func (w *winDivert) Open(filter string, layer int32, priority int16, flags uint64) (uintptr, error) {
+	fp, err := syscall.BytePtrFromString(filter)
+	if err != nil {
+		return invalidHandle, err
+	}
+	h, _, errno := w.open.Call(uintptr(unsafe.Pointer(fp)), uintptr(layer),
+		uintptr(priority), uintptr(flags))
+	if h == invalidHandle {
+		return h, errno
+	}
+	return h, nil
+}
+
+func (w *winDivert) Recv(h uintptr, buf []byte, addr *wdAddr) (int, error) {
+	var n uint32
+	r, _, errno := w.recv.Call(h, uintptr(unsafe.Pointer(&buf[0])),
+		uintptr(len(buf)), uintptr(unsafe.Pointer(&n)), uintptr(unsafe.Pointer(addr)))
+	if r == 0 {
+		return 0, errno
+	}
+	return int(n), nil
+}
+
+func (w *winDivert) Send(h uintptr, buf []byte, addr *wdAddr) error {
+	var n uint32
+	r, _, errno := w.send.Call(h, uintptr(unsafe.Pointer(&buf[0])),
+		uintptr(len(buf)), uintptr(unsafe.Pointer(&n)), uintptr(unsafe.Pointer(addr)))
+	if r == 0 {
+		return errno
+	}
+	return nil
+}
+
+func (w *winDivert) Close(h uintptr) {
+	if h != invalidHandle {
+		w.closeP.Call(h)
+	}
+}
+
+func (w *winDivert) Shutdown(h uintptr) {
+	if h != invalidHandle {
+		w.shutdown.Call(h, wdShutdownBoth)
+	}
+}
+
+func (w *winDivert) SetParam(h uintptr, param int32, value uint64) {
+	w.setParam.Call(h, uintptr(param), uintptr(value))
+}
+
+func isAdmin() bool {
+	shell32 := syscall.NewLazyDLL("shell32.dll")
+	r, _, _ := shell32.NewProc("IsUserAnAdmin").Call()
+	return r != 0
+}
+
+// bfeRunning: (known, running). Only a definitive "stopped" is fatal.
+func bfeRunning() (bool, bool) {
+	advapi := syscall.NewLazyDLL("advapi32.dll")
+	scm, _, _ := advapi.NewProc("OpenSCManagerW").Call(0, 0, 0x0001) // SC_MANAGER_CONNECT
+	if scm == 0 {
+		return false, false
+	}
+	defer advapi.NewProc("CloseServiceHandle").Call(scm)
+	name, _ := syscall.UTF16PtrFromString("BFE")
+	svc, _, _ := advapi.NewProc("OpenServiceW").Call(scm, uintptr(unsafe.Pointer(name)), 0x0004) // SERVICE_QUERY_STATUS
+	if svc == 0 {
+		return false, false
+	}
+	defer advapi.NewProc("CloseServiceHandle").Call(svc)
+	var status [7]uint32 // SERVICE_STATUS; dwCurrentState is [1]
+	r, _, _ := advapi.NewProc("QueryServiceStatus").Call(svc, uintptr(unsafe.Pointer(&status[0])))
+	if r == 0 {
+		return false, false
+	}
+	return true, status[1] == 4 // SERVICE_RUNNING
+}
+
+func processAlive(pid int) bool {
+	kernel32 := syscall.NewLazyDLL("kernel32.dll")
+	h, _, errno := kernel32.NewProc("OpenProcess").Call(0x1000, 0, uintptr(pid)) // QUERY_LIMITED_INFORMATION
+	if h == 0 {
+		// Access denied means it exists; invalid parameter means it doesn't.
+		return errno == syscall.Errno(5)
+	}
+	defer kernel32.NewProc("CloseHandle").Call(h)
+	var code uint32
+	r, _, _ := kernel32.NewProc("GetExitCodeProcess").Call(h, uintptr(unsafe.Pointer(&code)))
+	if r == 0 {
+		return true
+	}
+	return code == 259 // STILL_ACTIVE
+}
+
+func processImagePath(pid int) string {
+	kernel32 := syscall.NewLazyDLL("kernel32.dll")
+	h, _, _ := kernel32.NewProc("OpenProcess").Call(0x1000, 0, uintptr(pid))
+	if h == 0 {
+		return ""
+	}
+	defer kernel32.NewProc("CloseHandle").Call(h)
+	buf := make([]uint16, 1024)
+	size := uint32(len(buf))
+	r, _, _ := kernel32.NewProc("QueryFullProcessImageNameW").Call(h, 0,
+		uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size)))
+	if r == 0 {
+		return ""
+	}
+	return syscall.UTF16ToString(buf[:size])
+}
+
+// ---- process attribution ----
+
+type sockKey struct {
+	proto uint8
+	is6   bool
+	port  uint16
+}
+
+type attributor struct {
+	mu       sync.Mutex
+	sockets  map[sockKey]sockEntry
+	exeCache map[int]exeEntry
+	tables   map[tableKey]tableEntry
+	lg       *logger
+}
+type sockEntry struct {
+	pid  int
+	seen time.Time
+}
+type exeEntry struct {
+	path string
+	exp  time.Time
+}
+type tableKey struct {
+	proto uint8
+	is6   bool
+}
+type tableEntry struct {
+	rows []ownerRow
+	at   time.Time
+}
+type ownerRow struct {
+	localPort  uint16
+	remoteAddr netip.Addr
+	remotePort uint16
+	pid        int
+}
+
+func newAttributor(lg *logger) *attributor {
+	return &attributor{
+		sockets: map[sockKey]sockEntry{}, exeCache: map[int]exeEntry{},
+		tables: map[tableKey]tableEntry{}, lg: lg,
+	}
+}
+
+func (a *attributor) socketEvent(event uint8, proto uint8, is6 bool, localPort uint16, pid uint32) {
+	if proto != protoTCP && proto != protoUDP {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	k := sockKey{proto, is6, localPort}
+	switch event {
+	case 3, 4: // bind, connect
+		if localPort != 0 && pid != 0 {
+			a.sockets[k] = sockEntry{int(pid), time.Now()}
+		}
+	case 7: // close
+		if e, ok := a.sockets[k]; ok && e.pid == int(pid) {
+			delete(a.sockets, k)
+		}
+	}
+	if len(a.sockets) > 50000 {
+		a.sockets = map[sockKey]sockEntry{}
+	}
+}
+
+func (a *attributor) exePath(pid int) string {
+	a.mu.Lock()
+	if e, ok := a.exeCache[pid]; ok && time.Now().Before(e.exp) {
+		a.mu.Unlock()
+		return e.path
+	}
+	a.mu.Unlock()
+	p := processImagePath(pid)
+	a.mu.Lock()
+	a.exeCache[pid] = exeEntry{p, time.Now().Add(60 * time.Second)}
+	a.mu.Unlock()
+	return p
+}
+
+// ownerPids via iphlpapi GetExtendedTcp/UdpTable (OWNER_PID), cached 200ms.
+func (a *attributor) ownerPids(proto uint8, is6 bool, localPort uint16,
+	dst netip.Addr, dstPort uint16) []int {
+	a.mu.Lock()
+	tk := tableKey{proto, is6}
+	ent, ok := a.tables[tk]
+	a.mu.Unlock()
+	if !ok || time.Since(ent.at) > 200*time.Millisecond {
+		rows := queryOwnerTable(proto, is6)
+		ent = tableEntry{rows, time.Now()}
+		a.mu.Lock()
+		a.tables[tk] = ent
+		a.mu.Unlock()
+	}
+	var exact, any []int
+	seen := map[int]bool{}
+	for _, r := range ent.rows {
+		if r.localPort != localPort || r.pid == 0 {
+			continue
+		}
+		if proto == protoTCP && r.remotePort == dstPort && r.remoteAddr.Unmap() == dst.Unmap() {
+			if !seen[r.pid] {
+				exact = append(exact, r.pid)
+				seen[r.pid] = true
+			}
+		} else if !seen[r.pid] {
+			any = append(any, r.pid)
+			seen[r.pid] = true
+		}
+	}
+	if len(exact) > 0 {
+		return exact
+	}
+	return any
+}
+
+func queryOwnerTable(proto uint8, is6 bool) []ownerRow {
+	iphlp := syscall.NewLazyDLL("iphlpapi.dll")
+	var proc *syscall.LazyProc
+	var class uint32
+	af := uint32(2) // AF_INET
+	if is6 {
+		af = 23 // AF_INET6
+	}
+	if proto == protoTCP {
+		proc = iphlp.NewProc("GetExtendedTcpTable")
+		class = 5 // TCP_TABLE_OWNER_PID_ALL
+	} else {
+		proc = iphlp.NewProc("GetExtendedUdpTable")
+		class = 1 // UDP_TABLE_OWNER_PID
+	}
+	var size uint32
+	proc.Call(0, uintptr(unsafe.Pointer(&size)), 0, uintptr(af), uintptr(class), 0)
+	if size == 0 {
+		return nil
+	}
+	buf := make([]byte, size)
+	r, _, _ := proc.Call(uintptr(unsafe.Pointer(&buf[0])),
+		uintptr(unsafe.Pointer(&size)), 0, uintptr(af), uintptr(class), 0)
+	if r != 0 { // ERROR_SUCCESS = 0; may need bigger buffer once
+		buf = make([]byte, size)
+		r, _, _ = proc.Call(uintptr(unsafe.Pointer(&buf[0])),
+			uintptr(unsafe.Pointer(&size)), 0, uintptr(af), uintptr(class), 0)
+		if r != 0 {
+			return nil
+		}
+	}
+	if len(buf) < 4 {
+		return nil
+	}
+	num := int(binary.LittleEndian.Uint32(buf[0:4]))
+	rowSize := map[[2]bool]int{{true, false}: 24, {true, true}: 56, {false, false}: 12, {false, true}: 28}[[2]bool{proto == protoTCP, is6}]
+	rows := make([]ownerRow, 0, num)
+	ntohs := func(v uint32) uint16 { return binary.BigEndian.Uint16([]byte{byte(v), byte(v >> 8)}) }
+	// dwLocalPort: port in network byte order in the low 16 bits.
+	portOf := func(off int) uint16 {
+		v := binary.LittleEndian.Uint32(buf[off:])
+		return uint16(v>>8) | uint16(v<<8)
+	}
+	_ = ntohs
+	for i := 0; i < num; i++ {
+		off := 4 + i*rowSize
+		if off+rowSize > len(buf) {
+			break
+		}
+		var row ownerRow
+		switch {
+		case proto == protoTCP && !is6:
+			// state, localAddr, localPort, remoteAddr, remotePort, pid
+			row.localPort = portOf(off + 8)
+			row.remoteAddr = netip.AddrFrom4([4]byte(buf[off+12 : off+16]))
+			row.remotePort = portOf(off + 16)
+			row.pid = int(binary.LittleEndian.Uint32(buf[off+20:]))
+		case proto == protoTCP && is6:
+			// localAddr16, scope, localPort, remoteAddr16, scope, remotePort, state, pid
+			row.localPort = portOf(off + 20)
+			row.remoteAddr = netip.AddrFrom16([16]byte(buf[off+24 : off+40]))
+			row.remotePort = portOf(off + 44)
+			row.pid = int(binary.LittleEndian.Uint32(buf[off+52:]))
+		case proto == protoUDP && !is6:
+			row.localPort = portOf(off + 4)
+			row.pid = int(binary.LittleEndian.Uint32(buf[off+8:]))
+		case proto == protoUDP && is6:
+			row.localPort = portOf(off + 20)
+			row.pid = int(binary.LittleEndian.Uint32(buf[off+24:]))
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+// attribute implements processor.attribute. Ambiguous shared ports:
+// redirect only if every owner matches; otherwise direct (fail-open).
+func (a *attributor) attribute(match *matcher) func(uint8, uint16, netip.Addr, uint16) (int, string, bool) {
+	return func(proto uint8, srcPort uint16, dst netip.Addr, dstPort uint16) (int, string, bool) {
+		for attempt := 0; attempt < 3; attempt++ {
+			var pids []int
+			a.mu.Lock()
+			if e, ok := a.sockets[sockKey{proto, dst.Is6(), srcPort}]; ok && time.Since(e.seen) < 180*time.Second {
+				pids = []int{e.pid}
+			}
+			a.mu.Unlock()
+			if len(pids) == 0 {
+				pids = a.ownerPids(proto, dst.Is6(), srcPort, dst, dstPort)
+			}
+			if len(pids) == 1 {
+				return pids[0], a.exePath(pids[0]), true
+			}
+			if len(pids) > 1 {
+				allMatch := true
+				var firstPath string
+				for _, pid := range pids {
+					p := a.exePath(pid)
+					if firstPath == "" {
+						firstPath = p
+					}
+					if !match.match(p) {
+						allMatch = false
+					}
+				}
+				if allMatch {
+					return pids[0], firstPath, true
+				}
+				return pids[0], "", true // known but unmatched -> direct
+			}
+			if attempt < 2 {
+				time.Sleep(5 * time.Millisecond)
+			}
+		}
+		return 0, "", false
+	}
+}
+
+// ---- interface indices for reflection injection ----
+
+func loopbackIfIdx() uint32 {
+	ifs, err := net.Interfaces()
+	if err != nil {
+		return 0
+	}
+	for _, ifc := range ifs {
+		if ifc.Flags&net.FlagLoopback != 0 {
+			return uint32(ifc.Index)
+		}
+	}
+	return 0
+}
+
+func ifIdxForAddr(ip netip.Addr) uint32 {
+	ifs, err := net.Interfaces()
+	if err != nil {
+		return 0
+	}
+	for _, ifc := range ifs {
+		addrs, err := ifc.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			if ipnet, ok := a.(*net.IPNet); ok {
+				if got, ok := netip.AddrFromSlice(ipnet.IP); ok && got.Unmap() == ip.Unmap() {
+					return uint32(ifc.Index)
+				}
+			}
+		}
+	}
+	return 0
+}
+
+func describeOpenError(err error) string {
+	if errno, ok := err.(syscall.Errno); ok {
+		switch errno {
+		case 5:
+			return "access denied (not administrator, or driver blocked by policy)"
+		case 2:
+			return "WinDivert64.sys not found next to WinDivert.dll"
+		case 87:
+			return "invalid filter/parameter (internal error, please report)"
+		case 1060:
+			return "a required service does not exist (Base Filtering Engine?)"
+		case 1275:
+			return "driver blocked from loading (Windows driver blocklist / HVCI?)"
+		case 577:
+			return "driver signature could not be verified"
+		case 1058:
+			return "a required service is disabled (Base Filtering Engine?)"
+		}
+		return fmt.Sprintf("Win32 error %d", int(errno))
+	}
+	return err.Error()
+}
+
+func runEngine(cfg *config, proc *processor, rel *relay, lg *logger,
+	stop <-chan struct{}, onReady func()) (int, error) {
+	if !isAdmin() {
+		return 4, fmt.Errorf("appcore must run as administrator (WinDivert driver); the GUI should launch it elevated")
+	}
+	if known, running := bfeRunning(); known && !running {
+		return 5, fmt.Errorf("Windows Base Filtering Engine (BFE) service is not running; start it (services.msc) and retry")
+	}
+	wd, code, err := loadWinDivert(exeDir())
+	if err != nil {
+		return code, err
+	}
+	// Defense in depth: never capture ourselves by path either.
+	if exe, err := os.Executable(); err == nil {
+		if e, ok := parseEntry(exe); ok {
+			proc.match.exclude = append(proc.match.exclude, e)
+		}
+	}
+	attr := newAttributor(lg)
+	proc.attribute = attr.attribute(proc.match)
+	// Rate-limit the unknown-owner log line.
+	var lastUnknownLog time.Time
+	var logMu sync.Mutex
+	origLogf := proc.logf
+	proc.logf = func(format string, args ...any) {
+		if strings.HasPrefix(format, "no owner") {
+			logMu.Lock()
+			if time.Since(lastUnknownLog) < 5*time.Second {
+				logMu.Unlock()
+				return
+			}
+			lastUnknownLog = time.Now()
+			logMu.Unlock()
+		}
+		origLogf(format, args...)
+	}
+
+	sockHandle, err := wd.Open("true", wdLayerSocket, 0, wdFlagSniff)
+	if err != nil {
+		return 5, fmt.Errorf("WinDivertOpen(SOCKET) failed: %s", describeOpenError(err))
+	}
+	defer wd.Close(sockHandle)
+
+	filter := fmt.Sprintf("!impostor and ((outbound and !loopback and (tcp or udp)) or (loopback and ((tcp and tcp.SrcPort == %d) or (udp and udp.SrcPort == %d))))",
+		rel.tcpPort, rel.udpPort)
+	netHandle, err := wd.Open(filter, wdLayerNetwork, 0, 0)
+	if err != nil {
+		return 5, fmt.Errorf("WinDivertOpen(NETWORK) failed: %s", describeOpenError(err))
+	}
+	defer wd.Close(netHandle)
+	wd.SetParam(netHandle, wdParamQueueLength, 8192)
+	wd.SetParam(netHandle, wdParamQueueTime, 4000)
+	wd.SetParam(netHandle, wdParamQueueSize, 16*1024*1024)
+	lg.logf("WinDivert handles open, filter: %s", filter)
+	onReady()
+
+	// Socket-layer sniffing for process attribution.
+	go func() {
+		buf := make([]byte, 2048)
+		for {
+			var addr wdAddr
+			_, err := wd.Recv(sockHandle, buf, &addr)
+			if err != nil {
+				return
+			}
+			attr.socketEvent(addr.event(), addr.socketProto(), addr.ipv6(), addr.socketLocalPort(), addr.socketPID())
+		}
+	}()
+
+	// Shutdown watcher: unblock Recv.
+	go func() {
+		<-stop
+		wd.Shutdown(netHandle)
+		wd.Shutdown(sockHandle)
+	}()
+
+	lbIdx := loopbackIfIdx()
+	ifIdxCache := map[netip.Addr]uint32{}
+	buf := make([]byte, 70000)
+	for {
+		var addr wdAddr
+		n, err := wd.Recv(netHandle, buf, &addr)
+		if err != nil {
+			select {
+			case <-stop:
+				return 0, nil
+			default:
+			}
+			// Transient recv errors: keep going (fail-open means the
+			// driver queues/drops, we must not die and strand flows).
+			lg.logf("WinDivertRecv error: %s (continuing)", describeOpenError(err))
+			time.Sleep(50 * time.Millisecond)
+			continue
+		}
+		pkt := buf[:n]
+		res := func() (r pktResult) {
+			defer func() {
+				if rec := recover(); rec != nil {
+					lg.logf("packet handler panic recovered: %v (packet passed unchanged)", rec)
+					r = pktResult{outbound: addr.outbound()}
+				}
+			}()
+			return proc.process(pkt, addr.outbound(), addr.loopback())
+		}()
+		if res.changed {
+			addr.setOutbound(res.outbound)
+			addr.markChecksumsValid()
+			switch res.reflect {
+			case 1:
+				addr.setLoopback(true)
+				if lbIdx != 0 {
+					addr.setIfIdx(lbIdx)
+				}
+			case 2:
+				addr.setLoopback(false)
+				idx, ok := ifIdxCache[res.origSrc]
+				if !ok {
+					idx = ifIdxForAddr(res.origSrc)
+					ifIdxCache[res.origSrc] = idx
+				}
+				if idx != 0 {
+					addr.setIfIdx(idx)
+				}
+			}
+		}
+		if err := wd.Send(netHandle, pkt, &addr); err != nil {
+			// Reinject failed: packet is dropped by us. Log rate-limited
+			// by virtue of rarity; never crash the loop.
+			lg.logf("WinDivertSend error: %s", describeOpenError(err))
+		}
+	}
+}

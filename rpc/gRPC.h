@@ -14,6 +14,8 @@ namespace NekoRay::rpc {
     public:
         explicit Client(std::function<void(const QString &)> onError, const QString &target, const QString &token);
 
+        ~Client(); // mod10: defined where channel type is complete
+
         void Exit();
 
         bool KeepAlive();

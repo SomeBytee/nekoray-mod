@@ -137,6 +137,14 @@ namespace NekoRay {
         // mod5: Microsoft Store & services through proxy (sub-option of
         // System Proxy, checked by default; applied state tracked so
         // WinHTTP/loopback changes can be restored exactly)
+        // mod10: App Mode (per-app full tunnel via WinDivert appcore).
+        // Selected profile is an existing profile id (no separate
+        // config storage); name kept for rematch after subscription
+        // full-replace. Apps stored like routing app lists
+        // (#disabled: lines for disabled entries).
+        int appmode_profile_id = -1919;
+        QString appmode_profile_name = "";
+        QString appmode_apps = "";
         bool ms_services_proxy = true;
         bool ms_applied = false;
         QString ms_prev_winhttp_proxy = "";

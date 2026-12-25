@@ -652,3 +652,66 @@ always works.
 - Wine/Xvfb screenshots of the right-click menu on a subscription
   tab and a local tab (blacksoft). Real-Windows right-click
   behaviour still needs user confirmation.
+
+## 16. mod10 (App Mode: per-app full tunnel via WinDivert)
+
+GUI + new appcore; all other cores byte-identical to mod9/mod8
+(ZIP diff vs mod9: `nekoray.exe` changed; `appcore.exe`,
+`WinDivert.dll`, `WinDivert64.sys`, `WinDivert-LICENSE.txt` added;
+README renamed mod9 -> mod10; 52 files). Rebuild GUI as §4 after
+bumping `nekoray_version.txt` to `2.28-mod10` and re-running cmake
+configure.
+
+App Mode (Netch ProcessMode style, no TUN adapter, no route
+changes): top-bar "App selection" panel (`ui/dialog_app_mode.*`)
+with config selector over existing groups/profiles and an
+app/folder checkable list identical to Routing Settings
+(`appmode_profile_id` / `appmode_profile_name` / `appmode_apps`
+settings, `#disabled:` lines). Start (`ui/app_mode.cpp`) runs the
+selected profile as a private instance — second core daemon
+(`-port` + `-token`) + its external cores — with the config
+rewritten by `main/AppMode.hpp` (one hidden localhost SOCKS
+inbound, chain-mapping rules kept, DNS hijack, final=proxy, no
+HTTP/TUN/custom inbounds, no api/stats/clash duplication), then
+launches `appcore.exe -config config/appmode.json` elevated via
+UAC when the GUI is not admin. Stop writes `config/appmode.stop`
+(appcore may be elevated; GUI cannot kill it), waits, tears the
+private instance down. Exit/self-update stops App Mode first.
+Subscription full-replace rematches `appmode_profile_id` by
+identity like the remembered profile. `rpc::Client` gained a
+destructor defined in `rpc/gRPC.cpp` (channel type complete
+there) so the private client can be deleted.
+
+appcore (`go/cmd/appcore/`, own Go module, no deps, no cgo):
+WinDivert 2.2.2 official `WinDivert-2.2.2-A.zip` from
+reqrypt.org, ZIP SHA-256
+`63cb41763bb4b20f600b6de04e991a9c2be73279e317d4d82f237b150c5f3f15`;
+bundle `x64/WinDivert.dll`
+(`c1e060ee19444a259b2162f8af0f3fe8c4428a1c6f694dce20de194ac8d7d9a2`),
+`x64/WinDivert64.sys`
+(`8da085332782708d8767bcace5327a6ec7283c17cfb85e40b03cd2323a90ddc2`),
+`LICENSE` as `WinDivert-LICENSE.txt` (dual LGPLv3/GPLv2).
+Build: `cd go/cmd/appcore && GOOS=windows GOARCH=amd64
+CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o appcore.exe .`
+(SHA-256 `a07e3c7183a9a9221ca043e5e9e34f2afecd6b53eec9ecfdda2d5b0a387e0d79`).
+Capture: SOCKET-layer process attribution + NETWORK-layer
+reflection NAT to a local relay; TCP via SOCKS5 CONNECT, UDP via
+per-flow UDP ASSOCIATE, DNS (incl. LAN resolver) through tunnel,
+loopback/LAN/private direct, IPv6 supported, exclusions for GUI +
+all cores + own/parent PID, fail-open on any doubt, parent-PID
+watchdog, stop/status files. Full schema/design in
+`go/cmd/appcore/README.md`. CI: release workflow builds appcore
+from source and downloads WinDivert pinned + hash-verified.
+
+### mod10 tests
+
+- `test/mod10_harness.cpp`: 19/19 (private config rewrite both
+  cores, appcore JSON, exclusions, settings roundtrip).
+- appcore `go test` Linux 14/14, `go vet` clean Linux + windows;
+  `--selftest` 5 PASS + 1 SKIP (sandbox blocks UDP sendto).
+- Regression: mod9 19/19, mod8 40/40, mod7 34/34, mod6 20/20,
+  mod5 44/44, mod4 66/66, mod3 87/87, mod1 84/84.
+- Wine/Xvfb screenshots `tests/mod10-shots/` (main window with
+  App selection button, panel under blacksoft). WinDivert driver
+  cannot load in sandbox/Wine: real-Windows App Mode test still
+  needed (see README test steps).

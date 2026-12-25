@@ -2,6 +2,105 @@
 <!DOCTYPE TS>
 <TS version="2.1" language="fa_IR" sourcelanguage="en">
 <context>
+    <name>DialogAppMode</name>
+    <message>
+        <source>App selection (App Mode)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Only the apps listed below are fully tunneled (TCP, UDP and DNS) through the selected config, like Netch Process Mode. Everything else keeps following the main connection / System Proxy / VPN mode. No virtual adapter is created and no routes are changed. Administrator approval is needed to load the capture driver. Connections an app already opened are not moved; new connections are routed. Loopback and LAN destinations stay direct.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Config (from your existing groups):</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Apps to tunnel:</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>chrome.exe or D:\Games\ (paste many lines ok)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Add</source>
+        <translation type="unfinished">اضافه کردن</translation>
+    </message>
+    <message>
+        <source>Browse exe...</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Browse folder...</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Remove selected</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation type="unfinished">بستن</translation>
+    </message>
+    <message>
+        <source>Select exe</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Programs (*.exe);;All files (*)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Select folder</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Removed %1 entr%2.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Folder: everything launched from here, including subfolders</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Exe path</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Exe name</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Added %1 entr%2</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>, skipped %1 duplicate(s)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Stop App Mode</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Start App Mode</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Stopped.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 app entr%2 enabled.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Changes to apps/config apply on next Start (Stop, then Start).</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
     <name>DialogBasicSettings</name>
     <message>
         <source>Basic Settings</source>
@@ -2127,6 +2226,154 @@ Continue?</source>
         <source>[Speed] Tunnel is up after %1 ms, measuring...</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Open subscription link in browser</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>This group has no subscription URL</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Edit group...</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Subscription] Group &quot;%1&quot; has no subscription URL.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Subscription] Not opening subscription link of group &quot;%1&quot;: only http/https URLs can be opened in the browser.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Open subscription link</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The subscription URL of group &quot;%1&quot; cannot be opened in the browser: only http:// and https:// links are supported. Check the URL in Edit group.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Subscription] Opening subscription link of group &quot;%1&quot; (%2) in browser.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Could not open the subscription link in the browser.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>App selection</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>App selection ●</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>App selection …</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>App Mode: tunnel only selected apps through a chosen config</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>App Mode failed: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>App Mode is Windows-only (WinDivert driver).</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>selected config no longer exists; pick another config in App selection.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>selected config is in an archived group.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>no enabled apps; add at least one app or folder first.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 is missing next to nekoray.exe; extract the full mod10 ZIP.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>App Mode starting…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[AppMode] Starting: %1 app entr%2 through %3</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>config build error: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>could not allocate local ports.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>private core instance did not start.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>private core rejected the config: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>private SOCKS inbound did not come up.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>cannot write %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[AppMode] appcore exited (code %1); selected apps are direct again (fail-open). See config/appmode.log.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Stopped (appcore exited).</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>appcore.exe did not start.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[AppMode] Administrator approval (UAC) is needed to load the WinDivert capture driver…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>appcore reported an error; see config/appmode.log.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>appcore exited during startup; see config/appmode.log.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>appcore did not become ready (UAC declined, driver blocked, or Base Filtering Engine stopped?). See config/appmode.log.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Running: %1 app entr%2 through %3.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Stopped.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[AppMode] Stopped; selected apps follow the main connection again.</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>ProxyItem</name>
@@ -2276,6 +2523,14 @@ Direct: %2</source>
     </message>
     <message>
         <source>[Subscription] Update already in progress, ignoring.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Subscription] App Mode config rematched to new entry #%1.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Subscription] App Mode config is no longer in the panel; pick another in App selection.</source>
         <translation type="unfinished"></translation>
     </message>
 </context>

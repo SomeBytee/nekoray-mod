@@ -1023,6 +1023,8 @@ namespace NekoRay::sub {
         QString runningExact, runningLoose, runningName;
         int rememberOldId = -1;
         QString rememberExact, rememberLoose;
+        int appModeOldId = -1; // mod10
+        QString appModeExact, appModeLoose;
         if (group != nullptr) {
             in = group->Profiles();
             for (const auto &ent: in) {
@@ -1036,6 +1038,11 @@ namespace NekoRay::sub {
                     rememberOldId = ent->id;
                     rememberExact = ExactIdentity(ent);
                     rememberLoose = LooseIdentity(ent);
+                }
+                if (ent->id == dataStore->appmode_profile_id) {
+                    appModeOldId = ent->id;
+                    appModeExact = ExactIdentity(ent);
+                    appModeLoose = LooseIdentity(ent);
                 }
             }
         }
@@ -1135,6 +1142,19 @@ namespace NekoRay::sub {
                                 ? QObject::tr("[Subscription] Remembered profile rematched to new entry #%1.")
                                       .arg(match->id)
                                 : QObject::tr("[Subscription] Remembered profile is no longer in the panel; cleared."));
+            }
+
+            // mod10: rematch App Mode selected profile.
+            if (appModeOldId >= 0) {
+                auto match = FindRematch(out, appModeExact, appModeLoose);
+                dataStore->appmode_profile_id = match != nullptr ? match->id : -1919;
+                if (match != nullptr) dataStore->appmode_profile_name = match->bean->name;
+                dataStore->Save();
+                MW_show_log(match != nullptr
+                                ? QObject::tr("[Subscription] App Mode config rematched to new entry #%1.")
+                                      .arg(match->id)
+                                : QObject::tr("[Subscription] App Mode config is no longer in the "
+                                              "panel; pick another in App selection."));
             }
 
             // Restart the running profile's fresh copy, if still present.

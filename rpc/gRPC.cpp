@@ -208,6 +208,8 @@ namespace NekoRay::rpc {
         this->onError = std::move(onError);
     }
 
+    Client::~Client() = default; // mod10: App Mode private instance
+
 #define NOT_OK      \
     *rpcOK = false; \
     onError(QString("QNetworkReply::NetworkError code: %1\n").arg(status));
