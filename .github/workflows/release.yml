@@ -175,8 +175,14 @@ jobs:
             mkdir -p toolchain/qt
             base="https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt5_5152/qt.qt5.5152.win64_mingw81"
             for m in qtbase qtsvg qttools qtimageformats; do
-              curl -fsSL -o "/tmp/$m.7z" \
-                "$base/5.15.2-0-202011130602${m}-Windows-Windows_10-Mingw-Windows_10-X86_64.7z"
+              # Archive names per qt5_5152/Updates.xml (note the doubled
+              # "-Windows-Windows_10" segments; dropping one 404s).
+              url="$base/5.15.2-0-202011130602${m}-Windows-Windows_10-Mingw-Windows-Windows_10-X86_64.7z"
+              echo "Downloading $url"
+              if ! curl -fsSL -o "/tmp/$m.7z" "$url"; then
+                echo "::error::Qt download failed for module $m: $url"
+                exit 1
+              fi
               7z x -y -otoolchain/qt "/tmp/$m.7z" >/dev/null
             done
           fi
