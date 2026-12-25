@@ -2306,10 +2306,6 @@ Continue?</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>%1 is missing next to nekoray.exe; extract the full mod10 ZIP.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>App Mode starting…</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2379,6 +2375,28 @@ Continue?</source>
     </message>
     <message>
         <source>[AppMode] Stopped; selected apps follow the main connection again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Update] Incomplete bundle, missing: %1 — update aborted, current version untouched.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The downloaded update is incomplete — missing file(s): %1.
+
+Update aborted; your current version was not touched. Wait for a complete release, or extract a full release ZIP manually (keep your config folder).</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[AppMode] Extracted embedded engine file(s): %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[AppMode] %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>missing file(s) next to nekoray.exe: %1. %2 App Mode was not started.</source>
         <translation type="unfinished"></translation>
     </message>
 </context>

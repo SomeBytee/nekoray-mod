@@ -278,6 +278,7 @@ set(PROJECT_SOURCES
 
         res/neko.qrc
         res/flags.qrc
+        res/appmode.qrc
         res/theme/feiyangqingyun/qss.qrc
         ${QV2RAY_RC}
         )

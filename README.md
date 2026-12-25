@@ -1,4 +1,4 @@
-# Nekoray 2.28-mod10 — Windows x64 (portable)
+# Nekoray 2.28-mod11 — Windows x64 (portable)
 
 Our modded build of Nekoray 2.28, kept exactly as the original
 looks and works, with modern protocol support and UI/routing
@@ -6,10 +6,18 @@ improvements added on top. Existing profiles and saved settings
 are preserved. Unsigned exe; SmartScreen may warn.
 
 **Download:** see the [Releases](../../releases) page for the
-Windows ZIP (`nekoray-2.28-mod10-windows64.zip`, tag `2.28-mod10`).
+Windows ZIP (`nekoray-2.28-mod11-windows64.zip`, tag `2.28-mod11`).
 Extract fresh and copy your old `config` folder over. Verify the
 ZIP against the release's `SHA256SUMS.txt` (the CI-built ZIP hash
 is published there; it differs from any locally built copy).
+
+New in mod11:
+- New groups default to "manually column width" checked (dragged
+  column widths remembered per group; existing groups unchanged)
+- App Mode engine embedded in nekoray.exe: appcore + WinDivert
+  extract automatically (SHA-256 verified) if missing next to
+  the exe, so every build/ZIP is complete; Update app aborts
+  before replacing anything if the update ZIP lacks nekoray.exe
 
 New in mod10:
 - **App selection (App Mode)**: per-app full tunnel like Netch

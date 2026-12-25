@@ -6,6 +6,7 @@
 // generation) live here header-only so the harness can test them;
 // the GUI flow is in ui/app_update.cpp.
 
+#include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -165,6 +166,21 @@ namespace NekoRay::appupdate {
         p.replace('/', '\\');
         p.replace('"', "");
         return "\"" + p + "\"";
+    }
+
+    // mod11: bundle completeness gate. A release ZIP missing any of
+    // these (e.g. built by an outdated workflow) must never replace
+    // a working install. MissingBundleFiles lists ALL absent files.
+    inline QStringList RequiredBundleFiles() {
+        return {QStringLiteral("nekoray.exe"), QStringLiteral("appcore.exe"),
+                QStringLiteral("WinDivert.dll"), QStringLiteral("WinDivert64.sys")};
+    }
+    inline QStringList MissingBundleFiles(const QString &dir) {
+        QStringList missing;
+        for (const auto &name: RequiredBundleFiles()) {
+            if (!QFile::exists(dir + "/" + name)) missing << name;
+        }
+        return missing;
     }
 
     // The apply-update .bat: waits for Nekoray + its cores to exit

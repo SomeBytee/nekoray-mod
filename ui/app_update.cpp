@@ -334,6 +334,31 @@ void MainWindow::CheckUpdate() {
                     return;
                 }
 
+                // mod11: completeness gate BEFORE replacing anything.
+                // An incomplete release ZIP (missing App Mode engine
+                // files) must never overwrite a working install.
+                auto missingBundle = MissingBundleFiles(sourceDir);
+                // Engine files missing from the ZIP are OK since
+                // mod11: they are embedded in nekoray.exe and
+                // extracted on App Mode start. Only a missing
+                // nekoray.exe itself aborts.
+                missingBundle.removeAll(QStringLiteral("appcore.exe"));
+                missingBundle.removeAll(QStringLiteral("WinDivert.dll"));
+                missingBundle.removeAll(QStringLiteral("WinDivert64.sys"));
+                if (!missingBundle.isEmpty()) {
+                    show_log_impl(tr("[Update] Incomplete bundle, missing: %1 "
+                                     "— update aborted, current version untouched.")
+                                      .arg(missingBundle.join(QStringLiteral(", "))));
+                    cleanup(tr("The downloaded update is incomplete — "
+                               "missing file(s): %1.\n\nUpdate aborted; "
+                               "your current version was not touched. "
+                               "Wait for a complete release, or extract a "
+                               "full release ZIP manually (keep your "
+                               "config folder).")
+                                .arg(missingBundle.join(QStringLiteral(", "))));
+                    return;
+                }
+
                 if (!AppDirWritable(appDir)) {
                     cleanup(tr("The install folder is not writable:\n%1\n\n"
                                "Run Nekoray as administrator and retry, or "

@@ -14,7 +14,10 @@ namespace NekoRay {
         qint64 last_update = 0;
 
         // list ui
-        bool manually_column_width = false;
+        // mod11: default ON for newly created groups (user request).
+        // Saved groups keep their stored value; a group JSON saved
+        // before this field existed has no key, so it loads as ON.
+        bool manually_column_width = true;
         QList<int> column_width;
         QList<int> order;
 

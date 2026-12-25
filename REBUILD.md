@@ -715,3 +715,47 @@ from source and downloads WinDivert pinned + hash-verified.
   App selection button, panel under blacksoft). WinDivert driver
   cannot load in sandbox/Wine: real-Windows App Mode test still
   needed (see README test steps).
+
+## 17. mod11 (column-width default + embedded App Mode engine)
+
+GUI-only; cores byte-identical to mod10 (ZIP diff: `nekoray.exe`
++ README renamed). Bump `nekoray_version.txt` to `2.28-mod11`,
+re-run cmake configure, rebuild GUI as §4. Exe grows ~4 MB
+(6.5 -> 10.7 MB) from the embedded engine.
+
+- `Group.manually_column_width` default `false` -> `true`
+  (`db/Group.hpp`): new groups show the checkbox checked and
+  persist dragged column widths per group (existing mainwindow
+  save/restore). Stored values win on load; group JSON saved
+  before the field existed (no key) loads as ON.
+- App Mode engine embedded in nekoray.exe: `appcore.exe`,
+  `WinDivert.dll`, `WinDivert64.sys`, `WinDivert-LICENSE.txt`
+  as base64 text Qt resources (`res/appmode.qrc` +
+  `res/appmode/*.b64`, text so they travel with the source and
+  every CI build is complete even with an outdated release
+  workflow). `EnsureAppModeFiles` (`main/AppMode.hpp`) extracts
+  missing files next to nekoray.exe on panel open / App Mode
+  start: SHA-256 verified against pinned hashes (appcore
+  `a07e3c71...`, WinDivert.dll `c1e060ee...`, WinDivert64.sys
+  `8da08533...`, LICENSE `14a0cb52...`), temp file + rename,
+  existing files never overwritten, clear not-writable error.
+  Bundled copies remain in the ZIP. Regenerate `.b64` with
+  `base64 -w 76 <file>` whenever appcore/WinDivert changes and
+  update the pinned hashes.
+- Update-app completeness gate (`MissingBundleFiles`,
+  `main/AppUpdate.hpp`): update ZIP without `nekoray.exe`
+  aborts before replacing anything, current version untouched;
+  missing engine files are fine (embedded, extracted on use).
+  App Mode start lists every still-missing file, no partial
+  start.
+
+### mod11 tests
+
+- `test/mod11_harness.cpp`: 27/27 (group default/stored/legacy/
+  roundtrip, missing-file lists, bundle gate, embedded resource
+  presence, extraction + pinned-hash verify, existing file
+  untouched, partial re-extract). Harness build also compiles
+  `res/appmode.qrc` (`tests/build-harness.sh`).
+- Regression: mod10 19/19, mod9 19/19, mod8 40/40, mod7 34/34,
+  mod6 20/20, mod5 44/44, mod4 66/66, mod3 87/87, mod1 84/84.
+- Patch `git apply` verified on pristine 2.28 (`0b10200`).

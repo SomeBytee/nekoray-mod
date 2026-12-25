@@ -101,6 +101,16 @@ void MainWindow::refreshAppModeButton() {
 }
 
 void MainWindow::openAppModeDialog() {
+    // mod11: self-heal incomplete installs as soon as panel opens.
+    QString extractError;
+    auto extracted = NekoRay::appmode::EnsureAppModeFiles(
+        QApplication::applicationDirPath(), &extractError);
+    if (!extracted.isEmpty()) {
+        show_log_impl(tr("[AppMode] Extracted embedded engine file(s): %1")
+                          .arg(extracted.join(QStringLiteral(", "))));
+    } else if (!extractError.isEmpty()) {
+        show_log_impl(tr("[AppMode] %1").arg(extractError));
+    }
     DialogAppMode dialog(this, this);
     dialog.exec();
     refreshAppModeButton();
@@ -133,11 +143,20 @@ bool MainWindow::startAppMode(QString *errorOut) {
         return fail(tr("no enabled apps; add at least one app or folder first."));
     }
     auto appDir = QApplication::applicationDirPath();
-    for (const auto &need: {QStringLiteral("appcore.exe"), QStringLiteral("WinDivert.dll"),
-                            QStringLiteral("WinDivert64.sys")}) {
-        if (!QFile::exists(appDir + "/" + need)) {
-            return fail(tr("%1 is missing next to nekoray.exe; extract the full mod10 ZIP.").arg(need));
-        }
+    // mod11: engine embedded in nekoray.exe — extract whatever is
+    // missing (incomplete ZIP self-heals), verify, never
+    // partial-start.
+    QString extractError;
+    auto extracted = NekoRay::appmode::EnsureAppModeFiles(appDir, &extractError);
+    if (!extracted.isEmpty()) {
+        show_log_impl(tr("[AppMode] Extracted embedded engine file(s): %1")
+                          .arg(extracted.join(QStringLiteral(", "))));
+    }
+    auto missing = NekoRay::appmode::MissingAppModeFiles(appDir);
+    if (!missing.isEmpty()) {
+        return fail(tr("missing file(s) next to nekoray.exe: %1. %2 "
+                       "App Mode was not started.")
+                        .arg(missing.join(QStringLiteral(", ")), extractError));
     }
 
     appModeStarting = true;

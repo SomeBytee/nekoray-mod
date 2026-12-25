@@ -13,6 +13,8 @@
 //  - BuildAppCoreConfigJson: the JSON handed to appcore.exe.
 //  - ExcludeExePaths: Nekoray + every bundled core, never captured.
 
+#include <QCryptographicHash>
+#include <QFile>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QString>
@@ -161,6 +163,84 @@ namespace NekoRay::appmode {
             {QStringLiteral("statusFile"), statusFile},
             {QStringLiteral("dnsThroughTunnel"), true},
         };
+    }
+
+    // mod11: files App Mode cannot start without (incomplete ZIP
+    // guard). MissingAppModeFiles lists ALL of them that are absent
+    // so the user sees the full picture in one message.
+    inline QStringList RequiredAppModeFiles() {
+        return {QStringLiteral("appcore.exe"), QStringLiteral("WinDivert.dll"),
+                QStringLiteral("WinDivert64.sys")};
+    }
+    inline QStringList MissingAppModeFiles(const QString &dir) {
+        QStringList missing;
+        for (const auto &name: RequiredAppModeFiles()) {
+            if (!QFile::exists(dir + "/" + name)) missing << name;
+        }
+        return missing;
+    }
+
+    // mod11: the engine is ALSO embedded in nekoray.exe as base64 Qt
+    // resources (res/appmode.qrc), so an install whose ZIP lacked
+    // these files self-heals. Pinned SHA-256 of the embedded bytes:
+    inline QString EmbeddedAppModeSha256(const QString &name) {
+        if (name == QStringLiteral("appcore.exe"))
+            return QStringLiteral("a07e3c7183a9a9221ca043e5e9e34f2afecd6b53eec9ecfdda2d5b0a387e0d79");
+        if (name == QStringLiteral("WinDivert.dll"))
+            return QStringLiteral("c1e060ee19444a259b2162f8af0f3fe8c4428a1c6f694dce20de194ac8d7d9a2");
+        if (name == QStringLiteral("WinDivert64.sys"))
+            return QStringLiteral("8da085332782708d8767bcace5327a6ec7283c17cfb85e40b03cd2323a90ddc2");
+        if (name == QStringLiteral("WinDivert-LICENSE.txt"))
+            return QStringLiteral("14a0cb5214d536e4fdae6aa3f5696f981eeda106cd026e9794bba489ee79d628");
+        return QString();
+    }
+    inline QStringList EmbeddedAppModeFiles() {
+        return RequiredAppModeFiles() << QStringLiteral("WinDivert-LICENSE.txt");
+    }
+
+    // Extract any missing engine files from resources into dir.
+    // Existing files are left untouched (never overwrite a running
+    // appcore). Each extraction is hash-verified and written via a
+    // temp file + rename. Returns extracted names; on failure sets
+    // *errorOut (if given) and returns what was extracted so far.
+    inline QStringList EnsureAppModeFiles(const QString &dir, QString *errorOut = nullptr) {
+        QStringList extracted;
+        for (const auto &name: EmbeddedAppModeFiles()) {
+            const QString target = dir + "/" + name;
+            if (QFile::exists(target)) continue;
+            QFile res(QStringLiteral(":/appmode/") + name + QStringLiteral(".b64"));
+            if (!res.open(QIODevice::ReadOnly)) {
+                if (errorOut) *errorOut = QStringLiteral("embedded resource missing: ") + name;
+                return extracted;
+            }
+            const QByteArray data = QByteArray::fromBase64(res.readAll());
+            const QString sha = QString::fromLatin1(
+                QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex());
+            if (sha != EmbeddedAppModeSha256(name)) {
+                if (errorOut) *errorOut = QStringLiteral("embedded %1 failed SHA-256 verification").arg(name);
+                return extracted;
+            }
+            const QString tmp = target + QStringLiteral(".extracting");
+            QFile::remove(tmp);
+            QFile out(tmp);
+            if (!out.open(QIODevice::WriteOnly) || out.write(data) != data.size()) {
+                if (errorOut)
+                    *errorOut = QStringLiteral("cannot write %1 (folder not writable? "
+                                               "run Nekoray as administrator, or move it "
+                                               "out of Program Files)").arg(target);
+                out.close();
+                QFile::remove(tmp);
+                return extracted;
+            }
+            out.close();
+            if (!QFile::rename(tmp, target)) {
+                QFile::remove(tmp);
+                if (errorOut) *errorOut = QStringLiteral("cannot create %1").arg(target);
+                return extracted;
+            }
+            extracted << name;
+        }
+        return extracted;
     }
 
     inline int EnabledAppCount(const QList<AppRoutingEntry> &apps) {
