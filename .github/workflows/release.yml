@@ -1,7 +1,10 @@
 # Nekoray mod — build + publish Windows release
 #
-# Trigger: push a tag like 2.28-mod8 (or v2.28-mod8), or run manually
-# from the Actions tab. The workflow cross-compiles the GUI and Go
+# Trigger: AUTOMATIC — any push to main that changes
+# nekoray_version.txt (i.e. every new mod, since the version is bumped
+# each time) builds and publishes the release by itself. No tag, no
+# Run-workflow click needed. Manual run from the Actions tab still
+# works as a fallback/rebuild. The workflow cross-compiles the GUI and Go
 # cores on Ubuntu exactly as documented in REBUILD.md, downloads the
 # pinned official cores/DLLs (SHA-256 verified), assembles the
 # portable ZIP, and publishes a GitHub Release with the ZIP +
@@ -18,9 +21,10 @@ name: Release (Windows x64)
 
 on:
   push:
-    tags:
-      - "2.28-mod*"
-      - "v*"
+    branches:
+      - main
+    paths:
+      - "nekoray_version.txt"
   workflow_dispatch:
     inputs:
       version:
