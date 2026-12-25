@@ -1,0 +1,393 @@
+# Nekoray mod — build + publish Windows release
+#
+# Trigger: push a tag like 2.28-mod8 (or v2.28-mod8), or run manually
+# from the Actions tab. The workflow cross-compiles the GUI and Go
+# cores on Ubuntu exactly as documented in REBUILD.md, downloads the
+# pinned official cores/DLLs (SHA-256 verified), assembles the
+# portable ZIP, and publishes a GitHub Release with the ZIP +
+# SHA256SUMS.txt attached.
+#
+# Honest limits (see REBUILD.md): the result is a fresh CI build of
+# the same source/pins — it will NOT be byte-identical to a locally
+# built ZIP (timestamps, build paths, Go/MinGW patch versions on the
+# runner). It is unsigned, like the local builds. Nothing here is
+# tested on real Windows by CI; the build only proves it compiles
+# and bundles completely.
+
+name: Release (Windows x64)
+
+on:
+  push:
+    tags:
+      - "2.28-mod*"
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to build/release, e.g. 2.28-mod7 (blank = nekoray_version.txt)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # Pinned third-party downloads (SHA-256 from REBUILD.md / local build)
+  HYSTERIA_URL: https://github.com/HyNetworks/hysteria/releases/download/app%2Fv2.14.1/hysteria-windows-amd64.exe
+  HYSTERIA_SHA256: e7548e893a8af8e50126595795641201433ba820907ba63e8fd931899b39b84a
+  XRAY_URL: https://github.com/XTLS/Xray-core/releases/download/v26.12.22/Xray-windows-64.zip
+  XRAY_ZIP_SHA256: 911102b2e68f91e38c44a54081657c25c586a1f4119a809b68e24c2e382a369d
+  XRAY_LEGACY_URL: https://github.com/XTLS/Xray-core/releases/download/v26.1.23/Xray-windows-64.zip
+  XRAY_LEGACY_ZIP_SHA256: 4a5e110939e2ab80f82c5605e92f16b7dc0f62b8e703f8635f81695bcdb9aa26
+  SINGBOX_URL: https://github.com/SagerNet/sing-box/releases/download/v1.14.11/sing-box-1.14.11-windows-amd64.zip
+  SINGBOX_ZIP_SHA256: 8cccfc8e6c8f1fe5c52095f62140b86c0b507a94b94010db4281b7dec7c27405
+  SLIPSTREAM_URL: https://github.com/AliRezaBeigy/slipstream-rust-deploy/releases/download/42e3e75/slipstream-client-windows-amd64.exe
+  SLIPSTREAM_SHA256: 63988d9566ad3d7ceead07a5b75bbc9e62ed71a15056afeca9650e432330dbea
+  OFFICIAL228_URL: https://github.com/MatsuriDayo/nekoray/releases/download/2.28/nekoray-2.28-2023-05-03-windows64.zip
+  OFFICIAL228_SHA256: 5550ac7aa864bd1b650746abad9a4d61829c6626119fa1ddb3fc0ab49f8b8864
+  OPENSSL_URL: https://slproweb.com/download/Win64OpenSSL_Light-1_1_1w.exe
+  OPENSSL_SHA256: 82fc564efc673be043dac12baefc5f4d3276a7e11b222d0f948a70c7367dd162
+  PYTHON_EMBED_URL: https://www.python.org/ftp/python/3.12.8/python-3.12.8-embed-amd64.zip
+  PYTHON_EMBED_SHA256: 8d3f33be9eb810f23c102f08475af2854e50484b8e4e06275e937be61ce3d2fb
+
+jobs:
+  build-release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      # Repo checkout must sit in build-root/nekoray: libs/build_go.sh
+      # expects the pinned sibling repos next to it.
+      - name: Checkout mod source
+        uses: actions/checkout@v4
+        with:
+          path: build-root/nekoray
+
+      - name: Determine version
+        id: ver
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -n "${{ inputs.version }}" ]; then
+            V="${{ inputs.version }}"
+          elif [ "${{ github.ref_type }}" = "tag" ]; then
+            V="${{ github.ref_name }}"
+          else
+            V="$(cat build-root/nekoray/nekoray_version.txt)"
+          fi
+          V="${V#v}"                      # v2.28-mod7 -> 2.28-mod7
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            echo "tag=${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=$V" >> "$GITHUB_OUTPUT"   # manual run creates this tag
+          fi
+          # CMake reads this at configure time; make title match the tag.
+          printf '%s' "$V" > build-root/nekoray/nekoray_version.txt
+          echo "Building Nekoray $V"
+
+      - name: Install cross toolchain (MinGW + host Qt tools)
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            mingw-w64 qtbase5-dev qttools5-dev-tools \
+            ninja-build p7zip-full innoextract zip unzip curl git
+          x86_64-w64-mingw32-g++-posix --version | head -1
+
+      # The repo holds text source only. Binary assets (flag/icon PNGs)
+      # and the QHotkey/qjs submodules are restored from pristine
+      # upstream 2.28 + the mod patch, so the repo text stays the
+      # source of truth for code.
+      - name: Restore binary assets + submodules from upstream+patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          V="${{ steps.ver.outputs.version }}"
+          PATCH="build-root/nekoray/patches/nekoray-${V}.patch"
+          if [ ! -f "$PATCH" ]; then
+            echo "::error::Missing $PATCH — push the patch for $V before tagging."
+            ls build-root/nekoray/patches/ || true
+            exit 1
+          fi
+          git clone --branch 2.28 --depth 1 https://github.com/MatsuriDayo/nekoray.git upstream
+          git -C upstream submodule update --init --depth 1
+          git -C upstream apply "$(pwd)/$PATCH"
+          # submodules (not present in this repo)
+          rm -rf build-root/nekoray/3rdparty/QHotkey build-root/nekoray/3rdparty/qjs
+          cp -a upstream/3rdparty/QHotkey upstream/3rdparty/qjs build-root/nekoray/3rdparty/
+          # binary assets only (png/ico/qm/icns), never overwrite text
+          (cd upstream && find . -path ./.git -prune -o -type f \
+             \( -iname '*.png' -o -iname '*.ico' -o -iname '*.qm' -o -iname '*.icns' \) -print) |
+          while read -r f; do
+            mkdir -p "build-root/nekoray/$(dirname "$f")"
+            cp "upstream/$f" "build-root/nekoray/$f"
+          done
+          echo "flags restored: $(ls build-root/nekoray/res/flags/*.png | wc -l)"
+
+      - name: Fetch pinned Go sibling repos + apply core patches
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd build-root
+          fetch_pinned() {  # name url sha
+            git clone --no-checkout "$2" "$1"
+            git -C "$1" checkout -q "$3" || { git -C "$1" fetch -q origin "$3" && git -C "$1" checkout -q "$3"; }
+          }
+          fetch_pinned sing-box-extra https://github.com/MatsuriDayo/sing-box-extra.git ae31f9f1f745c88fc9430ad5903116536e88bab4
+          fetch_pinned sing-box  https://github.com/MatsuriDayo/sing-box.git  6a21c618413c25c026953ce754c0ddfb1187c426
+          fetch_pinned sing-dns  https://github.com/SagerNet/sing-dns.git     63790a1843f8255ef4eae2e35e072c37ba8b72d1
+          fetch_pinned libneko   https://github.com/MatsuriDayo/libneko.git   9d7e3f3a79d170452e08c2ca926dcd8c4f9ff061
+          fetch_pinned v2ray-core https://github.com/MatsuriDayo/v2ray-core.git 8134d3cc23aa6b8e2a056887addf22d7d22bd969
+          git -C v2ray-core apply ../nekoray/patches/v2ray-core-process-routing.patch
+          git -C sing-box   apply ../nekoray/patches/sing-box-process-case.patch
+
+      - name: Install Go 1.20.14 + 1.23.4
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/go-dist"
+          curl -fsSL https://go.dev/dl/go1.20.14.linux-amd64.tar.gz | tar -xz -C "$HOME/go-dist"
+          mv "$HOME/go-dist/go" "$HOME/go-dist/go1.20"
+          curl -fsSL https://go.dev/dl/go1.23.4.linux-amd64.tar.gz | tar -xz -C "$HOME/go-dist"
+          mv "$HOME/go-dist/go" "$HOME/go-dist/go1.23"
+          "$HOME/go-dist/go1.20/bin/go" version
+          "$HOME/go-dist/go1.23/bin/go" version
+
+      - name: Cache Qt 5.15.2 + C++ deps
+        uses: actions/cache@v4
+        with:
+          path: |
+            toolchain/qt
+            deps-built
+            build-protobuf-host
+          key: qt5152-deps-${{ runner.os }}-v1
+
+      - name: Download Qt 5.15.2 MinGW x64
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -d toolchain/qt/5.15.2/mingw81_64 ]; then
+            mkdir -p toolchain/qt
+            base="https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt5_5152/qt.qt5.5152.win64_mingw81"
+            for m in qtbase qtsvg qttools qtimageformats; do
+              curl -fsSL -o "/tmp/$m.7z" \
+                "$base/5.15.2-0-202011130602${m}-Windows-Windows_10-Mingw-Windows_10-X86_64.7z"
+              7z x -y -otoolchain/qt "/tmp/$m.7z" >/dev/null
+            done
+          fi
+          ls toolchain/qt/5.15.2/mingw81_64/bin/Qt5Core.dll
+
+      - name: Build C++ deps (zxing-cpp, yaml-cpp, protobuf)
+        shell: bash
+        run: |
+          set -euo pipefail
+          ROOT="$PWD"; PREFIX="$ROOT/deps-built"
+          cat > "$ROOT/mingw-toolchain.cmake" <<EOF
+          set(CMAKE_SYSTEM_NAME Windows)
+          set(CMAKE_SYSTEM_PROCESSOR x86_64)
+          set(CMAKE_C_COMPILER x86_64-w64-mingw32-gcc-posix)
+          set(CMAKE_CXX_COMPILER x86_64-w64-mingw32-g++-posix)
+          set(CMAKE_RC_COMPILER x86_64-w64-mingw32-windres)
+          set(CMAKE_FIND_ROOT_PATH /usr/x86_64-w64-mingw32
+              $ROOT/toolchain/qt/5.15.2/mingw81_64
+              $PREFIX)
+          set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+          set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+          set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+          set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
+          EOF
+          if [ -f "$PREFIX/bin/protoc.exe" ] && [ -d "$PREFIX/lib/cmake" ]; then
+            echo "deps restored from cache"; exit 0
+          fi
+          mkdir -p deps-src "$PREFIX"
+          cd deps-src
+          curl -fsSL -o zxing.zip https://github.com/zxing-cpp/zxing-cpp/archive/refs/tags/v2.0.0.zip
+          curl -fsSL -o yaml.zip  https://github.com/jbeder/yaml-cpp/archive/refs/tags/yaml-cpp-0.7.0.zip
+          unzip -q zxing.zip; unzip -q yaml.zip
+          git clone --depth 1 --branch v21.4 https://github.com/protocolbuffers/protobuf.git
+          cd "$ROOT"
+          # host protoc first (same version) for code generation
+          cmake -S deps-src/protobuf -B build-protobuf-host -GNinja \
+            -DCMAKE_BUILD_TYPE=Release -Dprotobuf_BUILD_TESTS=OFF -Dprotobuf_BUILD_SHARED_LIBS=OFF
+          cmake --build build-protobuf-host -j"$(nproc)" --target protoc
+          for spec in "zxing-cpp-2.0.0:-DBUILD_EXAMPLES=OFF -DBUILD_BLACKBOX_TESTS=OFF" \
+                      "yaml-cpp-yaml-cpp-0.7.0:-DBUILD_TESTING=OFF -DYAML_CPP_BUILD_TESTS=OFF"; do
+            src="${spec%%:*}"; opts="${spec#*:}"
+            cmake -S "deps-src/$src" -B "build-$src" -GNinja \
+              -DCMAKE_TOOLCHAIN_FILE="$ROOT/mingw-toolchain.cmake" \
+              -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF $opts \
+              -DCMAKE_INSTALL_PREFIX="$PREFIX"
+            cmake --build "build-$src" -j"$(nproc)"
+            cmake --install "build-$src"
+          done
+          cmake -S deps-src/protobuf -B build-protobuf-cross -GNinja \
+            -DCMAKE_TOOLCHAIN_FILE="$ROOT/mingw-toolchain.cmake" \
+            -DCMAKE_BUILD_TYPE=Release -Dprotobuf_BUILD_TESTS=OFF \
+            -Dprotobuf_BUILD_SHARED_LIBS=OFF -Dprotobuf_MSVC_STATIC_RUNTIME=OFF \
+            -DCMAKE_INSTALL_PREFIX="$PREFIX"
+          cmake --build build-protobuf-cross -j"$(nproc)"
+          cmake --install build-protobuf-cross
+          # protobuf_generate() invokes the installed protoc.exe; wrap host protoc
+          [ -f "$PREFIX/bin/protoc.exe" ] && mv "$PREFIX/bin/protoc.exe" "$PREFIX/bin/protoc-windows.exe"
+          # versioned name is what the imported protobuf::protoc target points at
+          for n in protoc.exe protoc.exe-3.21.4.0; do
+            printf '#!/bin/sh\nexec %s/build-protobuf-host/protoc "$@"\n' "$ROOT" > "$PREFIX/bin/$n"
+            chmod +x "$PREFIX/bin/$n"
+          done
+          ls "$PREFIX/lib/cmake"
+
+      - name: Build GUI (nekoray.exe)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S build-root/nekoray -B build-gui -GNinja \
+            -DCMAKE_TOOLCHAIN_FILE="$PWD/mingw-toolchain.cmake" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DNKR_CROSS=1 \
+            -DNKR_LIBS="$PWD/deps-built" \
+            -DCMAKE_PREFIX_PATH="$PWD/toolchain/qt/5.15.2/mingw81_64;$PWD/deps-built"
+          cmake --build build-gui -j"$(nproc)"
+          x86_64-w64-mingw32-strip build-gui/nekoray.exe
+          ls -lh build-gui/nekoray.exe
+
+      - name: Build original Go cores (nekoray_core / nekobox_core / updater)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd build-root/nekoray
+          export PATH="$HOME/go-dist/go1.20/bin:$PATH"
+          GOOS=windows GOARCH=amd64 bash libs/build_go.sh
+          ls -lh deployment/windows64/
+
+      - name: Build sshcore + wgcore + dnstt-client
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/go-dist/go1.23/bin:$PATH"
+          export GOTOOLCHAIN=auto   # wgcore needs Go 1.25; fetched automatically
+          mkdir -p extra-cores
+          (cd build-root/nekoray/go/cmd/sshcore && \
+            GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
+            go build -trimpath -ldflags "-s -w" -o "$GITHUB_WORKSPACE/extra-cores/sshcore.exe" .)
+          (cd build-root/nekoray/go/cmd/wgcore && \
+            GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
+            go build -trimpath -ldflags "-s -w" -o "$GITHUB_WORKSPACE/extra-cores/wgcore.exe" .)
+          git clone https://www.bamsoftware.com/git/dnstt.git dnstt-src
+          git -C dnstt-src checkout -q v1.20260501.0
+          (cd dnstt-src && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
+            go build -trimpath -ldflags "-s -w" \
+            -o "$GITHUB_WORKSPACE/extra-cores/dnstt-client.exe" ./dnstt-client)
+          ls -lh extra-cores/
+
+      - name: Download pinned official cores + DLLs (hash-verified)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dl bundle/nekoray
+          dl() { curl -fsSL -o "dl/$1" "$2"; echo "$3  dl/$1" | sha256sum -c -; }
+          dl hysteria2.exe        "$HYSTERIA_URL"      "$HYSTERIA_SHA256"
+          dl xray.zip             "$XRAY_URL"          "$XRAY_ZIP_SHA256"
+          dl xray-legacy.zip      "$XRAY_LEGACY_URL"   "$XRAY_LEGACY_ZIP_SHA256"
+          dl sing-box.zip         "$SINGBOX_URL"       "$SINGBOX_ZIP_SHA256"
+          dl slipstream-client.exe "$SLIPSTREAM_URL"   "$SLIPSTREAM_SHA256"
+          dl official228.zip      "$OFFICIAL228_URL"   "$OFFICIAL228_SHA256"
+          dl openssl.exe          "$OPENSSL_URL"       "$OPENSSL_SHA256"
+          dl python-embed.zip     "$PYTHON_EMBED_URL"  "$PYTHON_EMBED_SHA256"
+          unzip -q -o dl/xray.zip xray.exe -d dl/xray
+          unzip -q -o dl/xray-legacy.zip xray.exe -d dl/xray-legacy
+          unzip -q -o dl/sing-box.zip -d dl/sing-box
+          unzip -q -o dl/official228.zip -d dl/official228
+          unzip -q -o dl/python-embed.zip vcruntime140.dll -d dl/python
+          innoextract -q -d dl/openssl dl/openssl.exe
+          cp dl/hysteria2.exe dl/slipstream-client.exe bundle/nekoray/
+          cp dl/xray/xray.exe bundle/nekoray/xray.exe
+          cp dl/xray-legacy/xray.exe bundle/nekoray/xray-legacy.exe
+          cp "$(find dl/sing-box -name sing-box.exe | head -1)" bundle/nekoray/ovpncore.exe
+          cp dl/python/vcruntime140.dll bundle/nekoray/
+          cp dl/openssl/app/bin/libssl-1_1-x64.dll dl/openssl/app/bin/libcrypto-1_1-x64.dll bundle/nekoray/
+          # geo data + icons + translation: unchanged from official 2.28 ZIP
+          OFF="$(find dl/official228 -name geoip.dat | head -1 | xargs dirname)"
+          cp "$OFF"/geoip.dat "$OFF"/geosite.dat "$OFF"/geoip.db "$OFF"/geosite.db \
+             "$OFF"/nekoray.png "$OFF"/nekobox.png "$OFF"/qtbase_zh_CN.qm bundle/nekoray/
+
+      - name: Assemble portable bundle + ZIP + checksums
+        id: pack
+        shell: bash
+        run: |
+          set -euo pipefail
+          V="${{ steps.ver.outputs.version }}"
+          B=bundle/nekoray
+          cp build-gui/nekoray.exe "$B/"
+          cp build-root/nekoray/deployment/windows64/nekoray_core.exe \
+             build-root/nekoray/deployment/windows64/nekobox_core.exe \
+             build-root/nekoray/deployment/windows64/updater.exe "$B/"
+          cp extra-cores/sshcore.exe extra-cores/wgcore.exe extra-cores/dnstt-client.exe "$B/"
+          QT=toolchain/qt/5.15.2/mingw81_64
+          cp "$QT"/bin/Qt5Core.dll "$QT"/bin/Qt5Gui.dll "$QT"/bin/Qt5Widgets.dll \
+             "$QT"/bin/Qt5Network.dll "$QT"/bin/Qt5Svg.dll \
+             "$QT"/bin/libEGL.dll "$QT"/bin/libGLESv2.dll "$B/"
+          mkdir -p "$B/platforms" "$B/styles" "$B/imageformats" "$B/iconengines" "$B/bearer"
+          cp "$QT"/plugins/platforms/qwindows.dll "$B/platforms/"
+          cp "$QT"/plugins/styles/qwindowsvistastyle.dll "$B/styles/"
+          cp "$QT"/plugins/imageformats/qgif.dll "$QT"/plugins/imageformats/qico.dll \
+             "$QT"/plugins/imageformats/qjpeg.dll "$QT"/plugins/imageformats/qsvg.dll \
+             "$QT"/plugins/imageformats/qwebp.dll "$B/imageformats/"
+          cp "$QT"/plugins/iconengines/qsvgicon.dll "$B/iconengines/"
+          cp "$QT"/plugins/bearer/qgenericbearer.dll "$B/bearer/"
+          # MinGW runtime DLLs from the runner's mingw-w64
+          for dll in libgcc_s_seh-1.dll libstdc++-6.dll libwinpthread-1.dll; do
+            src="$(find /usr/lib/gcc/x86_64-w64-mingw32 /usr/x86_64-w64-mingw32 \
+                    -name "$dll" 2>/dev/null | grep -v debug | head -1)"
+            [ -n "$src" ] || { echo "::error::missing MinGW runtime $dll"; exit 1; }
+            cp "$src" "$B/"
+          done
+          cp build-root/nekoray/README.md "$B/README-${V}.md"
+          # completeness gate: every file the shipped ZIP has must exist
+          for f in nekoray.exe nekoray_core.exe nekobox_core.exe updater.exe \
+                   sshcore.exe wgcore.exe dnstt-client.exe slipstream-client.exe \
+                   hysteria2.exe xray.exe xray-legacy.exe ovpncore.exe \
+                   geoip.dat geosite.dat geoip.db geosite.db \
+                   nekoray.png nekobox.png qtbase_zh_CN.qm \
+                   Qt5Core.dll Qt5Gui.dll Qt5Widgets.dll Qt5Network.dll Qt5Svg.dll \
+                   libEGL.dll libGLESv2.dll libgcc_s_seh-1.dll libstdc++-6.dll \
+                   libwinpthread-1.dll libssl-1_1-x64.dll libcrypto-1_1-x64.dll \
+                   vcruntime140.dll platforms/qwindows.dll \
+                   styles/qwindowsvistastyle.dll imageformats/qgif.dll \
+                   imageformats/qico.dll imageformats/qjpeg.dll \
+                   imageformats/qsvg.dll imageformats/qwebp.dll \
+                   iconengines/qsvgicon.dll bearer/qgenericbearer.dll \
+                   "README-${V}.md"; do
+            [ -s "$B/$f" ] || { echo "::error::bundle missing $f"; exit 1; }
+          done
+          ZIP="nekoray-${V}-windows64.zip"
+          (cd bundle && zip -qr "../$ZIP" nekoray)
+          sha256sum "$ZIP" > SHA256SUMS.txt
+          cat SHA256SUMS.txt; ls -lh "$ZIP"
+          echo "zip=$ZIP" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: Nekoray ${{ steps.ver.outputs.version }} (Windows x64)
+          fail_on_unmatched_files: true
+          files: |
+            ${{ steps.pack.outputs.zip }}
+            SHA256SUMS.txt
+          body: |
+            Our modded Nekoray ${{ steps.ver.outputs.version }} for Windows x64 (portable).
+            Original look and behavior kept, with modern protocol support
+            and UI/routing improvements added.
+
+            Download `${{ steps.pack.outputs.zip }}`, extract fresh, and copy
+            your old `config` folder over. Unsigned exe; SmartScreen may warn.
+            Verify the download against `SHA256SUMS.txt`.
+
+            Built automatically by GitHub Actions from this repository's
+            source (see REBUILD.md for the full recipe and pinned
+            third-party cores). Source: this repo at this tag.
