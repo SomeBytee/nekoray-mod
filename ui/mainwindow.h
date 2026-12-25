@@ -149,6 +149,10 @@ private:
     void positionAddGroupButton();         // mod7
     void addGroupFromTabBar();             // mod7
     void editGroupFromTab(int index);      // mod7: double-click tab
+    void editGroupById(int gid);           // mod9: shared by double-click + tab menu
+    void showTabContextMenu(const QPoint &pos); // mod9: right-click tab menu
+    void openSubscriptionLink(int gid);    // mod9: open sub URL in browser
+    void updateSubscriptionForGroup(int gid); // mod9: shared by button + tab menu
     void refreshUpdateSubButton(); // mod6: track selected tab group
     QCheckBox *checkBox_MsServices = nullptr; // mod5
     QSystemTrayIcon *tray;

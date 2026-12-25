@@ -9,6 +9,7 @@
 #include "sys/AutoRun.hpp"
 #include "main/ProfileTools.hpp"
 #include "main/MsServices.hpp"
+#include "main/TabMenu.hpp"
 
 #include "ui/ThemeManager.hpp"
 #include "ui/Icon.hpp"
@@ -99,6 +100,13 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWi
     connect(addGroupButton, &QToolButton::clicked, this, [=] { addGroupFromTabBar(); });
     connect(ui->tabWidget->tabBar(), &QTabBar::tabBarDoubleClicked, this,
             [=](int index) { editGroupFromTab(index); });
+    // mod9: right-click a group tab for its subscription actions.
+    // QTabBar does not change the current tab on right-click, and
+    // the menu resolves the group from the clicked tab, so the
+    // selected tab is never switched or acted on by mistake.
+    ui->tabWidget->tabBar()->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(ui->tabWidget->tabBar(), &QWidget::customContextMenuRequested, this,
+            [=](const QPoint &pos) { showTabContextMenu(pos); });
     ui->tabWidget->installEventFilter(this);
     ui->tabWidget->tabBar()->installEventFilter(this);
     QTimer::singleShot(0, this, [this] { positionAddGroupButton(); });
@@ -1573,6 +1581,12 @@ void MainWindow::on_menu_update_subscription_triggered() {
         auto tabGid = ui->tabWidget->tabBar()->tabData(ui->tabWidget->currentIndex());
         if (tabGid.isValid()) gid0 = tabGid.toInt();
     }
+    updateSubscriptionForGroup(gid0);
+}
+
+// mod9: shared by the top-bar button (selected tab's group) and the
+// tab right-click menu (right-clicked tab's group).
+void MainWindow::updateSubscriptionForGroup(int gid0) {
     auto group = NekoRay::profileManager->GetGroup(gid0);
     if (group == nullptr || group->url.trimmed().isEmpty()) {
         show_log_impl(tr("[Subscription] Current group has no subscription URL, nothing to update."));
@@ -1932,7 +1946,10 @@ void MainWindow::addGroupFromTabBar() {
 
 void MainWindow::editGroupFromTab(int index) {
     if (index < 0 || index >= ui->tabWidget->tabBar()->count()) return;
-    auto gid = ui->tabWidget->tabBar()->tabData(index).toInt();
+    editGroupById(ui->tabWidget->tabBar()->tabData(index).toInt());
+}
+
+void MainWindow::editGroupById(int gid) {
     auto ent = NekoRay::profileManager->GetGroup(gid);
     if (ent == nullptr) return;
     auto dialog = new DialogEditGroup(ent, this);
@@ -1941,6 +1958,75 @@ void MainWindow::editGroupFromTab(int index) {
     if (ret != QDialog::Accepted) return;
     ent->Save();
     refresh_groups(); // tab label/icon + Update-subscription state
+}
+
+// mod9: right-click menu on a group tab. Always targets the
+// right-clicked tab's group; the selected tab does not change.
+void MainWindow::showTabContextMenu(const QPoint &pos) {
+    auto *bar = ui->tabWidget->tabBar();
+    int index = bar->tabAt(pos);
+    if (index < 0) return; // empty area of the tab bar
+    QVector<int> tabGids;
+    for (int i = 0; i < bar->count(); i++) tabGids += bar->tabData(i).toInt();
+    int gid = NekoRay::tabmenu::GidForTabIndex(tabGids, index);
+    auto group = NekoRay::profileManager->GetGroup(gid);
+    if (group == nullptr) return;
+    auto state = NekoRay::tabmenu::MenuStateForUrl(group->url);
+
+    QMenu menu(this);
+    menu.setToolTipsVisible(true);
+    auto *openAction = menu.addAction(tr("Open subscription link in browser"));
+    openAction->setEnabled(state.openEnabled);
+    if (!state.openEnabled) {
+        openAction->setToolTip(tr("This group has no subscription URL"));
+    }
+    connect(openAction, &QAction::triggered, this, [=] { openSubscriptionLink(gid); });
+
+    auto *updateAction = menu.addAction(tr("Update subscription"));
+    updateAction->setEnabled(state.updateEnabled);
+    if (!state.updateEnabled) {
+        updateAction->setToolTip(tr("This group has no subscription URL"));
+    }
+    connect(updateAction, &QAction::triggered, this,
+            [=] { updateSubscriptionForGroup(gid); });
+
+    menu.addSeparator();
+    auto *editAction = menu.addAction(tr("Edit group..."));
+    editAction->setEnabled(state.editEnabled);
+    connect(editAction, &QAction::triggered, this, [=] { editGroupById(gid); });
+
+    menu.exec(bar->mapToGlobal(pos));
+}
+
+// mod9: open the group's subscription URL in the default browser.
+// Only http/https URLs with a host are opened; the full URL (it may
+// contain a token) is never written to the log, only the host.
+void MainWindow::openSubscriptionLink(int gid) {
+    auto group = NekoRay::profileManager->GetGroup(gid);
+    if (group == nullptr) return;
+    auto check = NekoRay::tabmenu::CheckSubscriptionUrl(group->url);
+    if (!check.hasUrl) {
+        show_log_impl(tr("[Subscription] Group \"%1\" has no subscription URL.").arg(group->name));
+        return;
+    }
+    if (!check.openable) {
+        show_log_impl(tr("[Subscription] Not opening subscription link of group \"%1\": "
+                         "only http/https URLs can be opened in the browser.")
+                          .arg(group->name));
+        QMessageBox::warning(
+            this, tr("Open subscription link"),
+            tr("The subscription URL of group \"%1\" cannot be opened in the browser: "
+               "only http:// and https:// links are supported. "
+               "Check the URL in Edit group.")
+                .arg(group->name));
+        return;
+    }
+    show_log_impl(tr("[Subscription] Opening subscription link of group \"%1\" (%2) in browser.")
+                      .arg(group->name, check.host));
+    if (!QDesktopServices::openUrl(check.url)) {
+        QMessageBox::warning(this, tr("Open subscription link"),
+                             tr("Could not open the subscription link in the browser."));
+    }
 }
 
 // Qt's stylesheet polish writes the QSS min-height into the widget,

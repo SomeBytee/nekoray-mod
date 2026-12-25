@@ -612,3 +612,43 @@ auto-check.
 - Wine/Xvfb screenshot of top bar (blacksoft + System) with the
   "Update app" button. Real-Windows WG/AWG unconnected tests and
   the self-update replace/restart still need user confirmation.
+
+## 15. mod9 (right-click group tab menu)
+
+GUI-only; all cores byte-identical to mod8 (ZIP diff vs mod8:
+`nekoray.exe`, README renamed mod8 -> mod9). Rebuild GUI as §4
+after bumping `nekoray_version.txt` to `2.28-mod9` and re-running
+cmake configure (version is read at configure time).
+
+Right-clicking a group tab opens a small menu for THAT group
+(selected tab unchanged): "Open subscription link in browser",
+"Update subscription", "Edit group...". Local groups (no
+subscription URL) get Open/Update greyed with a tooltip; Edit
+always works.
+
+- `main/TabMenu.hpp`: pure helpers — tab index -> gid resolution
+  from tabData, subscription URL check (only http/https with a
+  host is openable; missing/other schemes refused, never guessed),
+  menu enable-state.
+- `ui/mainwindow.cpp`: `Qt::CustomContextMenu` on the tab bar,
+  `showTabContextMenu` resolves the group via `QTabBar::tabAt` +
+  `tabData` (right-clicked tab, not selected; QTabBar does not
+  switch tabs on right-click), `openSubscriptionLink` opens via
+  `QDesktopServices::openUrl` and logs host only (full URL may
+  contain a token). `updateSubscriptionForGroup(gid)` /
+  `editGroupById(gid)` factored out so the top-bar button and
+  double-click keep their exact previous behaviour.
+
+### mod9 tests
+
+- `test/mod9_harness.cpp`: 19/19 (tab->gid resolution incl.
+  out-of-range, URL validation http/https/host/case/spaces and
+  refusal of no-scheme/file/javascript/ftp/proxy-link, menu
+  enable-state local vs subscription vs non-http, real
+  QTabBar tabAt/tabData + no tab switch, real QMenu disabled
+  action + tooltip). Same build command as mod5.
+- Regression: mod8 40/40, mod7 34/34, mod6 20/20, mod5 44/44,
+  mod4 66/66, mod3 87/87, mod1 84/84.
+- Wine/Xvfb screenshots of the right-click menu on a subscription
+  tab and a local tab (blacksoft). Real-Windows right-click
+  behaviour still needs user confirmation.
