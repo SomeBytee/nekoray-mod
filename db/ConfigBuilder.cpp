@@ -109,19 +109,19 @@ namespace NekoRay {
                dataStore->split_exclusion_active && IsValidPort(dataStore->split_socks_port);
     }
 
-    inline ProcessEntrySet LoadSplitExclusionEntries() {
+    inline SplitEntrySets LoadSplitExclusionEntries() {
         QStringList warnings;
-        auto set = SplitExclusionEntrySet(dataStore->split_exclusion_entries, &warnings);
+        auto sets = SplitExclusionEntrySets(dataStore->split_exclusion_entries, &warnings);
         for (const auto &w: warnings) MW_show_log("[Split] " + w);
-        return set;
+        return sets;
     }
 
-    inline const ProcessEntrySet &SplitEntries(const QSharedPointer<BuildConfigStatus> &status) {
+    inline const SplitEntrySets &SplitEntries(const QSharedPointer<BuildConfigStatus> &status) {
         if (!status->splitEntrySetLoaded) {
-            status->splitEntrySet = LoadSplitExclusionEntries();
+            status->splitEntrySets = LoadSplitExclusionEntries();
             status->splitEntrySetLoaded = true;
         }
-        return status->splitEntrySet;
+        return status->splitEntrySets;
     }
 
     // mod6: folder rules of all actions merged and ordered for
@@ -384,7 +384,7 @@ namespace NekoRay {
         // Split apps that reach this core via System Proxy/VPN are
         // routed here (rules prepended at final assembly), so they
         // still exit through the Split profile.
-        if (SplitExclusionApplies(status) && SplitEntries(status).any()) {
+        if (SplitExclusionApplies(status) && SplitEntries(status).anyChain()) {
             status->outbounds += SplitSocksOutboundV2Ray(dataStore->split_socks_port);
         }
 
@@ -992,7 +992,7 @@ namespace NekoRay {
         };
         // mod18: chain outbound to the private Split instance
         // (see the V2Ray builder).
-        if (SplitExclusionApplies(status) && SplitEntries(status).any()) {
+        if (SplitExclusionApplies(status) && SplitEntries(status).anyChain()) {
             status->outbounds += SplitSocksOutboundSingBox(dataStore->split_socks_port);
         }
         if (!status->forTest) {
@@ -1306,7 +1306,9 @@ namespace NekoRay {
         // straight to the private Split instance (split-socks),
         // before the VPN process/CIDR rules, so they never enter
         // the main SOCKS inbound and still exit through the Split
-        // profile (win over a white-list VPN process rule naming
+        // profile (mod19 Proxy-style entries: TCP chained, UDP direct
+        // here too, so TUN cannot capture voice/game UDP; win over
+        // a white-list VPN process rule naming
         // them; direct here was the mod16/17 bug). Injected through
         // the same placeholder so a user-supplied
         // vpn/sing-box-vpn.json override gets the rules too; the
@@ -1319,7 +1321,8 @@ namespace NekoRay {
         if (splitChainSidecar) {
             QString exclusion_rules;
             for (const auto &rule: SplitExclusionRulesSingBox(LoadSplitExclusionEntries(),
-                                                              QJsonArray())) {
+                                                              QJsonArray(),
+                                                              QStringLiteral("direct"))) {
                 exclusion_rules += "," + QJsonObject2QString(rule.toObject(), false);
             }
             process_name_rule = exclusion_rules + process_name_rule;

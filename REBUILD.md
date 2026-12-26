@@ -1007,3 +1007,47 @@ Recv/Send signatures — no other defects found.
   test/export/split-off/no-port emit nothing; sidecar chain +
   outbound injection without placeholder). GUI cross-compile.
   Real-Windows Split+System Proxy confirmation still pending.
+
+## 25. mod19: per-entry Split protocol modes ([TCP] [UDP])
+
+- UI: each Split app/folder row has three checkboxes —
+  [enable] [TCP] [UDP] path, column header + tooltips. Both
+  protocol boxes ticked by default. Ticked = via Split config,
+  unticked = completely direct. Full / TCP-only Proxy-style
+  (Discord voice direct) / UDP-only (game UDP via config, TCP
+  direct) / neither = direct/excluded. Disabled entries keep
+  their mode (greyed boxes).
+- Storage: same appmode_apps string; line prefixes
+  "#tcp-only:" / "#udp-only:" / "#direct:" combinable with
+  "#disabled:" either order ("#proxy:" accepted as tcp-only
+  alias) in main/AppRoutingEntries.hpp. Old entries load Full;
+  new entries (incl. running-process picker) default Full;
+  duplicate copies union protocols. Downgrade: older builds
+  treat prefixed lines as comments, so non-Full entries are
+  inert there (never silently full-tunneled).
+- Engine: BuildProxiFyreConfigJson emits up to three rules to
+  the same private SOCKS in order — "nekoray-split-tcp"
+  (["TCP"]), "nekoray-split-udp" (["UDP"]), "nekoray-split"
+  (["TCP","UDP"]); Direct entries go into excludes (win over
+  rules + inheritance). includeChildren/bypassLan apply to
+  all rules. DNS: dns.proxyId must name a TCP+UDP rule, so
+  with Route DNS on the Full rule is always emitted (empty
+  appNames when no Full entries); DNS is global — on: all DNS
+  via Split config regardless of checkboxes, off: all
+  port-53 direct incl. UDP-only apps' DNS.
+- Main-core chain (main/SplitExclusion.hpp SplitEntrySets):
+  Direct / TCP-only / UDP-only / Full in that order (matching
+  engine order); checked protocols -> split-socks, unchecked
+  -> bypass (main) / direct (TUN sidecar), highest precedence
+  over app/Microsoft/domain/IP/DNS/custom, so System
+  Proxy/VPN cannot capture direct traffic. Port-53 follows
+  its protocol's checkbox in the cores. split-socks outbound
+  emitted only when some entry chains a protocol.
+- Tests: test/mod19_harness.cpp (all 4 combos: storage
+  roundtrip/migration/disabled/duplicate union, ProxiFyre
+  rules incl. only-partial DNS on/off, only-direct excludes,
+  only-full; V2Ray + sing-box TUN + sidecar per combo).
+  proxifyre harness 95/95. GUI cross-compile + Wine panel
+  screenshot. Real-Windows confirmation pending: Discord
+  TCP-only voice direct, game UDP-only, with System Proxy
+  and VPN on.

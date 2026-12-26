@@ -75,6 +75,7 @@ private:
 
     void fillProfiles();
     void fillApps();
+    void refreshAppItem(class QListWidgetItem *item); // mod19 mode label/tooltip
     void saveSettings();
     void refreshStatus();
     void addEntries(const QStringList &texts);

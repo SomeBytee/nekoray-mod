@@ -789,10 +789,12 @@ bool MainWindow::startAppMode(QString *errorOut) {
     currentSession = session;
     appModeProfileId = ent->id;
     setAppModeState(AppModeState::Starting, tr("Split connection starting…"));
-    show_log_impl(tr("[AppMode] Starting: %1 app entr%2 through %3 (ProxiFyre engine)")
+    show_log_impl(tr("[AppMode] Starting: %1 app entr%2 through %3 (ProxiFyre engine, "
+                     "%4 with partial/direct protocol modes)")
                       .arg(NekoRay::appmode::EnabledAppCount(apps))
                       .arg(NekoRay::appmode::EnabledAppCount(apps) == 1 ? "y" : "ies")
-                      .arg(ent->bean->DisplayTypeAndName()));
+                      .arg(ent->bean->DisplayTypeAndName())
+                      .arg(NekoRay::appmode::EnabledPartialCount(apps)));
 
     StartParams params;
     params.ent = ent;
@@ -841,7 +843,8 @@ bool MainWindow::startAppMode(QString *errorOut) {
             NekoRay::dataStore->split_socks_port = socksPort;
             NekoRay::dataStore->split_exclusion_active = true;
             show_log_impl(tr("[Split] Split apps chained to Split connection in main "
-                             "connection (%1 entries, 127.0.0.1:%2)")
+                             "connection (%1 entries, 127.0.0.1:%2; unchecked "
+                             "protocols go direct)")
                               .arg(exclusionCount)
                               .arg(socksPort));
             if (NekoRay::dataStore->spmode_system_proxy) {

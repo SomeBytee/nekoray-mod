@@ -1,8 +1,10 @@
-# Nekoray 2.28-mod18 — Windows x64 (portable) ⭐ PERFECT BUILD
+# Nekoray 2.28-mod19 — Windows x64 (portable)
 
 > **⭐ PERFECT BUILD (2026-12-26): mod18 is marked the perfect
 > build for now** — Split connection (ProxiFyre) + System Proxy
-> conflict fixed and confirmed. Download this one.
+> conflict fixed and confirmed. mod19 builds on it with the
+> per-app Proxy-style option below; mod18 remains the marked
+> perfect build until mod19 is confirmed on Windows.
 
 Our modded build of Nekoray 2.28, kept exactly as the original
 looks and works, with modern protocol support and UI/routing
@@ -10,12 +12,35 @@ improvements added on top. Existing profiles and saved settings
 are preserved. Unsigned exe; SmartScreen may warn.
 
 **Download:** see the [Releases](../../releases) page for the
-Windows ZIP (`nekoray-2.28-mod18-windows64.zip`, tag `2.28-mod18`).
+Windows ZIP (`nekoray-2.28-mod19-windows64.zip`, tag `2.28-mod19`).
 Extract fresh and copy your old `config` folder over. Verify the
 ZIP against the release's `SHA256SUMS.txt` (the CI-built ZIP hash
 is published there; it differs from any locally built copy).
 
-New in mod18:
+New in mod19:
+- Per-app Split protocol choice: each app/folder row in Split
+  connection has **[TCP] [UDP] checkboxes** (both ticked by
+  default, next to its enable checkbox). Ticked protocol goes
+  through the chosen Split config; unticked is completely
+  direct on your own internet, even with System Proxy / VPN
+  on. **Both ticked = Full tunnel** (default, unchanged, like
+  Netch). **TCP only = Proxy-style** like System Proxy /
+  Proxifier (Discord handled through your config, voice
+  direct). **UDP only** = voice/game UDP through your config,
+  TCP direct. **Neither = direct/excluded** (stays listed,
+  nothing captured). Child-process option applies to all.
+  DNS stays global: Route DNS through tunnel on (default) =
+  all DNS via the Split config whatever the checkboxes say
+  (voice/game UDP still follows its checkbox); off = all DNS
+  direct, including UDP-only apps' DNS. Existing entries load
+  both-ticked; mode stored per entry (disabled keeps mode).
+  Applies on next Start if Split is running; restart the app
+  for existing connections.
+- All mod18 features kept (the perfect build): Split + System
+  Proxy chain, normal exe, proxifyre/ folder + Download
+  engine, Install/Uninstall driver, release guard.
+
+New in mod18 — ⭐ PERFECT BUILD:
 - Split connection + System Proxy conflict fixed. Apps that use
   the Windows system proxy themselves (Chrome, Discord) connect
   to the main connection on loopback, where the ProxiFyre driver

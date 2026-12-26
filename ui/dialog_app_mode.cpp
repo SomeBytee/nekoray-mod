@@ -62,10 +62,35 @@ void ShowSplitConnectionHelp(QWidget *parent) {
             "<li>Press <b>Start Split connection</b>. The dot next to the "
             "top-bar button turns green while it runs, red while stopped.</li>"
             "</ul>"
+            "<p><b>TCP / UDP checkboxes per app</b></p>"
+            "<ul>"
+            "<li>Each app/folder row has <b>TCP</b> and <b>UDP</b> "
+            "checkboxes, both ticked by default. A ticked protocol "
+            "goes through the chosen config; an unticked protocol "
+            "is completely direct on your own internet and is "
+            "never touched, even with System Proxy / VPN on.</li>"
+            "<li><b>TCP + UDP ticked — Full tunnel</b> (default): "
+            "everything through the config, like Netch.</li>"
+            "<li><b>TCP only (UDP unticked) — Proxy-style</b>, like "
+            "System Proxy / Proxifier: Discord is handled through "
+            "your config, but voice connects direct.</li>"
+            "<li><b>UDP only (TCP unticked)</b>: voice/game UDP "
+            "through your config, TCP direct on your own internet.</li>"
+            "<li><b>Neither ticked — direct/excluded</b>: the entry "
+            "stays in the list but nothing of it is captured.</li>"
+            "<li>DNS is the one exception: Windows resolves names "
+            "centrally, so DNS cannot follow per-app checkboxes. "
+            "With <b>Route DNS through tunnel</b> on (default), all "
+            "DNS uses the Split config whatever the checkboxes say "
+            "(voice/game UDP still follows its checkbox). With it "
+            "off, all DNS is direct for every entry — including "
+            "UDP-only apps' DNS.</li>"
+            "</ul>"
             "<p><b>What happens</b></p>"
             "<ul>"
-            "<li>Only the selected apps are fully tunneled through the chosen "
-            "config — TCP and UDP, including programs they start if "
+            "<li>Only the selected apps go through the chosen "
+            "config, per their TCP/UDP checkboxes (see above), "
+            "including programs they start if "
             "<b>child processes</b> is ticked. With <b>Route DNS through "
             "tunnel</b> on (default), DNS lookups also go through the "
             "tunnel so they do not leak; Windows resolves names centrally, "
@@ -137,8 +162,14 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
     vbox->addLayout(headerRow);
     connect(helpBtn, &QPushButton::clicked, this, [this] { ShowSplitConnectionHelp(this); });
 
-    auto *hint = new QLabel(tr("Only the apps listed below are fully tunneled (TCP and UDP) "
-                               "through the selected config, like Netch Process Mode, using the "
+    auto *hint = new QLabel(tr("Only the apps listed below go through the selected config, "
+                               "per row: tick TCP and/or UDP for the protocols that should "
+                               "use the config; unticked protocols are completely direct "
+                               "on your own internet. Both ticked (default) = Full tunnel "
+                               "like Netch. TCP only = Proxy-style like System Proxy / "
+                               "Proxifier (Discord via config, voice direct). UDP only = "
+                               "game/voice UDP via config, TCP direct. Neither = "
+                               "direct/excluded. Engine: the "
                                "ProxiFyre engine (Windows Packet Filter driver — install it once "
                                "below). Everything else keeps following the main connection / "
                                "System Proxy / VPN mode. No virtual adapter is created and no "
@@ -166,6 +197,17 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
     vbox->addWidget(pingLabel);
 
     vbox->addWidget(new QLabel(tr("Apps to tunnel:"), this));
+    // mod19: column header for the per-row checkboxes.
+    auto *appHeader = new QLabel(
+        tr("Enable      TCP      UDP      App / folder"),
+        this);
+    appHeader->setToolTip(
+        tr("Each row: Enable, then TCP and UDP checkboxes. Ticked protocol "
+           "goes through the Split config; unticked is completely direct. "
+           "Both ticked = Full tunnel. TCP only = Proxy-style (Discord via "
+           "config, voice direct). UDP only = game UDP via config, TCP "
+           "direct. Neither = direct/excluded."));
+    vbox->addWidget(appHeader);
     appList = new QListWidget(this);
     appList->setSelectionMode(QAbstractItemView::ExtendedSelection);
     appList->setMinimumHeight(150);
@@ -211,8 +253,10 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
     dnsProxyCheck->setToolTip(
         tr("Windows resolves names centrally, so DNS cannot be split per "
            "app: while Split connection runs, every app's DNS lookups use "
-           "the selected config. Turn off only if that breaks local name "
-           "resolution; selected apps' lookups may then leak outside."));
+           "the selected config, whatever the TCP/UDP checkboxes say "
+           "(voice/game UDP still follows its checkbox). Turn off only if "
+           "that breaks local name resolution; then all DNS is direct, "
+           "including UDP-only apps' DNS."));
     vbox->addWidget(dnsProxyCheck);
     bypassLanCheck = new QCheckBox(
         tr("Keep LAN destinations direct"), this);
@@ -315,15 +359,6 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
     connect(appList, &QListWidget::itemSelectionChanged, this, [this] {
         removeBtn->setEnabled(!appList->selectedItems().isEmpty());
     });
-    connect(appList, &QListWidget::itemChanged, this, [this](QListWidgetItem *item) {
-        if (item->checkState() == Qt::Checked) {
-            item->setData(Qt::ForegroundRole, QVariant());
-        } else {
-            item->setForeground(QBrush(Qt::gray));
-        }
-        saveSettings();
-        refreshStatus();
-    });
     connect(profileCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
         saveSettings();
         refreshStatus();
@@ -399,23 +434,125 @@ void DialogAppMode::fillProfiles() {
     if (selectIndex >= 0) profileCombo->setCurrentIndex(selectIndex);
 }
 
+void DialogAppMode::refreshAppItem(QListWidgetItem *item) {
+    const auto text = item->data(Qt::UserRole).toString();
+    const auto mode = static_cast<NekoRay::SplitAppMode>(item->data(Qt::UserRole + 1).toInt());
+    const bool enabled = item->data(Qt::UserRole + 2).toBool();
+    auto kind = NekoRay::ClassifyAppRoutingEntry(text);
+    const QString kindText = kind == NekoRay::AppRoutingEntryKind::Folder
+                                 ? tr("Folder: everything launched from here, including subfolders")
+                             : kind == NekoRay::AppRoutingEntryKind::Path
+                                 ? tr("Exe path")
+                                 : tr("Exe name");
+    const QString modeText =
+        mode == NekoRay::SplitAppMode::Full
+            ? tr("Full tunnel: TCP and UDP through the Split config, like Netch.")
+        : mode == NekoRay::SplitAppMode::TcpOnly
+            ? tr("TCP only (Proxy-style): TCP through the Split config, UDP "
+                 "completely direct (Discord voice direct), like System "
+                 "Proxy / Proxifier.")
+        : mode == NekoRay::SplitAppMode::UdpOnly
+            ? tr("UDP only: UDP through the Split config, TCP completely "
+                 "direct on your own internet.")
+            : tr("Direct/excluded: neither protocol is captured.");
+    item->setToolTip(kindText + "\n" + modeText);
+    if (auto *row = appList->itemWidget(item)) {
+        if (auto *label = row->findChild<QLabel *>(QStringLiteral("appNameLabel"))) {
+            label->setText(text);
+            label->setEnabled(enabled);
+        }
+        if (auto *enableCheck = row->findChild<QCheckBox *>(QStringLiteral("enableCheck"))) {
+            QSignalBlocker blocker(enableCheck);
+            enableCheck->setChecked(enabled);
+        }
+        if (auto *tcpCheck = row->findChild<QCheckBox *>(QStringLiteral("tcpCheck"))) {
+            QSignalBlocker blocker(tcpCheck);
+            tcpCheck->setChecked(NekoRay::SplitModeTcpViaConfig(mode));
+            tcpCheck->setEnabled(enabled);
+        }
+        if (auto *udpCheck = row->findChild<QCheckBox *>(QStringLiteral("udpCheck"))) {
+            QSignalBlocker blocker(udpCheck);
+            udpCheck->setChecked(NekoRay::SplitModeUdpViaConfig(mode));
+            udpCheck->setEnabled(enabled);
+        }
+    }
+}
+
 void DialogAppMode::fillApps() {
     appList->clear();
     for (const auto &e: NekoRay::ParseAppRoutingEntries(NekoRay::dataStore->appmode_apps)) {
-        auto *item = new QListWidgetItem(e.text, appList);
+        auto *item = new QListWidgetItem(appList);
         item->setData(Qt::UserRole, e.text);
-        item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
-        item->setCheckState(e.enabled ? Qt::Checked : Qt::Unchecked);
+        item->setData(Qt::UserRole + 1, static_cast<int>(e.mode));
+        item->setData(Qt::UserRole + 2, e.enabled);
         auto kind = NekoRay::ClassifyAppRoutingEntry(e.text);
         item->setIcon(style()->standardIcon(kind == NekoRay::AppRoutingEntryKind::Folder
                                                 ? QStyle::SP_DirIcon
                                                 : QStyle::SP_FileIcon));
-        item->setToolTip(kind == NekoRay::AppRoutingEntryKind::Folder
-                             ? tr("Folder: everything launched from here, including subfolders")
-                         : kind == NekoRay::AppRoutingEntryKind::Path
-                             ? tr("Exe path")
-                             : tr("Exe name"));
-        if (!e.enabled) item->setForeground(QBrush(Qt::gray));
+        // mod19: per-row checkboxes — [enable] [TCP] [UDP] path.
+        // Ticked protocol via Split config, unticked direct.
+        // Disabled entries keep their mode (greyed).
+        auto *row = new QWidget(appList);
+        auto *rowLayout = new QHBoxLayout(row);
+        rowLayout->setContentsMargins(4, 1, 4, 1);
+        rowLayout->setSpacing(8);
+        auto *enableCheck = new QCheckBox(row);
+        enableCheck->setObjectName(QStringLiteral("enableCheck"));
+        enableCheck->setToolTip(tr("Enable this entry"));
+        enableCheck->setAccessibleName(tr("Enable %1").arg(e.text));
+        auto *tcpCheck = new QCheckBox(tr("TCP"), row);
+        tcpCheck->setObjectName(QStringLiteral("tcpCheck"));
+        tcpCheck->setToolTip(
+            tr("TCP ticked: TCP through the Split config.\n"
+               "TCP unticked: TCP completely direct on your own internet."));
+        tcpCheck->setAccessibleName(tr("TCP via Split config for %1").arg(e.text));
+        auto *udpCheck = new QCheckBox(tr("UDP"), row);
+        udpCheck->setObjectName(QStringLiteral("udpCheck"));
+        udpCheck->setToolTip(
+            tr("UDP ticked: UDP through the Split config.\n"
+               "UDP unticked: UDP completely direct on your own internet "
+               "(Discord voice / game ping direct)."));
+        udpCheck->setAccessibleName(tr("UDP via Split config for %1").arg(e.text));
+        auto *label = new QLabel(e.text, row);
+        label->setObjectName(QStringLiteral("appNameLabel"));
+        label->setTextInteractionFlags(Qt::NoTextInteraction);
+        rowLayout->addWidget(enableCheck);
+        rowLayout->addWidget(tcpCheck);
+        rowLayout->addWidget(udpCheck);
+        rowLayout->addWidget(label, 1);
+        item->setSizeHint(row->sizeHint());
+        appList->setItemWidget(item, row);
+        refreshAppItem(item);
+        connect(enableCheck, &QCheckBox::toggled, this, [this, item](bool checked) {
+            item->setData(Qt::UserRole + 2, checked);
+            refreshAppItem(item);
+            saveSettings();
+            refreshStatus();
+        });
+        auto protocolToggled = [this, item](bool tcp, bool checked) {
+            auto mode = static_cast<NekoRay::SplitAppMode>(item->data(Qt::UserRole + 1).toInt());
+            const bool tcpVia = tcp ? checked : NekoRay::SplitModeTcpViaConfig(mode);
+            const bool udpVia = tcp ? NekoRay::SplitModeUdpViaConfig(mode) : checked;
+            mode = NekoRay::SplitModeFromProtocols(tcpVia, udpVia);
+            item->setData(Qt::UserRole + 1, static_cast<int>(mode));
+            refreshAppItem(item);
+            hintLabel->setText(
+                mode == NekoRay::SplitAppMode::Full
+                    ? tr("Full tunnel: TCP and UDP via Split config.")
+                : mode == NekoRay::SplitAppMode::TcpOnly
+                    ? tr("TCP only (Proxy-style): TCP via Split config, UDP direct.")
+                : mode == NekoRay::SplitAppMode::UdpOnly
+                    ? tr("UDP only: UDP via Split config, TCP direct.")
+                    : tr("Direct/excluded: neither protocol captured."));
+            hintLabel->setText(hintLabel->text() +
+                               tr(" Applies on next Start if Split is running."));
+            saveSettings();
+            refreshStatus();
+        };
+        connect(tcpCheck, &QCheckBox::toggled, this,
+                [protocolToggled](bool checked) { protocolToggled(true, checked); });
+        connect(udpCheck, &QCheckBox::toggled, this,
+                [protocolToggled](bool checked) { protocolToggled(false, checked); });
     }
 }
 
@@ -424,8 +561,9 @@ void DialogAppMode::addEntries(const QStringList &texts) {
     QList<NekoRay::AppRoutingEntry> entries;
     for (int i = 0; i < appList->count(); i++) {
         auto *item = appList->item(i);
-        entries << NekoRay::AppRoutingEntry{item->data(Qt::UserRole).toString(),
-                                            item->checkState() == Qt::Checked};
+        entries << NekoRay::AppRoutingEntry{
+            item->data(Qt::UserRole).toString(), item->data(Qt::UserRole + 2).toBool(),
+            static_cast<NekoRay::SplitAppMode>(item->data(Qt::UserRole + 1).toInt())};
     }
     int skipped = 0;
     int added = NekoRay::AddAppRoutingEntries(entries, texts, &skipped);
@@ -443,8 +581,9 @@ void DialogAppMode::saveSettings() {
     QList<NekoRay::AppRoutingEntry> entries;
     for (int i = 0; i < appList->count(); i++) {
         auto *item = appList->item(i);
-        entries << NekoRay::AppRoutingEntry{item->data(Qt::UserRole).toString(),
-                                            item->checkState() == Qt::Checked};
+        entries << NekoRay::AppRoutingEntry{
+            item->data(Qt::UserRole).toString(), item->data(Qt::UserRole + 2).toBool(),
+            static_cast<NekoRay::SplitAppMode>(item->data(Qt::UserRole + 1).toInt())};
     }
     NekoRay::dataStore->appmode_apps = NekoRay::SerializeAppRoutingEntries(entries);
     if (includeChildrenCheck != nullptr)

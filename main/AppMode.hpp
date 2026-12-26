@@ -169,6 +169,13 @@ namespace NekoRay::appmode {
     };
 
     inline QString ProxiFyreRuleId() { return QStringLiteral("nekoray-split"); }
+    // mod19 partial-protocol rules. Evaluated before the Full
+    // rule (ProxiFyre first-match-wins), matching the main-core
+    // chain rule order for overlapping entries. Direct entries
+    // (neither protocol) go into excludes, which win over all
+    // rules and stop child-process inheritance.
+    inline QString ProxiFyreTcpRuleId() { return QStringLiteral("nekoray-split-tcp"); }
+    inline QString ProxiFyreUdpRuleId() { return QStringLiteral("nekoray-split-udp"); }
     inline QString ProxiFyreDirName() { return QStringLiteral("proxifyre"); }
     inline QString DriverMsiFileName() {
         return QStringLiteral("Windows.Packet.Filter.3.6.2.1.x64.msi");
@@ -355,47 +362,82 @@ namespace NekoRay::appmode {
         return out;
     }
 
-    // app-config.json for the portable engine folder. One rule:
-    // the selected apps -> the private instance SOCKS. DNS Proxy
-    // mode is GLOBAL (every process's port 53, because Windows
-    // resolves in the Dnscache service, not the requesting app);
-    // that is what stops selected apps' lookups leaking, at the
-    // cost of other apps' DNS also using the tunnel. The panel
-    // toggle labels it exactly that way; off = key omitted =
-    // ProxiFyre's Direct default. serverOverride pins the
-    // resolver reached through the tunnel (DnsProxyServerOverride).
-    // Known engine limit, also stated in the panel help:
-    // fragmented IPv6 UDP is not redirected and passes direct.
+    // app-config.json for the portable engine folder. mod19:
+    // up to three rules to the same private-instance SOCKS, in
+    // order: TCP-only entries (supportedProtocols ["TCP"], UDP
+    // never captured = direct own internet, Discord voice),
+    // UDP-only entries (["UDP"], TCP direct, game UDP via
+    // config), Full entries (["TCP","UDP"], historical).
+    // Direct entries (neither checked) are added to excludes.
+    // A rule is emitted only when it has entries, except the
+    // Full rule is also emitted (empty appNames, matches
+    // nothing) when DNS Proxy mode is on: dns.proxyId must name
+    // a TCP+UDP rule. DNS Proxy mode is GLOBAL (every process's
+    // port 53, Windows resolves in Dnscache): on = all DNS via
+    // the Split config regardless of the TCP/UDP checkboxes
+    // (incl. TCP-only apps' DNS and Direct entries'; voice/game
+    // UDP still follows its checkbox), off = all port-53 direct
+    // for every mode (incl. UDP-only apps' DNS). Panel labels it
+    // exactly that way. serverOverride pins the resolver reached
+    // through the tunnel. Known limit: fragmented IPv6 UDP is
+    // not redirected and passes direct.
     inline QJsonObject BuildProxiFyreConfigJson(int socksPort,
                                                 const QList<AppRoutingEntry> &apps,
                                                 const ProxiFyreOptions &options,
                                                 const QString &appDir) {
-        QJsonArray appNames;
-        QStringList seen;
-        for (const auto &e: apps) {
-            auto name = ProxiFyreAppNameForEntry(e);
-            if (name.isEmpty()) continue;
-            if (seen.contains(name.toLower())) continue;
-            seen << name.toLower();
-            appNames += name;
+        auto appNamesFor = [&](SplitAppMode mode) {
+            QJsonArray appNames;
+            QStringList seen;
+            for (const auto &e: apps) {
+                if (e.mode != mode) continue;
+                auto name = ProxiFyreAppNameForEntry(e);
+                if (name.isEmpty()) continue;
+                if (seen.contains(name.toLower())) continue;
+                seen << name.toLower();
+                appNames += name;
+            }
+            return appNames;
+        };
+        auto makeRule = [&](const QString &id, const QJsonArray &appNames,
+                            const QJsonArray &protocols) {
+            return QJsonObject{
+                {QStringLiteral("id"), id},
+                {QStringLiteral("appNames"), appNames},
+                {QStringLiteral("includeChildren"), options.includeChildren},
+                {QStringLiteral("socks5ProxyEndpoint"),
+                 QStringLiteral("127.0.0.1:%1").arg(socksPort)},
+                {QStringLiteral("supportedProtocols"), protocols},
+                {QStringLiteral("supportedAddressFamilies"),
+                 QJsonArray{QStringLiteral("IPv4"), QStringLiteral("IPv6")}},
+            };
+        };
+        QJsonArray proxies;
+        const auto tcpNames = appNamesFor(SplitAppMode::TcpOnly);
+        if (!tcpNames.isEmpty()) {
+            proxies += makeRule(ProxiFyreTcpRuleId(), tcpNames,
+                                QJsonArray{QStringLiteral("TCP")});
+        }
+        const auto udpNames = appNamesFor(SplitAppMode::UdpOnly);
+        if (!udpNames.isEmpty()) {
+            proxies += makeRule(ProxiFyreUdpRuleId(), udpNames,
+                                QJsonArray{QStringLiteral("UDP")});
+        }
+        const auto fullNames = appNamesFor(SplitAppMode::Full);
+        if (!fullNames.isEmpty() || options.dnsProxy) {
+            proxies += makeRule(ProxiFyreRuleId(), fullNames,
+                                QJsonArray{QStringLiteral("TCP"), QStringLiteral("UDP")});
         }
         QJsonArray excludes;
         for (const auto &name: ProxiFyreExcludes(appDir)) excludes += name;
-        QJsonObject rule{
-            {QStringLiteral("id"), ProxiFyreRuleId()},
-            {QStringLiteral("appNames"), appNames},
-            {QStringLiteral("includeChildren"), options.includeChildren},
-            {QStringLiteral("socks5ProxyEndpoint"),
-             QStringLiteral("127.0.0.1:%1").arg(socksPort)},
-            {QStringLiteral("supportedProtocols"),
-             QJsonArray{QStringLiteral("TCP"), QStringLiteral("UDP")}},
-            {QStringLiteral("supportedAddressFamilies"),
-             QJsonArray{QStringLiteral("IPv4"), QStringLiteral("IPv6")}},
-        };
+        // Direct entries: excluded from capture entirely (wins
+        // over overlapping Full/partial entries and inheritance).
+        for (const auto &name: appNamesFor(SplitAppMode::Direct)) {
+            if (!excludes.contains(name)) excludes += name;
+        }
         QJsonObject cfg{
             {QStringLiteral("logLevel"), QStringLiteral("Info")},
             {QStringLiteral("bypassLan"), options.bypassLan},
-            {QStringLiteral("proxies"), QJsonArray{rule}},
+            {QStringLiteral("proxies"), proxies},
             {QStringLiteral("excludes"), excludes},
         };
         if (options.dnsProxy) {
@@ -554,6 +596,14 @@ namespace NekoRay::appmode {
         int n = 0;
         for (const auto &e: apps)
             if (e.enabled) n++;
+        return n;
+    }
+
+    // mod19: enabled entries that are not Full (partial/direct).
+    inline int EnabledPartialCount(const QList<AppRoutingEntry> &apps) {
+        int n = 0;
+        for (const auto &e: apps)
+            if (e.enabled && e.mode != SplitAppMode::Full) n++;
         return n;
     }
 

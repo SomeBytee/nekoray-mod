@@ -17,7 +17,31 @@
 // Migration: mod5/mod6 lists (no #disabled lines) load as
 // all-enabled entries. Plain comments and blank lines are dropped
 // on the first mod7 save (they were never rules).
-
+//
+// mod19: per-entry Split protocol choice, shown as two
+// checkboxes on each Split row: [TCP] [UDP], both checked by
+// default. Each checked protocol goes through the Split
+// config; each unchecked protocol is completely direct on the
+// user's own internet:
+//   TCP+UDP checked  Full tunnel (default, historical)
+//   TCP only         Proxy-style, like System Proxy/Proxifier
+//                    (Discord handled via config, voice direct)
+//   UDP only         game/voice UDP via config, TCP direct
+//   neither          entry direct/excluded (no capture; main
+//                    chain also forces direct at highest
+//                    precedence while Split runs)
+// Stored in the same appmode_apps string as a line prefix,
+// combinable with "#disabled:" in either order:
+//     discord.exe                  (Full)
+//     #tcp-only: discord.exe       (TCP via config, UDP direct)
+//     #udp-only: game.exe          (UDP via config, TCP direct)
+//     #direct: tool.exe            (neither; direct/excluded)
+//     #disabled: #udp-only: x.exe  (disabled, mode kept)
+// "#proxy:" from the first mod19 draft is accepted as an alias
+// of "#tcp-only:". Old entries load Full; downgrade: older
+// builds treat prefixed lines as comments, so non-Full entries
+// are inert there (never silently full-tunneled); Full entries
+// keep working. Routing Settings lists never set the mode.
 #include <QList>
 #include <QRegularExpression>
 #include <QString>
@@ -25,12 +49,33 @@
 
 namespace NekoRay {
 
+    // mod19 Split per-entry protocol mode (see header comment).
+    // Full (TCP+UDP via config) is the default everywhere.
+    enum class SplitAppMode { Full, TcpOnly, UdpOnly, Direct };
+
+    inline bool SplitModeTcpViaConfig(SplitAppMode m) {
+        return m == SplitAppMode::Full || m == SplitAppMode::TcpOnly;
+    }
+    inline bool SplitModeUdpViaConfig(SplitAppMode m) {
+        return m == SplitAppMode::Full || m == SplitAppMode::UdpOnly;
+    }
+    inline SplitAppMode SplitModeFromProtocols(bool tcp, bool udp) {
+        if (tcp && udp) return SplitAppMode::Full;
+        if (tcp) return SplitAppMode::TcpOnly;
+        if (udp) return SplitAppMode::UdpOnly;
+        return SplitAppMode::Direct;
+    }
+
     struct AppRoutingEntry {
         QString text; // as entered (trimmed): exe name, exe path, or folder
         bool enabled = true;
+        SplitAppMode mode = SplitAppMode::Full; // mod19, Split list only
     };
 
     inline QString AppRoutingDisabledPrefix() { return QStringLiteral("#disabled:"); }
+    inline QString AppRoutingTcpOnlyPrefix() { return QStringLiteral("#tcp-only:"); }
+    inline QString AppRoutingUdpOnlyPrefix() { return QStringLiteral("#udp-only:"); }
+    inline QString AppRoutingDirectPrefix() { return QStringLiteral("#direct:"); }
 
     // Normalized identity of an entry for duplicate detection:
     // case-insensitive, '/' == '\', quotes and the folder: prefix
@@ -81,11 +126,33 @@ namespace NekoRay {
             line = line.trimmed();
             if (line.isEmpty()) continue;
             bool enabled = true;
-            if (line.startsWith(AppRoutingDisabledPrefix(), Qt::CaseInsensitive)) {
-                enabled = false;
-                line = line.mid(AppRoutingDisabledPrefix().length()).trimmed();
-                if (line.isEmpty()) continue;
-            } else if (line.startsWith('#')) {
+            auto mode = SplitAppMode::Full;
+            // mod19: strip "#disabled:" / mode prefixes in
+            // either order ("#disabled: #udp-only: x" etc.).
+            bool stripped = true;
+            while (stripped) {
+                stripped = false;
+                if (line.startsWith(AppRoutingDisabledPrefix(), Qt::CaseInsensitive)) {
+                    enabled = false;
+                    line = line.mid(AppRoutingDisabledPrefix().length()).trimmed();
+                    stripped = true;
+                } else if (line.startsWith(AppRoutingTcpOnlyPrefix(), Qt::CaseInsensitive) ||
+                           line.startsWith(QStringLiteral("#proxy:"), Qt::CaseInsensitive)) {
+                    mode = SplitAppMode::TcpOnly;
+                    line = line.mid(line.indexOf(':') + 1).trimmed();
+                    stripped = true;
+                } else if (line.startsWith(AppRoutingUdpOnlyPrefix(), Qt::CaseInsensitive)) {
+                    mode = SplitAppMode::UdpOnly;
+                    line = line.mid(AppRoutingUdpOnlyPrefix().length()).trimmed();
+                    stripped = true;
+                } else if (line.startsWith(AppRoutingDirectPrefix(), Qt::CaseInsensitive)) {
+                    mode = SplitAppMode::Direct;
+                    line = line.mid(AppRoutingDirectPrefix().length()).trimmed();
+                    stripped = true;
+                }
+            }
+            if (line.isEmpty()) continue;
+            if (line.startsWith('#')) {
                 continue; // plain comment, never a rule
             }
             auto key = AppRoutingEntryKey(line);
@@ -93,11 +160,17 @@ namespace NekoRay {
             for (auto &e: entries) {
                 if (AppRoutingEntryKey(e.text) == key) {
                     if (enabled) e.enabled = true;
+                    // Duplicate copies: protocols union (a copy
+                    // asking for a protocol via config wins over
+                    // one leaving it direct).
+                    e.mode = SplitModeFromProtocols(
+                        SplitModeTcpViaConfig(e.mode) || SplitModeTcpViaConfig(mode),
+                        SplitModeUdpViaConfig(e.mode) || SplitModeUdpViaConfig(mode));
                     merged = true;
                     break;
                 }
             }
-            if (!merged) entries << AppRoutingEntry{line, enabled};
+            if (!merged) entries << AppRoutingEntry{line, enabled, mode};
         }
         return entries;
     }
@@ -105,7 +178,15 @@ namespace NekoRay {
     inline QString SerializeAppRoutingEntries(const QList<AppRoutingEntry> &entries) {
         QStringList lines;
         for (const auto &e: entries) {
-            lines << (e.enabled ? e.text : AppRoutingDisabledPrefix() + " " + e.text);
+            QString line = e.text;
+            if (e.mode == SplitAppMode::TcpOnly)
+                line = AppRoutingTcpOnlyPrefix() + " " + line;
+            else if (e.mode == SplitAppMode::UdpOnly)
+                line = AppRoutingUdpOnlyPrefix() + " " + line;
+            else if (e.mode == SplitAppMode::Direct)
+                line = AppRoutingDirectPrefix() + " " + line;
+            if (!e.enabled) line = AppRoutingDisabledPrefix() + " " + line;
+            lines << line;
         }
         return lines.join("\n");
     }
@@ -136,7 +217,7 @@ namespace NekoRay {
                 }
             }
             if (!found) {
-                entries << AppRoutingEntry{text, true};
+                entries << AppRoutingEntry{text, true, SplitAppMode::Full}; // new entries default Full (mod19)
                 added++;
             }
         }

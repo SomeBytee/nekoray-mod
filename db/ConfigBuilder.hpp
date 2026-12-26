@@ -54,7 +54,7 @@ namespace NekoRay {
         QJsonArray splitExclusionRules;
         // Classified split entries, loaded once per build (the
         // chain outbound and the chain rules both need them).
-        ProcessEntrySet splitEntrySet;
+        SplitEntrySets splitEntrySets;
         bool splitEntrySetLoaded = false;
         QJsonArray inbounds;
         QJsonArray outbounds;
