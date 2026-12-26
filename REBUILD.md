@@ -1181,3 +1181,18 @@ Recv/Send signatures — no other defects found.
   reset/reconfigure) + mod19 regression harness. GUI
   cross-compile, strip, release guard. Real-Windows
   confirmation pending; mod18 remains ⭐ PERFECT BUILD.
+
+## 29. mod23: Split per-entry attribution by port
+
+mod22 per-entry rows stayed zero on real Windows: ProxiFyre
+dials the private SOCKS itself, so the private core sees
+ProxiFyre.exe as owner and process rules never match. Fix:
+per-entry private inbound ports (base+1+i, span headroom 65),
+one ProxiFyre rule per entry to its port (mode precedence,
+then exact exe > folder > name), private inbound rules
+split-in-<i> -> split-entry-<i> before DNS (both cores),
+per-entry chain outbounds split-socks-<i> in main + sidecar,
+direct (no-refresh off) config listens on entry ports,
+base-port allocation checks the whole range is free.
+test/mod23_harness.cpp simulates the Steam overlapping-entry
+case (24/24). No new dependencies; GUI rebuild as §4.

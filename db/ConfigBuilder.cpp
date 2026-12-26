@@ -121,7 +121,7 @@ namespace NekoRay {
             status->forExport);
     }
 
-    inline SplitEntrySets LoadSplitExclusionEntries() {
+    inline QList<AppRoutingEntry> LoadSplitExclusionEntries() {
         QStringList warnings;
         // No-refresh: current enabled entries (edits apply on
         // the next main/sidecar build: profile switch, VPN
@@ -130,17 +130,20 @@ namespace NekoRay {
             dataStore->split_no_refresh_effective
                 ? SplitExclusionSnapshot(ParseAppRoutingEntries(dataStore->appmode_apps))
                 : dataStore->split_exclusion_entries;
-        auto sets = SplitExclusionEntrySets(snapshot, &warnings);
-        for (const auto &w: warnings) MW_show_log("[Split] " + w);
-        return sets;
+        QStringList classifyWarnings;
+        (void)SplitExclusionEntrySets(snapshot, &classifyWarnings);
+        for (const auto &w: classifyWarnings) MW_show_log("[Split] " + w);
+        // mod23: enabled entries in snapshot order; index i
+        // chains to split-socks-<i> / entry port base+1+i.
+        return SplitChainEntries(snapshot);
     }
 
-    inline const SplitEntrySets &SplitEntries(const QSharedPointer<BuildConfigStatus> &status) {
+    inline const QList<AppRoutingEntry> &SplitEntries(const QSharedPointer<BuildConfigStatus> &status) {
         if (!status->splitEntrySetLoaded) {
-            status->splitEntrySets = LoadSplitExclusionEntries();
+            status->splitChainEntries = LoadSplitExclusionEntries();
             status->splitEntrySetLoaded = true;
         }
-        return status->splitEntrySets;
+        return status->splitChainEntries;
     }
 
     // mod6: folder rules of all actions merged and ordered for
@@ -403,8 +406,10 @@ namespace NekoRay {
         // Split apps that reach this core via System Proxy/VPN are
         // routed here (rules prepended at final assembly), so they
         // still exit through the Split profile.
-        if (SplitExclusionApplies(status) && SplitEntries(status).anyChain()) {
-            status->outbounds += SplitSocksOutboundV2Ray(dataStore->split_socks_port);
+        if (SplitExclusionApplies(status) && SplitChainAny(SplitEntries(status))) {
+            for (const auto &o: SplitChainOutboundsV2Ray(dataStore->split_socks_port,
+                                                         SplitEntries(status)))
+                status->outbounds += o;
         }
 
         // DNS out
@@ -509,7 +514,7 @@ namespace NekoRay {
         // also win over chain-mapping/DNS/custom rules (incl. a
         // Direct app-list entry) for split apps.
         if (SplitExclusionApplies(status)) {
-            status->splitExclusionRules = SplitExclusionRulesV2Ray(SplitEntries(status));
+            status->splitExclusionRules = SplitExclusionRulesV2RayEntries(SplitEntries(status));
         }
         if (!status->forTest) {
             auto appRules = LoadAppProcessRules();
@@ -1011,8 +1016,10 @@ namespace NekoRay {
         };
         // mod18: chain outbound to the private Split instance
         // (see the V2Ray builder).
-        if (SplitExclusionApplies(status) && SplitEntries(status).anyChain()) {
-            status->outbounds += SplitSocksOutboundSingBox(dataStore->split_socks_port);
+        if (SplitExclusionApplies(status) && SplitChainAny(SplitEntries(status))) {
+            for (const auto &o: SplitChainOutboundsSingBox(dataStore->split_socks_port,
+                                                           SplitEntries(status)))
+                status->outbounds += o;
         }
         if (!status->forTest) {
             status->outbounds += QJsonObject{
@@ -1167,7 +1174,7 @@ namespace NekoRay {
             QJsonArray userInbounds{"mixed-in", "http-in"};
             if (IS_NEKO_BOX_INTERNAL_TUN && dataStore->spmode_vpn) userInbounds += "tun-in";
             status->splitExclusionRules =
-                SplitExclusionRulesSingBox(SplitEntries(status), userInbounds);
+                SplitExclusionRulesSingBoxEntries(SplitEntries(status), userInbounds);
         }
         if (!status->forTest) {
             auto appRules = LoadAppProcessRules();
@@ -1347,7 +1354,7 @@ namespace NekoRay {
             dataStore->split_socks_port, true, false, false);
         if (splitChainSidecar) {
             QString exclusion_rules;
-            for (const auto &rule: SplitExclusionRulesSingBox(LoadSplitExclusionEntries(),
+            for (const auto &rule: SplitExclusionRulesSingBoxEntries(LoadSplitExclusionEntries(),
                                                               QJsonArray(),
                                                               QStringLiteral("direct"))) {
                 exclusion_rules += "," + QJsonObject2QString(rule.toObject(), false);
@@ -1408,16 +1415,20 @@ namespace NekoRay {
         // user override without it gets the outbound injected as
         // the first outbounds entry instead, so the chain rules
         // never reference a missing outbound.
+        QString splitOutboundsJson;
+        if (splitChainSidecar) {
+            for (const auto &o: SplitChainOutboundsSingBox(
+                     dataStore->split_socks_port, LoadSplitExclusionEntries())) {
+                splitOutboundsJson += QJsonObject2QString(o.toObject(), false) + ",";
+            }
+        }
         if (config.contains("%SPLIT_SOCKS_OUTBOUND%")) {
-            config.replace("%SPLIT_SOCKS_OUTBOUND%",
-                           splitChainSidecar
-                               ? QJsonObject2QString(SplitSocksOutboundSingBox(dataStore->split_socks_port), false) + ","
-                               : QString());
+            config.replace("%SPLIT_SOCKS_OUTBOUND%", splitOutboundsJson);
         } else if (splitChainSidecar) {
-            auto outboundJson = QJsonObject2QString(SplitSocksOutboundSingBox(dataStore->split_socks_port), false);
+            auto outboundJson = splitOutboundsJson;
             auto at = config.indexOf("\"outbounds\"");
             auto bracket = at >= 0 ? config.indexOf('[', at) : -1;
-            if (bracket >= 0) config.insert(bracket + 1, outboundJson + ",");
+            if (bracket >= 0) config.insert(bracket + 1, outboundJson);
         }
         // hook.js
         auto source = qjs::ReadHookJS();

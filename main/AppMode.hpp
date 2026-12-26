@@ -53,6 +53,7 @@ namespace NekoRay::appmode {
             auto obj = v.toObject();
             if (IsMappingTag(obj.value(QStringLiteral("tag")).toString())) inbounds += obj;
         }
+        const int span = splitstats::SplitPortSpan(apps);
         if (isSingBox) {
             inbounds += QJsonObject{
                 {QStringLiteral("type"), QStringLiteral("mixed")},
@@ -62,6 +63,18 @@ namespace NekoRay::appmode {
                 {QStringLiteral("sniff"), true},
                 {QStringLiteral("sniff_override_destination"), true},
             };
+            // mod23 per-entry inbounds (attribution by port).
+            for (int i = 0; i < span - 1; i++) {
+                inbounds += QJsonObject{
+                    {QStringLiteral("type"), QStringLiteral("mixed")},
+                    {QStringLiteral("tag"), splitstats::SplitEntryInboundTag(i)},
+                    {QStringLiteral("listen"), QStringLiteral("127.0.0.1")},
+                    {QStringLiteral("listen_port"),
+                     splitstats::SplitEntryPort(socksPort, i)},
+                    {QStringLiteral("sniff"), true},
+                    {QStringLiteral("sniff_override_destination"), true},
+                };
+            }
         } else {
             inbounds += QJsonObject{
                 {QStringLiteral("tag"), QStringLiteral("socks-in")},
@@ -78,6 +91,26 @@ namespace NekoRay::appmode {
                                                  {QStringLiteral("routeOnly"), false},
                                              }},
             };
+            // mod23 per-entry inbounds (attribution by port).
+            for (int i = 0; i < span - 1; i++) {
+                inbounds += QJsonObject{
+                    {QStringLiteral("tag"), splitstats::SplitEntryInboundTag(i)},
+                    {QStringLiteral("protocol"), QStringLiteral("socks")},
+                    {QStringLiteral("listen"), QStringLiteral("127.0.0.1")},
+                    {QStringLiteral("port"), splitstats::SplitEntryPort(socksPort, i)},
+                    {QStringLiteral("settings"),
+                     QJsonObject{{QStringLiteral("udp"), true}}},
+                    {QStringLiteral("sniffing"),
+                     QJsonObject{
+                         {QStringLiteral("enabled"), true},
+                         {QStringLiteral("destOverride"),
+                          QJsonArray{QStringLiteral("fakedns"), QStringLiteral("http"),
+                                     QStringLiteral("tls"), QStringLiteral("quic")}},
+                         {QStringLiteral("metadataOnly"), false},
+                         {QStringLiteral("routeOnly"), false},
+                     }},
+                };
+            }
         }
         cfg[QStringLiteral("inbounds")] = inbounds;
 
@@ -97,12 +130,20 @@ namespace NekoRay::appmode {
                 }
                 if (mapping) rules += rule;
             }
+            // mod23: per-entry inbound rules first (attribution
+            // by port; entry DNS attributed, still via profile).
+            if (entryOutbounds) {
+                for (const auto &rule:
+                     splitstats::SplitEntryInboundRulesSingBox(apps, span)) {
+                    rules += rule;
+                }
+            }
             if (hasDnsOut) {
                 rules += QJsonObject{{QStringLiteral("protocol"), QStringLiteral("dns")},
                                      {QStringLiteral("outbound"), QStringLiteral("dns-out")}};
             }
-            // mod22: per-entry stats rules after mapping/DNS,
-            // before final=proxy (unattributed bucket).
+            // mod22 process rules: fallback on the base inbound
+            // only, before final=proxy (unattributed bucket).
             if (entryOutbounds) {
                 for (const auto &rule: splitstats::SplitEntryRulesSingBox(apps)) {
                     rules += rule;
@@ -124,14 +165,20 @@ namespace NekoRay::appmode {
                 }
                 if (mapping) rules += rule;
             }
+            if (entryOutbounds) {
+                for (const auto &rule:
+                     splitstats::SplitEntryInboundRulesV2Ray(apps, span)) {
+                    rules += rule;
+                }
+            }
             if (hasDnsOut) {
                 rules += QJsonObject{{QStringLiteral("type"), QStringLiteral("field")},
                                      {QStringLiteral("port"), QStringLiteral("53")},
                                      {QStringLiteral("inboundTag"), QJsonArray{QStringLiteral("socks-in")}},
                                      {QStringLiteral("outboundTag"), QStringLiteral("dns-out")}};
             }
-            // mod22: per-entry stats rules after mapping/DNS,
-            // before the final proxy rule (unattributed bucket).
+            // mod22 process rules: fallback on the base inbound
+            // only, before the final proxy rule.
             if (entryOutbounds) {
                 for (const auto &rule: splitstats::SplitEntryRulesV2Ray(apps)) {
                     rules += rule;
@@ -200,7 +247,9 @@ namespace NekoRay::appmode {
     // without the main config ever changing. Split ON reloads
     // this same daemon (gRPC Stop+Start) with the selected
     // profile config on the same port; Split OFF reloads this.
-    inline QJsonObject MakeSplitDirectCoreConfig(bool isSingBox, int socksPort) {
+    inline QJsonObject MakeSplitDirectCoreConfig(bool isSingBox, int socksPort,
+                                                 const QList<AppRoutingEntry> &apps = {}) {
+        const int span = splitstats::SplitPortSpan(apps);
         if (isSingBox) {
             return QJsonObject{
                 {QStringLiteral("log"),
@@ -216,15 +265,31 @@ namespace NekoRay::appmode {
                                   {QStringLiteral("detour"), QStringLiteral("bypass")},
                               }}},
                              {QStringLiteral("final"), QStringLiteral("dns-direct")}}},
-                {QStringLiteral("inbounds"),
-                 QJsonArray{QJsonObject{
-                     {QStringLiteral("type"), QStringLiteral("mixed")},
-                     {QStringLiteral("tag"), QStringLiteral("mixed-in")},
-                     {QStringLiteral("listen"), QStringLiteral("127.0.0.1")},
-                     {QStringLiteral("listen_port"), socksPort},
-                     {QStringLiteral("sniff"), true},
-                     {QStringLiteral("sniff_override_destination"), true},
-                 }}},
+                {QStringLiteral("inbounds"), [&] {
+                     QJsonArray inbounds{QJsonObject{
+                         {QStringLiteral("type"), QStringLiteral("mixed")},
+                         {QStringLiteral("tag"), QStringLiteral("mixed-in")},
+                         {QStringLiteral("listen"), QStringLiteral("127.0.0.1")},
+                         {QStringLiteral("listen_port"), socksPort},
+                         {QStringLiteral("sniff"), true},
+                         {QStringLiteral("sniff_override_destination"), true},
+                     }};
+                     // mod23 entry ports listen too (chained
+                     // traffic goes direct while Split is off).
+                     for (int i = 0; i < span - 1; i++) {
+                         inbounds += QJsonObject{
+                             {QStringLiteral("type"), QStringLiteral("mixed")},
+                             {QStringLiteral("tag"),
+                              splitstats::SplitEntryInboundTag(i)},
+                             {QStringLiteral("listen"), QStringLiteral("127.0.0.1")},
+                             {QStringLiteral("listen_port"),
+                              splitstats::SplitEntryPort(socksPort, i)},
+                             {QStringLiteral("sniff"), true},
+                             {QStringLiteral("sniff_override_destination"), true},
+                         };
+                     }
+                     return inbounds;
+                 }()},
                 {QStringLiteral("outbounds"),
                  QJsonArray{
                      QJsonObject{{QStringLiteral("type"), QStringLiteral("direct")},
@@ -250,24 +315,47 @@ namespace NekoRay::appmode {
         return QJsonObject{
             {QStringLiteral("log"),
              QJsonObject{{QStringLiteral("loglevel"), QStringLiteral("warning")}}},
-            {QStringLiteral("inbounds"),
-             QJsonArray{QJsonObject{
-                 {QStringLiteral("tag"), QStringLiteral("socks-in")},
-                 {QStringLiteral("protocol"), QStringLiteral("socks")},
-                 {QStringLiteral("listen"), QStringLiteral("127.0.0.1")},
-                 {QStringLiteral("port"), socksPort},
-                 {QStringLiteral("settings"),
-                  QJsonObject{{QStringLiteral("udp"), true}}},
-                 {QStringLiteral("sniffing"),
-                  QJsonObject{
-                      {QStringLiteral("enabled"), true},
-                      {QStringLiteral("destOverride"),
-                       QJsonArray{QStringLiteral("http"), QStringLiteral("tls"),
-                                  QStringLiteral("quic")}},
-                      {QStringLiteral("metadataOnly"), false},
-                      {QStringLiteral("routeOnly"), false},
-                  }},
-             }}},
+            {QStringLiteral("inbounds"), [&] {
+                 QJsonArray inbounds{QJsonObject{
+                     {QStringLiteral("tag"), QStringLiteral("socks-in")},
+                     {QStringLiteral("protocol"), QStringLiteral("socks")},
+                     {QStringLiteral("listen"), QStringLiteral("127.0.0.1")},
+                     {QStringLiteral("port"), socksPort},
+                     {QStringLiteral("settings"),
+                      QJsonObject{{QStringLiteral("udp"), true}}},
+                     {QStringLiteral("sniffing"),
+                      QJsonObject{
+                          {QStringLiteral("enabled"), true},
+                          {QStringLiteral("destOverride"),
+                           QJsonArray{QStringLiteral("http"), QStringLiteral("tls"),
+                                      QStringLiteral("quic")}},
+                          {QStringLiteral("metadataOnly"), false},
+                          {QStringLiteral("routeOnly"), false},
+                      }},
+                 }};
+                 for (int i = 0; i < span - 1; i++) {
+                     inbounds += QJsonObject{
+                         {QStringLiteral("tag"), splitstats::SplitEntryInboundTag(i)},
+                         {QStringLiteral("protocol"), QStringLiteral("socks")},
+                         {QStringLiteral("listen"), QStringLiteral("127.0.0.1")},
+                         {QStringLiteral("port"),
+                          splitstats::SplitEntryPort(socksPort, i)},
+                         {QStringLiteral("settings"),
+                          QJsonObject{{QStringLiteral("udp"), true}}},
+                         {QStringLiteral("sniffing"),
+                          QJsonObject{
+                              {QStringLiteral("enabled"), true},
+                              {QStringLiteral("destOverride"),
+                               QJsonArray{QStringLiteral("http"),
+                                          QStringLiteral("tls"),
+                                          QStringLiteral("quic")}},
+                              {QStringLiteral("metadataOnly"), false},
+                              {QStringLiteral("routeOnly"), false},
+                          }},
+                     };
+                 }
+                 return inbounds;
+             }()},
             {QStringLiteral("outbounds"),
              QJsonArray{
                  QJsonObject{{QStringLiteral("protocol"), QStringLiteral("freedom")},
@@ -283,8 +371,12 @@ namespace NekoRay::appmode {
                  {QStringLiteral("rules"),
                   QJsonArray{QJsonObject{
                       {QStringLiteral("type"), QStringLiteral("field")},
-                      {QStringLiteral("inboundTag"),
-                       QJsonArray{QStringLiteral("socks-in")}},
+                      {QStringLiteral("inboundTag"), [&] {
+                           QJsonArray tags{QStringLiteral("socks-in")};
+                           for (int i = 0; i < span - 1; i++)
+                               tags += splitstats::SplitEntryInboundTag(i);
+                           return tags;
+                       }()},
                       {QStringLiteral("outboundTag"), QStringLiteral("bypass")},
                   }}},
              }},
@@ -534,54 +626,60 @@ namespace NekoRay::appmode {
                                                 const QList<AppRoutingEntry> &apps,
                                                 const ProxiFyreOptions &options,
                                                 const QString &appDir) {
-        auto appNamesFor = [&](SplitAppMode mode) {
-            QJsonArray appNames;
-            QStringList seen;
-            for (const auto &e: apps) {
-                if (e.mode != mode) continue;
-                auto name = ProxiFyreAppNameForEntry(e);
-                if (name.isEmpty()) continue;
-                if (seen.contains(name.toLower())) continue;
-                seen << name.toLower();
-                appNames += name;
-            }
-            return appNames;
-        };
+        // mod23: one rule PER ENTRY, each to the entry's own
+        // private inbound port (base+1+i), so the private core
+        // attributes traffic by inbound port. (The engine dials
+        // the SOCKS itself; process attribution inside the core
+        // only ever sees ProxiFyre.exe.) Rule order = mode
+        // precedence (TCP-only, UDP-only, Full; Direct entries
+        // are excludes) then specificity (exact exe > folder >
+        // name), matching the main-core chain rules, so
+        // overlapping entries (steam.exe + cef exe + Steam
+        // folder) resolve the same everywhere. Child processes
+        // inherit their parent entry's rule/port.
+        const auto enabled = splitstats::SplitEnabledEntries(apps);
         auto makeRule = [&](const QString &id, const QJsonArray &appNames,
-                            const QJsonArray &protocols) {
+                            const QJsonArray &protocols, int port) {
             return QJsonObject{
                 {QStringLiteral("id"), id},
                 {QStringLiteral("appNames"), appNames},
                 {QStringLiteral("includeChildren"), options.includeChildren},
                 {QStringLiteral("socks5ProxyEndpoint"),
-                 QStringLiteral("127.0.0.1:%1").arg(socksPort)},
+                 QStringLiteral("127.0.0.1:%1").arg(port)},
                 {QStringLiteral("supportedProtocols"), protocols},
                 {QStringLiteral("supportedAddressFamilies"),
                  QJsonArray{QStringLiteral("IPv4"), QStringLiteral("IPv6")}},
             };
         };
         QJsonArray proxies;
-        const auto tcpNames = appNamesFor(SplitAppMode::TcpOnly);
-        if (!tcpNames.isEmpty()) {
-            proxies += makeRule(ProxiFyreTcpRuleId(), tcpNames,
-                                QJsonArray{QStringLiteral("TCP")});
+        // Dedicated DNS rule on the base port (unattributed):
+        // dns.proxyId must name a TCP+UDP rule.
+        if (options.dnsProxy) {
+            proxies += makeRule(ProxiFyreRuleId(), QJsonArray{},
+                                QJsonArray{QStringLiteral("TCP"),
+                                           QStringLiteral("UDP")},
+                                socksPort);
         }
-        const auto udpNames = appNamesFor(SplitAppMode::UdpOnly);
-        if (!udpNames.isEmpty()) {
-            proxies += makeRule(ProxiFyreUdpRuleId(), udpNames,
-                                QJsonArray{QStringLiteral("UDP")});
-        }
-        const auto fullNames = appNamesFor(SplitAppMode::Full);
-        if (!fullNames.isEmpty() || options.dnsProxy) {
-            proxies += makeRule(ProxiFyreRuleId(), fullNames,
-                                QJsonArray{QStringLiteral("TCP"), QStringLiteral("UDP")});
+        for (const int i: SplitEntryRuleOrder(enabled)) {
+            const auto &e = enabled[i];
+            if (e.mode == SplitAppMode::Direct) continue;
+            const auto name = ProxiFyreAppNameForEntry(e);
+            if (name.isEmpty()) continue;
+            QJsonArray protocols;
+            if (SplitModeTcpViaConfig(e.mode)) protocols += QStringLiteral("TCP");
+            if (SplitModeUdpViaConfig(e.mode)) protocols += QStringLiteral("UDP");
+            proxies += makeRule(
+                QStringLiteral("nekoray-split-%1").arg(i), QJsonArray{name},
+                protocols, splitstats::SplitEntryPort(socksPort, i));
         }
         QJsonArray excludes;
         for (const auto &name: ProxiFyreExcludes(appDir)) excludes += name;
         // Direct entries: excluded from capture entirely (wins
         // over overlapping Full/partial entries and inheritance).
-        for (const auto &name: appNamesFor(SplitAppMode::Direct)) {
-            if (!excludes.contains(name)) excludes += name;
+        for (const auto &e: enabled) {
+            if (e.mode != SplitAppMode::Direct) continue;
+            const auto name = ProxiFyreAppNameForEntry(e);
+            if (!name.isEmpty() && !excludes.contains(name)) excludes += name;
         }
         QJsonObject cfg{
             {QStringLiteral("logLevel"), QStringLiteral("Info")},

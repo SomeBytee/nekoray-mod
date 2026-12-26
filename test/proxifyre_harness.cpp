@@ -37,10 +37,11 @@ static int checks = 0;
     } while (0)
 
 static QStringList AppNamesOf(const QJsonObject &cfg) {
+    // mod23: one rule per entry; collect all appNames.
     QStringList out;
-    for (const auto &v: cfg.value("proxies").toArray().first().toObject()
-                            .value("appNames").toArray())
-        out << v.toString();
+    for (const auto &rule: cfg.value("proxies").toArray())
+        for (const auto &v: rule.toObject().value("appNames").toArray())
+            out << v.toString();
     return out;
 }
 
@@ -94,11 +95,11 @@ int main(int argc, char *argv[]) {
     CHECK(cfg.value("logLevel").toString() == "Info", "logLevel Info");
     CHECK(cfg.value("bypassLan").toBool() == true, "bypassLan default on");
     auto proxies = cfg.value("proxies").toArray();
-    CHECK(proxies.size() == 1, "exactly one proxy rule");
+    CHECK(proxies.size() == 4, "DNS rule + per-entry rules (mod23)");
     auto rule = proxies.first().toObject();
     CHECK(rule.value("id").toString() == "nekoray-split", "rule id");
     CHECK(rule.value("socks5ProxyEndpoint").toString() == "127.0.0.1:20801",
-          "endpoint is private SOCKS");
+          "DNS rule endpoint is private SOCKS base port");
     CHECK(rule.value("includeChildren").toBool() == true,
           "includeChildren default on");
     CHECK((rule.value("supportedProtocols").toArray() ==
@@ -107,8 +108,8 @@ int main(int argc, char *argv[]) {
     CHECK((rule.value("supportedAddressFamilies").toArray() ==
            QJsonArray{QStringLiteral("IPv4"), QStringLiteral("IPv6")}),
           "IPv4+IPv6");
-    CHECK(AppNamesOf(cfg) == QStringList({"chrome.exe", R"(D:\Games\**)"}),
-          "appNames mapped, disabled+duplicate dropped");
+    CHECK(AppNamesOf(cfg) == QStringList({R"(D:\Games\**)", "chrome.exe", "CHROME.EXE"}),
+          "appNames mapped per entry, disabled skipped");
     auto dns = cfg.value("dns").toObject();
     CHECK(dns.value("mode").toString() == "Proxy" &&
               dns.value("proxyId").toString() == "nekoray-split",

@@ -35,14 +35,21 @@
 // the core meanwhile, so totals stay exact, only that interval's
 // rate is understated.
 //
-// Attribution limit (honest): a process rule can only match when
-// the private core can see the original app as the connection's
-// owning process. Traffic chained from the main core (System
-// Proxy / VPN TUN path) arrives from the main core process
-// itself, so it lands in the unattributed "proxy" bucket, as
-// does DNS-hijack traffic and anything else matching no entry.
-// Per-entry numbers are therefore a lower bound per entry; the
-// total (entries + unattributed) is the real Split total.
+// mod23 attribution by construction (the mod22 process rules
+// never matched real ProxiFyre traffic: the engine itself dials
+// the private SOCKS, so the private core sees ProxiFyre.exe as
+// the owning process, not Steam/Discord — every row stayed zero
+// and everything landed unattributed). Each enabled entry now
+// gets its OWN private SOCKS inbound port (base+1+i) and its
+// own ProxiFyre rule pointing at that port; the main-core /
+// sidecar chain likewise uses per-entry split-socks-<i>
+// outbounds to the entry port. The inbound a connection arrives
+// on identifies the entry exactly, for ProxiFyre-captured,
+// system-proxy-chained and VPN-chained traffic alike, child
+// processes included (they inherit the entry's engine rule).
+// Process rules remain only as a fallback on the base inbound.
+// Unattributed is now just DNS-proxy traffic, HTTP ping, and
+// anything arriving on the base port matching no entry.
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -100,6 +107,30 @@ namespace NekoRay::splitstats {
         return QStringLiteral("split-entry-%1").arg(index);
     }
     inline QString SplitProxyTag() { return QStringLiteral("proxy"); }
+
+    // mod23 per-entry inbound: tag split-in-<i>, port base+1+i
+    // (base = split_socks_port, the unattributed/DNS inbound).
+    inline QString SplitEntryInboundTag(int index) {
+        return QStringLiteral("split-in-%1").arg(index);
+    }
+    inline int SplitEntryPort(int basePort, int index) {
+        return basePort + 1 + index;
+    }
+    // Ports the private instance listens on: base + one per
+    // entry, with headroom to 65 total so entry edits in
+    // no-refresh mode (chain rebuilt from current entries while
+    // the private config is the start snapshot / direct config)
+    // still land on a listening port (extra inbounds route to
+    // proxy/bypass unattributed instead of connection-refused).
+    inline int SplitPortSpan(const QList<AppRoutingEntry> &apps) {
+        int enabled = 0;
+        for (const auto &e: apps) if (e.enabled) enabled++;
+        return qMax(65, enabled + 1);
+    }
+    inline bool SplitPortRangeValid(int basePort, int span) {
+        return IsValidSplitPort(basePort) && span > 0 &&
+               basePort + span - 1 <= 65535;
+    }
 
     // Enabled entries in stored order: index i in this list is
     // the <i> in split-entry-<i> and the key in the stats
@@ -269,6 +300,69 @@ namespace NekoRay::splitstats {
                     addRule({folder}, QStringLiteral("process_path_prefix"), network);
                 }
                 addRule(set.names, QStringLiteral("process_name"), network);
+            }
+        }
+        return rules;
+    }
+
+    // mod23: inbound rules for the per-entry ports. Checked
+    // protocols arriving on split-in-<i> go to split-entry-<i>;
+    // extra headroom inbounds (>= enabled count) and Direct
+    // entries' inbounds go to the plain proxy (unattributed) so
+    // nothing is connection-refused. Caller places these before
+    // the DNS rule so entry DNS is attributed too (it still
+    // exits through the selected profile).
+    inline QJsonArray SplitEntryInboundRulesV2Ray(const QList<AppRoutingEntry> &apps,
+                                                  int span) {
+        QJsonArray rules;
+        const auto enabled = SplitEnabledEntries(apps);
+        for (int i = 0; i < span - 1; i++) {
+            QStringList networks;
+            QString outbound = SplitProxyTag();
+            if (i < enabled.size()) {
+                networks = SplitEntryNetworks(enabled[i]);
+                if (!networks.isEmpty()) outbound = SplitEntryTag(i);
+            }
+            const QStringList ruleNetworks =
+                networks.size() == 2 || networks.isEmpty()
+                    ? QStringList{QString()}
+                    : networks;
+            for (const auto &network: ruleNetworks) {
+                QJsonObject rule{
+                    {QStringLiteral("type"), QStringLiteral("field")},
+                    {QStringLiteral("inboundTag"),
+                     QJsonArray{SplitEntryInboundTag(i)}},
+                    {QStringLiteral("outboundTag"), outbound},
+                };
+                if (!network.isEmpty()) rule[QStringLiteral("network")] = network;
+                rules += rule;
+            }
+        }
+        return rules;
+    }
+    inline QJsonArray SplitEntryInboundRulesSingBox(const QList<AppRoutingEntry> &apps,
+                                                    int span) {
+        QJsonArray rules;
+        const auto enabled = SplitEnabledEntries(apps);
+        for (int i = 0; i < span - 1; i++) {
+            QStringList networks;
+            QString outbound = SplitProxyTag();
+            if (i < enabled.size()) {
+                networks = SplitEntryNetworks(enabled[i]);
+                if (!networks.isEmpty()) outbound = SplitEntryTag(i);
+            }
+            const QStringList ruleNetworks =
+                networks.size() == 2 || networks.isEmpty()
+                    ? QStringList{QString()}
+                    : networks;
+            for (const auto &network: ruleNetworks) {
+                QJsonObject rule{
+                    {QStringLiteral("inbound"),
+                     QJsonArray{SplitEntryInboundTag(i)}},
+                    {QStringLiteral("outbound"), outbound},
+                };
+                if (!network.isEmpty()) rule[QStringLiteral("network")] = network;
+                rules += rule;
             }
         }
         return rules;

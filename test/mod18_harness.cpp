@@ -173,9 +173,9 @@ int main(int argc, char *argv[]) {
         int iDomain = ruleIndex(rules, "example.org");
         CHECK(iPath == 0 && iFolder == 1 && iName == 2,
               "v2ray: exclusion path/folder/name are the first rules");
-        CHECK(ruleText(rules, iPath).contains("\"outboundTag\":\"split-socks\"") &&
-                  ruleText(rules, iFolder).contains("\"outboundTag\":\"split-socks\"") &&
-                  ruleText(rules, iName).contains("\"outboundTag\":\"split-socks\""),
+        CHECK(ruleText(rules, iPath).contains("\"outboundTag\":\"split-socks-") &&
+                  ruleText(rules, iFolder).contains("\"outboundTag\":\"split-socks-") &&
+                  ruleText(rules, iName).contains("\"outboundTag\":\"split-socks-"),
               "v2ray: chain rules -> split-socks (not bypass/direct)");
         // The Direct app-list rule for tool.exe exists later and
         // loses to the chain rule (user's Discord-in-Direct case).
@@ -237,7 +237,7 @@ int main(int argc, char *argv[]) {
         int iName = ruleIndex(rules, "discord.exe");
         CHECK(iPath == 0 && iFolder == 1 && iName == 2,
               "sing-box TUN: chain rules first");
-        CHECK(ruleText(rules, iName).contains("\"outbound\":\"split-socks\"") &&
+        CHECK(ruleText(rules, iName).contains("\"outbound\":\"split-socks-") &&
                   ruleText(rules, iName).contains("tun-in"),
               "sing-box TUN: chain -> split-socks on tun-in too");
         // VPN white-list rule (discord -> proxy) comes later.
@@ -290,7 +290,7 @@ int main(int argc, char *argv[]) {
               "sidecar: split-socks outbound injected (no placeholder)");
         auto rules = doc.object()["route"].toObject()["rules"].toArray();
         int iName = ruleIndex(rules, "discord.exe");
-        CHECK(iName >= 0 && ruleText(rules, iName).contains("\"outbound\":\"split-socks\""),
+        CHECK(iName >= 0 && ruleText(rules, iName).contains("\"outbound\":\"split-socks-"),
               "sidecar: split app chained to split-socks (not direct)");
         int iVpn = -1;
         for (int i = iName + 1; i < rules.count(); i++) {

@@ -236,15 +236,72 @@ namespace NekoRay {
     // Outbound tag of the chain to the private Split instance,
     // in both cores and the external TUN sidecar.
     inline QString SplitSocksTag() { return QStringLiteral("split-socks"); }
+    // mod23: per-entry chain outbound split-socks-<i> to the
+    // entry's own private inbound port (base+1+i), so chained
+    // traffic is attributed to its entry in the private core.
+    inline QString SplitSocksTagFor(int index) {
+        return QStringLiteral("split-socks-%1").arg(index);
+    }
+    inline int SplitEntryChainPort(int basePort, int index) {
+        return basePort + 1 + index;
+    }
+
+    // Enabled entries in snapshot order (index = entry index).
+    inline QList<AppRoutingEntry> SplitChainEntries(const QString &snapshot) {
+        QList<AppRoutingEntry> out;
+        for (const auto &e: ParseAppRoutingEntries(snapshot)) {
+            if (e.enabled) out << e;
+        }
+        return out;
+    }
+    inline bool SplitChainAny(const QList<AppRoutingEntry> &entries) {
+        for (const auto &e: entries) {
+            if (e.mode != SplitAppMode::Direct) return true;
+        }
+        return false;
+    }
+    // Specificity for overlapping entries: exact exe path >
+    // folder (longer first) > exe name. Used to order per-entry
+    // rules (chain + ProxiFyre) so e.g. steam.exe wins over a
+    // Steam folder entry and a cef exe wins over both.
+    inline int SplitEntrySpecificity(const AppRoutingEntry &e) {
+        ProcessEntrySet set;
+        ClassifyProcessEntries(e.text, set.names, set.paths, set.folders);
+        int score = 0;
+        for (const auto &path: set.paths) score = qMax(score, 300000 + int(path.length()));
+        for (const auto &folder: set.folders) score = qMax(score, 200000 + int(folder.length()));
+        if (!set.names.isEmpty()) score = qMax(score, 100000);
+        return score;
+    }
+    // Entry indices in rule-emission order: mode precedence
+    // Direct > TCP-only > UDP-only > Full (mod19), specificity
+    // descending inside each mode, snapshot order on ties.
+    inline QList<int> SplitEntryRuleOrder(const QList<AppRoutingEntry> &entries) {
+        QList<int> order;
+        for (int i = 0; i < entries.size(); i++) order << i;
+        auto modeRank = [](SplitAppMode m) {
+            return m == SplitAppMode::Direct   ? 0
+                   : m == SplitAppMode::TcpOnly ? 1
+                   : m == SplitAppMode::UdpOnly ? 2
+                                                : 3;
+        };
+        std::stable_sort(order.begin(), order.end(), [&](int a, int b) {
+            const int ra = modeRank(entries[a].mode), rb = modeRank(entries[b].mode);
+            if (ra != rb) return ra < rb;
+            return SplitEntrySpecificity(entries[a]) >
+                   SplitEntrySpecificity(entries[b]);
+        });
+        return order;
+    }
 
     // V2Ray chain outbound: SOCKS5 client to the private Split
     // instance. The socks outbound speaks UDP ASSOCIATE for UDP
     // destinations, so SOCKS-associate/TUN UDP from split apps
     // (voice, QUIC) chains too, not only TCP.
-    inline QJsonObject SplitSocksOutboundV2Ray(int port) {
+    inline QJsonObject SplitSocksOutboundV2Ray(int port, const QString &tag = SplitSocksTag()) {
         return QJsonObject{
             {"protocol", "socks"},
-            {"tag", SplitSocksTag()},
+            {"tag", tag},
             {"settings", QJsonObject{
                              {"servers", QJsonArray{QJsonObject{
                                              {"address", "127.0.0.1"},
@@ -256,10 +313,10 @@ namespace NekoRay {
 
     // sing-box chain outbound (main config + TUN sidecar).
     // udp_fragment mirrors the sidecar's nekoray-socks outbound.
-    inline QJsonObject SplitSocksOutboundSingBox(int port) {
+    inline QJsonObject SplitSocksOutboundSingBox(int port, const QString &tag = SplitSocksTag()) {
         return QJsonObject{
             {"type", "socks"},
-            {"tag", SplitSocksTag()},
+            {"tag", tag},
             {"server", "127.0.0.1"},
             {"server_port", port},
             {"udp_fragment", true},
@@ -374,6 +431,145 @@ namespace NekoRay {
         addSet(sets.tcpOnly, true, false);
         addSet(sets.udpOnly, false, true);
         addSet(sets.full, true, true);
+        return rules;
+    }
+
+    // mod23 per-entry chain outbounds: base split-socks plus
+    // split-socks-<i> per chainable entry to its entry port.
+    inline QJsonArray SplitChainOutboundsV2Ray(int basePort,
+                                               const QList<AppRoutingEntry> &entries) {
+        QJsonArray out;
+        out += SplitSocksOutboundV2Ray(basePort);
+        for (int i = 0; i < entries.size(); i++) {
+            if (entries[i].mode == SplitAppMode::Direct) continue;
+            out += SplitSocksOutboundV2Ray(SplitEntryChainPort(basePort, i),
+                                           SplitSocksTagFor(i));
+        }
+        return out;
+    }
+    inline QJsonArray SplitChainOutboundsSingBox(int basePort,
+                                                 const QList<AppRoutingEntry> &entries) {
+        QJsonArray out;
+        out += SplitSocksOutboundSingBox(basePort);
+        for (int i = 0; i < entries.size(); i++) {
+            if (entries[i].mode == SplitAppMode::Direct) continue;
+            out += SplitSocksOutboundSingBox(SplitEntryChainPort(basePort, i),
+                                             SplitSocksTagFor(i));
+        }
+        return out;
+    }
+
+    // mod23 per-entry chain rules: same precedence/modes as the
+    // grouped mod18/19 rules, but checked protocols chain to
+    // split-socks-<i> (entry port) instead of the shared base.
+    inline QJsonArray SplitExclusionRulesV2RayEntries(
+        const QList<AppRoutingEntry> &entries) {
+        QJsonArray rules;
+        auto addRule = [&](const QStringList &list, const QString &attr,
+                           const QString &outbound, const QString &network) {
+            if (list.isEmpty()) return;
+            auto listJson = QString::fromUtf8(
+                QJsonDocument(QJsonArray::fromStringList(list))
+                    .toJson(QJsonDocument::Compact));
+            QJsonObject rule{
+                {"type", "field"},
+                {"inboundTag", QJsonArray{"socks-in", "http-in"}},
+                {"attrs", QString("attrs.get(\"%1\",\"\") in %2").arg(attr, listJson)},
+                {"outboundTag", outbound},
+            };
+            if (!network.isEmpty()) rule["network"] = network;
+            rules += rule;
+        };
+        auto addFolder = [&](const QString &folder, const QString &outbound,
+                             const QString &network) {
+            auto folderJson = QString::fromUtf8(
+                QJsonDocument(QJsonArray{folder}).toJson(QJsonDocument::Compact));
+            auto folderLiteral = folderJson.mid(1, folderJson.length() - 2);
+            QJsonObject rule{
+                {"type", "field"},
+                {"inboundTag", QJsonArray{"socks-in", "http-in"}},
+                {"attrs", QString("attrs.get(\"process_path\",\"\").startswith(%1)")
+                              .arg(folderLiteral)},
+                {"outboundTag", outbound},
+            };
+            if (!network.isEmpty()) rule["network"] = network;
+            rules += rule;
+        };
+        for (const int i: SplitEntryRuleOrder(entries)) {
+            const auto &e = entries[i];
+            const bool tcpChain = SplitModeTcpViaConfig(e.mode);
+            const bool udpChain = SplitModeUdpViaConfig(e.mode);
+            ProcessEntrySet set;
+            ClassifyProcessEntries(e.text, set.names, set.paths, set.folders);
+            auto emitRules = [&](auto &&addOne) {
+                if (tcpChain == udpChain) {
+                    addOne(tcpChain ? SplitSocksTagFor(i)
+                                    : QStringLiteral("bypass"),
+                           QString());
+                } else {
+                    addOne(tcpChain ? SplitSocksTagFor(i)
+                                    : QStringLiteral("bypass"),
+                           QStringLiteral("tcp"));
+                    addOne(udpChain ? SplitSocksTagFor(i)
+                                    : QStringLiteral("bypass"),
+                           QStringLiteral("udp"));
+                }
+            };
+            emitRules([&](const QString &out, const QString &net) {
+                addRule(set.paths, "process_path", out, net);
+            });
+            for (const auto &folder: OrderedExclusionFolders(set.folders)) {
+                emitRules([&](const QString &out, const QString &net) {
+                    addFolder(folder, out, net);
+                });
+            }
+            emitRules([&](const QString &out, const QString &net) {
+                addRule(set.names, "process_name", out, net);
+            });
+        }
+        return rules;
+    }
+    inline QJsonArray SplitExclusionRulesSingBoxEntries(
+        const QList<AppRoutingEntry> &entries, const QJsonArray &inbounds,
+        const QString &directTag = QStringLiteral("bypass")) {
+        QJsonArray rules;
+        auto addRule = [&](const QStringList &list, const QString &field,
+                           const QString &outbound, const QString &network) {
+            if (list.isEmpty()) return;
+            QJsonObject rule{{"outbound", outbound}};
+            if (!inbounds.isEmpty()) rule["inbound"] = inbounds;
+            if (!network.isEmpty()) rule["network"] = network;
+            rule[field] = QJsonArray::fromStringList(list);
+            rules += rule;
+        };
+        for (const int i: SplitEntryRuleOrder(entries)) {
+            const auto &e = entries[i];
+            const bool tcpChain = SplitModeTcpViaConfig(e.mode);
+            const bool udpChain = SplitModeUdpViaConfig(e.mode);
+            ProcessEntrySet set;
+            ClassifyProcessEntries(e.text, set.names, set.paths, set.folders);
+            auto emitRules = [&](auto &&addOne) {
+                if (tcpChain == udpChain) {
+                    addOne(tcpChain ? SplitSocksTagFor(i) : directTag, QString());
+                } else {
+                    addOne(tcpChain ? SplitSocksTagFor(i) : directTag,
+                           QStringLiteral("tcp"));
+                    addOne(udpChain ? SplitSocksTagFor(i) : directTag,
+                           QStringLiteral("udp"));
+                }
+            };
+            emitRules([&](const QString &out, const QString &net) {
+                addRule(set.paths, "process_path", out, net);
+            });
+            for (const auto &folder: OrderedExclusionFolders(set.folders)) {
+                emitRules([&](const QString &out, const QString &net) {
+                    addRule({folder}, "process_path_prefix", out, net);
+                });
+            }
+            emitRules([&](const QString &out, const QString &net) {
+                addRule(set.names, "process_name", out, net);
+            });
+        }
         return rules;
     }
 

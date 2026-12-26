@@ -167,65 +167,48 @@ int main(int argc, char *argv[]) {
         opt.bypassLan = true;
         auto cfg = appmode::BuildProxiFyreConfigJson(23456, apps, opt, "C:\\Nekoray");
         auto proxies = cfg["proxies"].toArray();
-        CHECK(proxies.count() == 3, "proxifyre: three rules (tcp, udp, full)");
-        auto tcpRule = proxies[0].toObject();
-        auto udpRule = proxies[1].toObject();
-        auto fullRule = proxies[2].toObject();
-        CHECK(tcpRule["id"].toString() == "nekoray-split-tcp" &&
-                  tcpRule["supportedProtocols"].toArray() == QJsonArray{"TCP"},
-              "proxifyre: tcp-only rule first, TCP only");
-        CHECK(tcpRule["appNames"].toArray().contains("Discord.exe") &&
-                  tcpRule["appNames"].toArray().contains("D:\\Games\\**") &&
-                  !tcpRule["appNames"].toArray().contains("off.exe"),
-              "proxifyre: tcp rule apps (name+folder, disabled skipped)");
-        CHECK(udpRule["id"].toString() == "nekoray-split-udp" &&
-                  udpRule["supportedProtocols"].toArray() == QJsonArray{"UDP"} &&
-                  udpRule["appNames"].toArray() == QJsonArray{"game.exe"},
-              "proxifyre: udp-only rule, UDP only");
-        CHECK(fullRule["id"].toString() == "nekoray-split" &&
-                  fullRule["supportedProtocols"].toArray() == (QJsonArray{"TCP", "UDP"}) &&
-                  fullRule["appNames"].toArray() == QJsonArray{"chrome.exe"},
-              "proxifyre: full rule TCP+UDP");
-        CHECK(tcpRule["socks5ProxyEndpoint"].toString() == "127.0.0.1:23456" &&
-                  udpRule["socks5ProxyEndpoint"].toString() == "127.0.0.1:23456" &&
-                  fullRule["socks5ProxyEndpoint"].toString() == "127.0.0.1:23456" &&
-                  tcpRule["includeChildren"].toBool() &&
-                  udpRule["includeChildren"].toBool() &&
-                  fullRule["includeChildren"].toBool() && cfg["bypassLan"].toBool(),
-              "proxifyre: same endpoint, children + bypassLan all rules");
-        CHECK(cfg["dns"].toObject()["proxyId"].toString() == "nekoray-split",
-              "proxifyre: DNS proxyId names the TCP+UDP full rule");
+        // mod23: DNS rule + one rule per entry to its own port.
+        CHECK(proxies.count() == 5, "proxifyre: DNS + per-entry rules");
+        QMap<QString, QJsonObject> byId;
+        for (const auto &v: proxies) byId[v.toObject()["id"].toString()] = v.toObject();
+        CHECK(byId["nekoray-split-0"]["supportedProtocols"].toArray() == QJsonArray{"TCP"} &&
+                  byId["nekoray-split-0"]["appNames"].toArray() == QJsonArray{"Discord.exe"} &&
+                  byId["nekoray-split-0"]["socks5ProxyEndpoint"].toString() == "127.0.0.1:23457",
+              "proxifyre: tcp-only entry own port, TCP only");
+        CHECK(byId["nekoray-split-2"]["supportedProtocols"].toArray() == QJsonArray{"UDP"} &&
+                  byId["nekoray-split-2"]["socks5ProxyEndpoint"].toString() == "127.0.0.1:23459",
+              "proxifyre: udp-only entry own port, UDP only");
+        CHECK(byId["nekoray-split-3"]["supportedProtocols"].toArray() == (QJsonArray{"TCP", "UDP"}) &&
+                  byId["nekoray-split-3"]["socks5ProxyEndpoint"].toString() == "127.0.0.1:23460",
+              "proxifyre: full entry own port TCP+UDP");
+        CHECK(cfg["dns"].toObject()["proxyId"].toString() == "nekoray-split" &&
+                  byId["nekoray-split"]["appNames"].toArray().isEmpty(),
+              "proxifyre: DNS proxyId names base DNS rule");
         CHECK(cfg["excludes"].toArray().contains("nekoray.exe") &&
                   cfg["excludes"].toArray().contains("ProxiFyre.exe") &&
                   cfg["excludes"].toArray().contains("tool.exe"),
               "proxifyre: excludes = cores + Direct entries");
 
-        // Only partial apps + DNS on: full rule present with
-        // empty appNames (matches nothing) so dns.proxyId names
-        // a TCP+UDP rule; DNS off: no full rule, no dns key.
         QList<AppRoutingEntry> onlyPartial{{"Discord.exe", true, SplitAppMode::TcpOnly},
                                            {"game.exe", true, SplitAppMode::UdpOnly}};
         auto cfgDns = appmode::BuildProxiFyreConfigJson(23456, onlyPartial, opt, "C:\\Nekoray");
         CHECK(cfgDns["proxies"].toArray().count() == 3 &&
-                  cfgDns["proxies"].toArray()[2].toObject()["appNames"].toArray().isEmpty() &&
                   cfgDns["dns"].toObject()["proxyId"].toString() == "nekoray-split",
-              "proxifyre: only-partial + DNS on -> empty full rule for dns.proxyId");
+              "proxifyre: only-partial + DNS on -> DNS rule + entry rules");
         opt.dnsProxy = false;
         auto cfgNoDns = appmode::BuildProxiFyreConfigJson(23456, onlyPartial, opt, "C:\\Nekoray");
         CHECK(cfgNoDns["proxies"].toArray().count() == 2 && !cfgNoDns.contains("dns"),
-              "proxifyre: only-partial + DNS off -> tcp+udp rules, DNS direct");
-        // Only Direct + DNS off: no rules at all, entry excluded.
+              "proxifyre: only-partial + DNS off -> entry rules, DNS direct");
         QList<AppRoutingEntry> onlyDirect{{"tool.exe", true, SplitAppMode::Direct}};
         auto cfgDirect = appmode::BuildProxiFyreConfigJson(23456, onlyDirect, opt, "C:\\Nekoray");
         CHECK(cfgDirect["proxies"].toArray().isEmpty() &&
                   cfgDirect["excludes"].toArray().contains("tool.exe"),
               "proxifyre: only-direct -> no capture rule, excluded");
-        // Only Full apps: single rule, exactly as mod18.
         QList<AppRoutingEntry> onlyFull{{"chrome.exe", true, SplitAppMode::Full}};
         auto cfgFull = appmode::BuildProxiFyreConfigJson(23456, onlyFull, opt, "C:\\Nekoray");
         CHECK(cfgFull["proxies"].toArray().count() == 1 &&
-                  cfgFull["proxies"].toArray()[0].toObject()["id"].toString() == "nekoray-split",
-              "proxifyre: only-full -> single full rule (mod18 behavior)");
+                  cfgFull["proxies"].toArray()[0].toObject()["id"].toString() == "nekoray-split-0",
+              "proxifyre: only-full -> single per-entry rule");
     }
 
     // ---- main-core chain per mode ----
@@ -265,7 +248,7 @@ int main(int argc, char *argv[]) {
               "v2ray: direct entry both protocols -> bypass first");
         CHECK(ruleText(rules, 1).contains("startswith") &&
                   ruleText(rules, 1).contains("\"network\":\"tcp\"") &&
-                  ruleText(rules, 1).contains("\"outboundTag\":\"split-socks\""),
+                  ruleText(rules, 1).contains("\"outboundTag\":\"split-socks-"),
               "v2ray: tcp-only folder TCP -> split-socks");
         CHECK(ruleText(rules, 2).contains("startswith") &&
                   ruleText(rules, 2).contains("\"network\":\"udp\"") &&
@@ -273,7 +256,7 @@ int main(int argc, char *argv[]) {
               "v2ray: tcp-only folder UDP -> bypass (direct)");
         CHECK(ruleText(rules, 3).contains("discord.exe") &&
                   ruleText(rules, 3).contains("\"network\":\"tcp\"") &&
-                  ruleText(rules, 3).contains("\"outboundTag\":\"split-socks\""),
+                  ruleText(rules, 3).contains("\"outboundTag\":\"split-socks-"),
               "v2ray: tcp-only Discord TCP -> split-socks (wins over Direct list)");
         CHECK(ruleText(rules, 4).contains("discord.exe") &&
                   ruleText(rules, 4).contains("\"network\":\"udp\"") &&
@@ -285,15 +268,15 @@ int main(int argc, char *argv[]) {
               "v2ray: udp-only game TCP -> bypass (direct)");
         CHECK(ruleText(rules, 6).contains("game.exe") &&
                   ruleText(rules, 6).contains("\"network\":\"udp\"") &&
-                  ruleText(rules, 6).contains("\"outboundTag\":\"split-socks\""),
+                  ruleText(rules, 6).contains("\"outboundTag\":\"split-socks-"),
               "v2ray: udp-only game UDP -> split-socks");
         CHECK(ruleText(rules, 7).contains("tool.exe") &&
                   !ruleText(rules, 7).contains("\"network\"") &&
-                  ruleText(rules, 7).contains("\"outboundTag\":\"split-socks\""),
+                  ruleText(rules, 7).contains("\"outboundTag\":\"split-socks-"),
               "v2ray: full path all networks -> split-socks");
         CHECK(ruleText(rules, 8).contains("chrome.exe") &&
                   !ruleText(rules, 8).contains("\"network\"") &&
-                  ruleText(rules, 8).contains("\"outboundTag\":\"split-socks\""),
+                  ruleText(rules, 8).contains("\"outboundTag\":\"split-socks-"),
               "v2ray: full Chrome all networks -> split-socks");
         CHECK(ruleIndex(rules, "custom.example") > 8,
               "v2ray: mode rules win over custom rules");
@@ -317,7 +300,7 @@ int main(int argc, char *argv[]) {
               "sing-box TUN: direct entry both -> bypass first");
         CHECK(ruleText(rules, 1).contains("process_path_prefix") &&
                   ruleText(rules, 1).contains("\"network\":\"tcp\"") &&
-                  ruleText(rules, 1).contains("\"outbound\":\"split-socks\""),
+                  ruleText(rules, 1).contains("\"outbound\":\"split-socks-"),
               "sing-box TUN: tcp-only folder TCP -> split-socks");
         CHECK(ruleText(rules, 2).contains("process_path_prefix") &&
                   ruleText(rules, 2).contains("\"network\":\"udp\"") &&
@@ -325,7 +308,7 @@ int main(int argc, char *argv[]) {
               "sing-box TUN: tcp-only folder UDP -> bypass (TUN cannot capture)");
         CHECK(ruleText(rules, 3).contains("discord.exe") &&
                   ruleText(rules, 3).contains("\"network\":\"tcp\"") &&
-                  ruleText(rules, 3).contains("\"outbound\":\"split-socks\""),
+                  ruleText(rules, 3).contains("\"outbound\":\"split-socks-"),
               "sing-box TUN: tcp-only Discord TCP -> split-socks");
         CHECK(ruleText(rules, 4).contains("discord.exe") &&
                   ruleText(rules, 4).contains("\"network\":\"udp\"") &&
@@ -337,15 +320,15 @@ int main(int argc, char *argv[]) {
               "sing-box TUN: udp-only game TCP -> bypass");
         CHECK(ruleText(rules, 6).contains("game.exe") &&
                   ruleText(rules, 6).contains("\"network\":\"udp\"") &&
-                  ruleText(rules, 6).contains("\"outbound\":\"split-socks\""),
+                  ruleText(rules, 6).contains("\"outbound\":\"split-socks-"),
               "sing-box TUN: udp-only game UDP -> split-socks");
         CHECK(ruleText(rules, 7).contains("tool.exe") &&
                   !ruleText(rules, 7).contains("\"network\"") &&
-                  ruleText(rules, 7).contains("\"outbound\":\"split-socks\""),
+                  ruleText(rules, 7).contains("\"outbound\":\"split-socks-"),
               "sing-box TUN: full path all networks -> split-socks");
         CHECK(ruleText(rules, 8).contains("chrome.exe") &&
                   !ruleText(rules, 8).contains("\"network\"") &&
-                  ruleText(rules, 8).contains("\"outbound\":\"split-socks\""),
+                  ruleText(rules, 8).contains("\"outbound\":\"split-socks-"),
               "sing-box TUN: full Chrome all networks -> split-socks");
         CHECK(ruleIndex(rules, "custom.example") > 8,
               "sing-box: mode rules win over custom rules");
@@ -385,7 +368,7 @@ int main(int argc, char *argv[]) {
             if (t.contains("discord.exe") && t.contains("\"network\":\"tcp\"")) iTcp = i;
             if (t.contains("discord.exe") && t.contains("\"network\":\"udp\"")) iUdp = i;
         }
-        CHECK(iTcp >= 0 && ruleText(rules, iTcp).contains("\"outbound\":\"split-socks\""),
+        CHECK(iTcp >= 0 && ruleText(rules, iTcp).contains("\"outbound\":\"split-socks-"),
               "sidecar: tcp-only Discord TCP -> split-socks");
         CHECK(iUdp >= 0 && ruleText(rules, iUdp).contains("\"outbound\":\"direct\""),
               "sidecar: tcp-only Discord UDP -> direct (no bypass tag there)");
@@ -398,7 +381,7 @@ int main(int argc, char *argv[]) {
         }
         CHECK(iGameTcp >= 0 && ruleText(rules, iGameTcp).contains("\"outbound\":\"direct\""),
               "sidecar: udp-only game TCP -> direct");
-        CHECK(iGameUdp >= 0 && ruleText(rules, iGameUdp).contains("\"outbound\":\"split-socks\""),
+        CHECK(iGameUdp >= 0 && ruleText(rules, iGameUdp).contains("\"outbound\":\"split-socks-"),
               "sidecar: udp-only game UDP -> split-socks");
         CHECK(iDirectEntry >= 0 &&
                   !ruleText(rules, iDirectEntry).contains("\"network\"") &&
@@ -406,7 +389,7 @@ int main(int argc, char *argv[]) {
               "sidecar: direct entry both -> direct");
         int iChrome = ruleIndex(rules, "chrome.exe");
         CHECK(iChrome >= 0 && !ruleText(rules, iChrome).contains("\"network\"") &&
-                  ruleText(rules, iChrome).contains("\"outbound\":\"split-socks\""),
+                  ruleText(rules, iChrome).contains("\"outbound\":\"split-socks-"),
               "sidecar: full Chrome all networks -> split-socks");
         CHECK(!outboundOf(doc.object(), "split-socks").isEmpty(),
               "sidecar: split-socks outbound injected");

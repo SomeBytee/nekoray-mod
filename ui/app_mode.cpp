@@ -29,6 +29,7 @@
 #include <QPen>
 #include <QPixmap>
 #include <QProcess>
+#include <QTcpServer>
 #include <QTcpSocket>
 #include <QThread>
 
@@ -122,6 +123,26 @@ namespace {
     }
 
     enum class FinalKind { CleanStop, StartFailed, EngineExited, CoreDied };
+
+    // mod23: allocate a base port whose whole entry range
+    // [base, base+span) is free (per-entry inbound ports).
+    bool SplitPortRangeFree(int base, int span, const QList<int> &avoid) {
+        if (!NekoRay::splitstats::SplitPortRangeValid(base, span)) return false;
+        for (int port = base; port < base + span; port++) {
+            if (avoid.contains(port)) return false;
+            QTcpServer probe;
+            if (!probe.listen(QHostAddress::LocalHost, quint16(port))) return false;
+            probe.close();
+        }
+        return true;
+    }
+    int AllocSplitBasePort(int span, const QList<int> &avoid) {
+        for (int i = 0; i < 50; i++) {
+            const int base = MkPort();
+            if (base > 0 && SplitPortRangeFree(base, span, avoid)) return base;
+        }
+        return 0;
+    }
 
     struct StartParams {
         QSharedPointer<NekoRay::ProxyEntity> ent;
@@ -527,8 +548,18 @@ namespace {
         }
         if (s->socksPort <= 0) s->socksPort = params.fixedSocksPort;
         if (s->daemonPort <= 0) s->daemonPort = params.fixedDaemonPort;
-        if (s->socksPort <= 0) s->socksPort = MkPort();
-        if (s->daemonPort <= 0) s->daemonPort = MkPort();
+        const int span = NekoRay::splitstats::SplitPortSpan(params.apps);
+        if (s->socksPort <= 0) s->socksPort = AllocSplitBasePort(span, {});
+        if (s->daemonPort <= 0 ||
+            (s->daemonPort >= s->socksPort && s->daemonPort < s->socksPort + span)) {
+            s->daemonPort = 0;
+            for (int i = 0; i < 50 && s->daemonPort <= 0; i++) {
+                const int candidate = MkPort();
+                if (candidate > 0 &&
+                    !(candidate >= s->socksPort && candidate < s->socksPort + span))
+                    s->daemonPort = candidate;
+            }
+        }
         if (s->socksPort <= 0 || s->daemonPort <= 0 || s->socksPort == s->daemonPort) {
             return fail(QObject::tr("could not allocate local ports."));
         }
@@ -601,7 +632,8 @@ namespace {
         }
         StopLoadedConfig(s);
         auto direct = NekoRay::appmode::MakeSplitDirectCoreConfig(params.isNekoBox,
-                                                                   s->socksPort);
+                                                                   s->socksPort,
+                                                                   params.apps);
         if (!LoadPrivateConfig(s, direct, {QStringLiteral("bypass")}, &err)) {
             if (errorOut != nullptr) *errorOut = err;
             return false;
@@ -971,7 +1003,8 @@ namespace {
         // Private profile instance. Default mode: fresh ports.
         // No-refresh: the fixed startup port, daemon reused.
         if (!params.noRefresh) {
-            s->socksPort = MkPort();
+            s->socksPort = AllocSplitBasePort(
+                NekoRay::splitstats::SplitPortSpan(params.apps), {});
             s->daemonPort = MkPort();
             if (s->socksPort <= 0 || s->daemonPort <= 0 ||
                 s->socksPort == s->daemonPort) {
@@ -1247,8 +1280,18 @@ void MainWindow::startPermanentSplitPrivate() {
     const QList<int> avoid{NekoRay::dataStore->core_port,
                            NekoRay::dataStore->inbound_socks_port,
                            NekoRay::dataStore->inbound_http_port};
-    const int socksPort = allocPort(avoid);
-    const int daemonPort = allocPort(avoid + QList<int>{socksPort});
+    const auto startupApps =
+        NekoRay::ParseAppRoutingEntries(NekoRay::dataStore->appmode_apps);
+    const int span = NekoRay::splitstats::SplitPortSpan(startupApps);
+    int socksPort = 0;
+    for (int i = 0; i < 50 && socksPort <= 0; i++) {
+        const int candidate = MkPort();
+        if (candidate > 0 && SplitPortRangeFree(candidate, span, avoid))
+            socksPort = candidate;
+    }
+    QList<int> daemonAvoid = avoid;
+    for (int port = socksPort; port < socksPort + span; port++) daemonAvoid << port;
+    const int daemonPort = allocPort(daemonAvoid);
     if (socksPort <= 0 || daemonPort <= 0) {
         // Fail open to default behavior rather than chaining to
         // a port nothing can listen on.
@@ -1276,6 +1319,7 @@ void MainWindow::startPermanentSplitPrivate() {
     p->baseParams.noRefresh = true;
     p->baseParams.fixedSocksPort = socksPort;
     p->baseParams.fixedDaemonPort = daemonPort;
+    p->baseParams.apps = startupApps;
     p->baseUi.log = [this](const QString &block) {
         runOnUiThread([this, block] { show_log_impl(block); });
     };
