@@ -117,19 +117,92 @@ namespace NekoRay::splitstats {
         return basePort + 1 + index;
     }
     // Ports the private instance listens on: base + one per
-    // entry, with headroom to 65 total so entry edits in
-    // no-refresh mode (chain rebuilt from current entries while
-    // the private config is the start snapshot / direct config)
+    // entry + small headroom (8) so entry edits in no-refresh
+    // mode (chain rebuilt from current entries while the
+    // private config is the start snapshot / direct config)
     // still land on a listening port (extra inbounds route to
     // proxy/bypass unattributed instead of connection-refused).
+    // mod24: headroom was 65 total in mod23; requiring 65
+    // CONSECUTIVE free ports starting at an ephemeral MkPort()
+    // base failed on real Windows ("could not allocate local
+    // ports", Split dead) because the ephemeral range is
+    // fragmented by in-use sockets and Windows excluded/reserved
+    // port ranges (Hyper-V/WSL/Docker). Keep the span as small
+    // as the feature allows: 6 entries -> 15 ports, not 65.
     inline int SplitPortSpan(const QList<AppRoutingEntry> &apps) {
         int enabled = 0;
         for (const auto &e: apps) if (e.enabled) enabled++;
-        return qMax(65, enabled + 1);
+        return enabled + 1 + 8;
     }
     inline bool SplitPortRangeValid(int basePort, int span) {
         return IsValidSplitPort(basePort) && span > 0 &&
                basePort + span - 1 <= 65535;
+    }
+    inline bool SplitRangeContainsAvoid(int basePort, int span,
+                                        const QList<int> &avoid) {
+        for (int port: avoid) {
+            if (port >= basePort && port < basePort + span) return true;
+        }
+        return false;
+    }
+
+    // mod24 robust base-port search (pure; isFree(port) is the
+    // caller's bind test, harness passes a fake occupied set).
+    // Never rely on one ephemeral base: scan deterministic
+    // ranges BELOW the Windows ephemeral range (49152+), where
+    // excluded ranges are far sparser:
+    //   phase 1: aligned blocks (step = span) in
+    //            21000-45000, then 10240-21000, then 45000-49151;
+    //   phase 2: single-pass consecutive-run scan 21000-49151
+    //            (finds unaligned gaps phase 1 steps over),
+    //            then 10240-21000.
+    // avoid ports (main SOCKS/HTTP/core/daemon) are never inside
+    // a returned range. Returns 0 only if no run of span free
+    // ports exists in any scanned range. triedOut (optional)
+    // counts candidate bases examined, for the failure log.
+    template<typename IsFree>
+    int FindSplitBasePort(int span, const QList<int> &avoid, IsFree isFree,
+                          int *triedOut = nullptr) {
+        int tried = 0;
+        auto finish = [&](int base) {
+            if (triedOut != nullptr) *triedOut = tried;
+            return base;
+        };
+        if (span <= 0) return finish(0);
+        auto rangeFree = [&](int base) {
+            if (!SplitPortRangeValid(base, span)) return false;
+            if (SplitRangeContainsAvoid(base, span, avoid)) return false;
+            for (int port = base; port < base + span; port++) {
+                if (!isFree(port)) return false;
+            }
+            return true;
+        };
+        const int blockRanges[][2] = {{21000, 45000}, {10240, 21000}, {45000, 49151}};
+        for (const auto &range: blockRanges) {
+            for (int base = range[0]; base + span - 1 <= range[1]; base += span) {
+                tried++;
+                if (rangeFree(base)) return finish(base);
+            }
+        }
+        const int runRanges[][2] = {{21000, 49151}, {10240, 21000}};
+        for (const auto &range: runRanges) {
+            int runStart = range[0];
+            int run = 0;
+            for (int port = range[0]; port <= range[1]; port++) {
+                if (avoid.contains(port) || !isFree(port)) {
+                    run = 0;
+                    runStart = port + 1;
+                    continue;
+                }
+                if (run == 0) runStart = port;
+                if (++run >= span) {
+                    tried++;
+                    return finish(runStart);
+                }
+            }
+            tried++;
+        }
+        return finish(0);
     }
 
     // Enabled entries in stored order: index i in this list is

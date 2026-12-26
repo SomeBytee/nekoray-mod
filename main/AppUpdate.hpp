@@ -187,8 +187,10 @@ namespace NekoRay::appupdate {
 
     // mod20: known-bad / known-good markers for the version
     // picker. mod10-mod15 Split (WinDivert) never worked on
-    // Windows; mod16's exe is Defender-flagged. mod18 is the
-    // marked PERFECT BUILD.
+    // Windows; mod16's exe is Defender-flagged; mod23 Split
+    // fails to start ("could not allocate local ports", fixed
+    // mod24) — marked BUGGED by the user 2026-12-26. mod18 is
+    // the marked PERFECT BUILD.
     inline int ModNumberOf(const QString &tag) {
         auto m = QRegularExpression(QStringLiteral("-mod(\\d+)"),
                                     QRegularExpression::CaseInsensitiveOption)
@@ -197,7 +199,7 @@ namespace NekoRay::appupdate {
     }
     inline bool IsBugVersion(const QString &tag) {
         const int n = ModNumberOf(tag);
-        return n >= 10 && n <= 16;
+        return (n >= 10 && n <= 16) || n == 23;
     }
     inline bool IsPerfectBuild(const QString &tag) { return ModNumberOf(tag) == 18; }
     inline bool IsCurrentVersion(const QString &tag, const QString &current) {

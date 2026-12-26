@@ -85,16 +85,14 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWi
     // Setup misc UI
     themeManager->ApplyTheme(NekoRay::dataStore->theme);
     ui->setupUi(this);
-    // mod22: keep the Split line in label_speed live even when the
-    // main connection is stopped (TrafficLooper then never calls
-    // refresh_status). No-op while Split is off and no stale line
-    // is shown.
+    // mod22/mod24: the Split line in label_speed is ALWAYS
+    // visible next to Proxy/Direct (0.00 B/s while Split is
+    // off/failed), refreshed every second even when the main
+    // connection is stopped (TrafficLooper then never calls
+    // refresh_status).
     auto *splitSpeedTimer = new QTimer(this);
     connect(splitSpeedTimer, &QTimer::timeout, this, [this] {
-        if (splitStatsSnapshot().running ||
-            ui->label_speed->text().contains(tr("Split:"))) {
-            refresh_status();
-        }
+        refresh_status();
     });
     splitSpeedTimer->start(1000);
     connect(ui->menu_start, &QAction::triggered, this, [=]() { neko_start(); });
@@ -1077,21 +1075,24 @@ void MainWindow::refreshUpdateSubButton() {
 }
 
 void MainWindow::refresh_status(const QString &traffic_update) {
-    // mod22: label_speed shows the cached Proxy/Direct text plus,
-    // while Split runs, a Split line computed fresh from the
-    // stats snapshot. The cache itself stays raw Proxy/Direct
-    // only, so the Split line never accumulates or goes stale.
+    // mod22/mod24: label_speed always shows Proxy / Direct /
+    // Split lines. Split rates come fresh from the stats
+    // snapshot (zero while Split is off/failed — the line never
+    // disappears); the cache stays raw Proxy/Direct only, so
+    // the Split line never accumulates or goes stale.
     auto compose_speed_label = [this] {
         QString text = traffic_update_cache;
-        const auto snap = splitStatsSnapshot();
-        if (snap.running) {
-            const QString splitLine =
-                tr("Split: %1↑ %2↓")
-                    .arg(ReadableSize(static_cast<qint64>(snap.upRate)) + "/s",
-                         ReadableSize(static_cast<qint64>(snap.downRate)) + "/s");
-            text = text.isEmpty() ? splitLine : text + "\n" + splitLine;
+        if (text.isEmpty()) {
+            text = tr("Proxy: %1\nDirect: %2")
+                       .arg(ReadableSize(0) + "↑ " + ReadableSize(0) + "↓",
+                            ReadableSize(0) + "↑ " + ReadableSize(0) + "↓");
         }
-        ui->label_speed->setText(text);
+        const auto snap = splitStatsSnapshot();
+        const QString splitLine =
+            tr("Split: %1↑ %2↓")
+                .arg(ReadableSize(static_cast<qint64>(snap.running ? snap.upRate : 0)) + "/s",
+                     ReadableSize(static_cast<qint64>(snap.running ? snap.downRate : 0)) + "/s");
+        ui->label_speed->setText(text + "\n" + splitLine);
     };
     // From TrafficLooper
     if (!traffic_update.isEmpty()) {

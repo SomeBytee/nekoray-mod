@@ -74,7 +74,7 @@ int main(int argc, char **argv) {
     };
     CHECK(splitstats::SplitEntryPort(base, 4) == base + 5,
           "steam.exe entry port = base+1+4");
-    CHECK(splitstats::SplitPortSpan(apps) == 65, "span headroom 65");
+    CHECK(splitstats::SplitPortSpan(apps) == 15, "span 6 entries = 15 (mod24, was 65)");
     CHECK(splitstats::SplitPortRangeValid(base, 65) &&
               !splitstats::SplitPortRangeValid(65500, 65),
           "port range validity");
@@ -157,7 +157,7 @@ int main(int argc, char **argv) {
         auto cfg = appmode::MakeAppModeCoreConfig(proxyCfg(), false, base, apps);
         CHECK(inboundOf(cfg, "socks-in")["port"].toInt() == base &&
                   inboundOf(cfg, "split-in-4")["port"].toInt() == base + 5 &&
-                  inboundOf(cfg, "split-in-63")["port"].toInt() == base + 64,
+                  inboundOf(cfg, "split-in-13")["port"].toInt() == base + 14,
               "v2ray private: base + entry + headroom inbounds");
         auto rules = cfg["routing"].toObject()["rules"].toArray();
         int iEntry = ruleIndex(rules, "\"split-in-4\"");

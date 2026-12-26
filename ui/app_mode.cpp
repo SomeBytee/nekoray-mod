@@ -126,22 +126,78 @@ namespace {
 
     // mod23: allocate a base port whose whole entry range
     // [base, base+span) is free (per-entry inbound ports).
-    bool SplitPortRangeFree(int base, int span, const QList<int> &avoid) {
-        if (!NekoRay::splitstats::SplitPortRangeValid(base, span)) return false;
-        for (int port = base; port < base + span; port++) {
-            if (avoid.contains(port)) return false;
-            QTcpServer probe;
-            if (!probe.listen(QHostAddress::LocalHost, quint16(port))) return false;
-            probe.close();
+    // mod24: mod23 tried only ephemeral MkPort() bases with a
+    // 65-port span and failed on real Windows (fragmented
+    // ephemeral range + Windows excluded/reserved ranges).
+    // Now: small span (see SplitPortSpan), bind-tested scan of
+    // deterministic ranges below the ephemeral range
+    // (FindSplitBasePort), ephemeral bases as one phase, whole
+    // allocation retried 3 rounds (TIME_WAIT/cleanup races),
+    // exact failure detail for the log.
+    int AllocSplitBasePort(int span, const QList<int> &avoid,
+                           QString *detailOut = nullptr) {
+        QString lastError;
+        int lastFailedPort = 0;
+        int totalTried = 0;
+        for (int round = 0; round < 3; round++) {
+            if (round > 0) QThread::msleep(300);
+            // Per-round bind-test cache: each port probed once.
+            QMap<int, bool> cache;
+            auto isFree = [&](int port) {
+                auto it = cache.find(port);
+                if (it != cache.end()) return it.value();
+                QTcpServer probe;
+                const bool ok =
+                    probe.listen(QHostAddress::LocalHost, quint16(port));
+                if (ok) {
+                    probe.close();
+                } else {
+                    lastFailedPort = port;
+                    lastError = probe.errorString();
+                }
+                cache[port] = ok;
+                return ok;
+            };
+            // Phase 0: a few ephemeral bases (cheap when they work).
+            for (int i = 0; i < 20; i++) {
+                const int base = MkPort();
+                totalTried++;
+                if (base <= 0 ||
+                    NekoRay::splitstats::SplitRangeContainsAvoid(base, span, avoid) ||
+                    !NekoRay::splitstats::SplitPortRangeValid(base, span))
+                    continue;
+                bool ok = true;
+                for (int port = base; port < base + span && ok; port++)
+                    ok = isFree(port);
+                if (ok) return base;
+            }
+            int tried = 0;
+            const int base = NekoRay::splitstats::FindSplitBasePort(
+                span, avoid, isFree, &tried);
+            totalTried += tried;
+            if (base > 0) return base;
         }
-        return true;
-    }
-    int AllocSplitBasePort(int span, const QList<int> &avoid) {
-        for (int i = 0; i < 50; i++) {
-            const int base = MkPort();
-            if (base > 0 && SplitPortRangeFree(base, span, avoid)) return base;
+        if (detailOut != nullptr) {
+            *detailOut = QStringLiteral(
+                             "span=%1, %2 candidate bases tried in 3 rounds, "
+                             "last bind failure port %3: %4")
+                             .arg(span)
+                             .arg(totalTried)
+                             .arg(lastFailedPort)
+                             .arg(lastError.isEmpty() ? QStringLiteral("none")
+                                                      : lastError);
         }
         return 0;
+    }
+    // Single free port (private daemon gRPC), never inside the
+    // Split entry range or the avoid list.
+    int AllocSinglePort(const QList<int> &avoid) {
+        for (int i = 0; i < 100; i++) {
+            const int port = MkPort();
+            if (port > 0 && !avoid.contains(port)) return port;
+        }
+        QString detail;
+        return AllocSplitBasePort(1, avoid, &detail);
     }
 
     struct StartParams {
@@ -154,6 +210,7 @@ namespace {
         bool noRefresh = false;  // mod22 permanent-chain mode
         int fixedSocksPort = 0;  // noRefresh: allocated at startup
         int fixedDaemonPort = 0; // noRefresh: private daemon gRPC
+        QList<int> avoidPorts;   // mod24: main core/SOCKS/HTTP ports
     };
 
     // The private instance itself: daemon process, gRPC client,
@@ -549,18 +606,21 @@ namespace {
         if (s->socksPort <= 0) s->socksPort = params.fixedSocksPort;
         if (s->daemonPort <= 0) s->daemonPort = params.fixedDaemonPort;
         const int span = NekoRay::splitstats::SplitPortSpan(params.apps);
-        if (s->socksPort <= 0) s->socksPort = AllocSplitBasePort(span, {});
-        if (s->daemonPort <= 0 ||
-            (s->daemonPort >= s->socksPort && s->daemonPort < s->socksPort + span)) {
-            s->daemonPort = 0;
-            for (int i = 0; i < 50 && s->daemonPort <= 0; i++) {
-                const int candidate = MkPort();
-                if (candidate > 0 &&
-                    !(candidate >= s->socksPort && candidate < s->socksPort + span))
-                    s->daemonPort = candidate;
-            }
+        QString allocDetail;
+        if (s->socksPort <= 0)
+            s->socksPort = AllocSplitBasePort(span, params.avoidPorts, &allocDetail);
+        if (s->socksPort > 0 &&
+            (s->daemonPort <= 0 ||
+             (s->daemonPort >= s->socksPort && s->daemonPort < s->socksPort + span))) {
+            QList<int> daemonAvoid = params.avoidPorts;
+            for (int port = s->socksPort; port < s->socksPort + span; port++)
+                daemonAvoid << port;
+            s->daemonPort = AllocSinglePort(daemonAvoid);
         }
         if (s->socksPort <= 0 || s->daemonPort <= 0 || s->socksPort == s->daemonPort) {
+            ui.log("[AppMode] port allocation failed: " +
+                   (allocDetail.isEmpty() ? QStringLiteral("daemon port")
+                                          : allocDetail));
             return fail(QObject::tr("could not allocate local ports."));
         }
 #ifndef NKR_NO_GRPC
@@ -1003,14 +1063,26 @@ namespace {
         // Private profile instance. Default mode: fresh ports.
         // No-refresh: the fixed startup port, daemon reused.
         if (!params.noRefresh) {
-            s->socksPort = AllocSplitBasePort(
-                NekoRay::splitstats::SplitPortSpan(params.apps), {});
-            s->daemonPort = MkPort();
+            const int span = NekoRay::splitstats::SplitPortSpan(params.apps);
+            QString allocDetail;
+            s->socksPort = AllocSplitBasePort(span, params.avoidPorts, &allocDetail);
+            if (s->socksPort > 0) {
+                QList<int> daemonAvoid = params.avoidPorts;
+                for (int port = s->socksPort; port < s->socksPort + span; port++)
+                    daemonAvoid << port;
+                s->daemonPort = AllocSinglePort(daemonAvoid);
+            }
             if (s->socksPort <= 0 || s->daemonPort <= 0 ||
                 s->socksPort == s->daemonPort) {
+                ui.log("[AppMode] port allocation failed: " +
+                       (allocDetail.isEmpty() ? QStringLiteral("daemon port")
+                                              : allocDetail));
                 fail(QObject::tr("could not allocate local ports."));
                 return;
             }
+            ui.log(QStringLiteral("[AppMode] Split ports: base %1, span %2, "
+                                  "daemon %3")
+                       .arg(s->socksPort).arg(span).arg(s->daemonPort));
         }
         QSharedPointer<NekoRay::BuildConfigResult> result;
         QJsonObject coreConfig;
@@ -1270,35 +1342,25 @@ void MainWindow::startPermanentSplitPrivate() {
     // VPN restore builds any main/sidecar config, so the first
     // build already chains to this port and the instance below
     // is up before that profile starts).
-    auto allocPort = [&](const QList<int> &avoid) {
-        for (int i = 0; i < 20; i++) {
-            const int port = MkPort();
-            if (port > 0 && !avoid.contains(port)) return port;
-        }
-        return 0;
-    };
     const QList<int> avoid{NekoRay::dataStore->core_port,
                            NekoRay::dataStore->inbound_socks_port,
                            NekoRay::dataStore->inbound_http_port};
     const auto startupApps =
         NekoRay::ParseAppRoutingEntries(NekoRay::dataStore->appmode_apps);
     const int span = NekoRay::splitstats::SplitPortSpan(startupApps);
-    int socksPort = 0;
-    for (int i = 0; i < 50 && socksPort <= 0; i++) {
-        const int candidate = MkPort();
-        if (candidate > 0 && SplitPortRangeFree(candidate, span, avoid))
-            socksPort = candidate;
-    }
+    QString allocDetail;
+    const int socksPort = AllocSplitBasePort(span, avoid, &allocDetail);
     QList<int> daemonAvoid = avoid;
     for (int port = socksPort; port < socksPort + span; port++) daemonAvoid << port;
-    const int daemonPort = allocPort(daemonAvoid);
+    const int daemonPort = socksPort > 0 ? AllocSinglePort(daemonAvoid) : 0;
     if (socksPort <= 0 || daemonPort <= 0) {
         // Fail open to default behavior rather than chaining to
         // a port nothing can listen on.
         NekoRay::dataStore->split_no_refresh_effective = false;
         show_log_impl(tr("[Split] WARNING: could not allocate a fixed private port "
-                         "for no-refresh mode; falling back to reloading the main "
-                         "connection on Split start/stop this run."));
+                         "for no-refresh mode (%1); falling back to reloading the "
+                         "main connection on Split start/stop this run.")
+                          .arg(allocDetail));
         return;
     }
 
@@ -1320,6 +1382,7 @@ void MainWindow::startPermanentSplitPrivate() {
     p->baseParams.fixedSocksPort = socksPort;
     p->baseParams.fixedDaemonPort = daemonPort;
     p->baseParams.apps = startupApps;
+    p->baseParams.avoidPorts = avoid;
     p->baseUi.log = [this](const QString &block) {
         runOnUiThread([this, block] { show_log_impl(block); });
     };
@@ -1431,6 +1494,9 @@ namespace {
         params->isNekoBox = IS_NEKO_BOX;
         params->noRefresh = NekoRay::dataStore->split_no_refresh_effective;
         params->fixedSocksPort = NekoRay::dataStore->split_socks_port;
+        params->avoidPorts = {NekoRay::dataStore->core_port,
+                              NekoRay::dataStore->inbound_socks_port,
+                              NekoRay::dataStore->inbound_http_port};
         if (permanentPrivate != nullptr) {
             params->fixedDaemonPort = permanentPrivate->baseParams.fixedDaemonPort;
         }

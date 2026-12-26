@@ -510,7 +510,7 @@ void MainWindow::downloadAndInstallRelease(const ReleaseInfo &info,
 
 // mod20: "Downgrade version" hyperlink under Update app. Lists
 // every release in the repo (paginated), newest first, marking
-// the current version, mod18 PERFECT BUILD and BUG mod10-16;
+// the current version, mod18 PERFECT BUILD and BUG mod10-16+23;
 // the picked version (older or newer) downloads and installs
 // through the same verified path as Update app.
 void MainWindow::DowngradeVersion() {
@@ -622,8 +622,10 @@ void MainWindow::DowngradeVersion() {
                 text += tr("Marked PERFECT BUILD.\n");
             if (IsBugVersion(info->tag))
                 text += tr("BUG version: Split connection is broken in "
-                           "mod10-mod15 and mod16 is flagged by Windows "
-                           "Defender. Downloading it is not recommended.\n");
+                           "mod10-mod15, mod16 is flagged by Windows "
+                           "Defender, and mod23 Split fails to start "
+                           "(could not allocate local ports). "
+                           "Downloading it is not recommended.\n");
             QString notes = info->body.trimmed();
             if (notes.length() > 600) notes = notes.left(600) + "\n...";
             if (!notes.isEmpty()) text += notes;

@@ -1,13 +1,13 @@
-# Nekoray 2.28-mod23 — Windows x64 (portable) ⚠ BUG
+# Nekoray 2.28-mod24 — Windows x64 (portable)
 
 > **⚠ BUG — mod23: do not download/test.** Split connection
 > fails to start ("could not allocate local ports") and the
-> bottom Split speed is missing. Use mod22 (or mod18 ⭐
-> PERFECT BUILD) until mod24 fixes this.
+> bottom Split speed is missing. Fixed in mod24; use mod24,
+> mod22, or mod18 ⭐ PERFECT BUILD.
 >
 > **⭐ PERFECT BUILD (2026-12-26): mod18 is marked the perfect
 > build for now** — Split connection (ProxiFyre) + System Proxy
-> conflict fixed and confirmed. mod19-mod23 build on it;
+> conflict fixed and confirmed. mod19-mod24 build on it;
 > mod18 remains the marked perfect build until a newer build
 > is confirmed on Windows.
 
@@ -17,12 +17,27 @@ improvements added on top. Existing profiles and saved settings
 are preserved. Unsigned exe; SmartScreen may warn.
 
 **Download:** see the [Releases](../../releases) page for the
-Windows ZIP (`nekoray-2.28-mod23-windows64.zip`, tag `2.28-mod23`).
+Windows ZIP (`nekoray-2.28-mod24-windows64.zip`, tag `2.28-mod24`).
 Extract fresh and copy your old `config` folder over. Verify the
 ZIP against the release's `SHA256SUMS.txt` (the CI-built ZIP hash
 is published there; it differs from any locally built copy).
 
-New in mod23:
+New in mod24:
+- **Split start fixed (mod23 ⚠ BUG).** mod23 required 65
+  consecutive free local ports from a random ephemeral base;
+  on Windows that range is fragmented by in-use sockets and
+  excluded/reserved port ranges, so Split failed with "could
+  not allocate local ports". Now the span is entries+9 (6
+  entries = 15 ports), allocation bind-tests a deterministic
+  scan below the ephemeral range, avoids the main
+  SOCKS/HTTP/core ports, retries, and logs the exact reason
+  on failure. Per-entry speed attribution (mod23) is kept.
+- **Bottom Split speed always visible** next to Proxy/Direct
+  in the status bar, including while Split is off or failed
+  (0.00 B/s). It is never removed.
+- Downgrade version picker marks mod23 ⚠ BUG.
+
+New in mod23 (⚠ BUG — do not download/test):
 - **Split per-app speeds fixed.** In mod22 every per-entry row
   showed 0.00 B/s and all traffic was "unattributed" (total was
   correct): ProxiFyre itself dials the private SOCKS, so the

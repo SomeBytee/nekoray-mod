@@ -1196,3 +1196,21 @@ direct (no-refresh off) config listens on entry ports,
 base-port allocation checks the whole range is free.
 test/mod23_harness.cpp simulates the Steam overlapping-entry
 case (24/24). No new dependencies; GUI rebuild as §4.
+
+## 30. mod24: Split port allocation fix + always-visible Split speed
+
+mod23 Split failed on real Windows: "could not allocate local
+ports" (6 entries). Cause: span headroom 65 consecutive ports
+from an ephemeral MkPort() base; Windows ephemeral range is
+fragmented (in-use + excluded/reserved ranges), 50 tries all
+failed. Fix: SplitPortSpan = enabled+1+8; FindSplitBasePort
+(main/SplitStats.hpp, pure/harness-tested) scans aligned blocks
+then consecutive runs in 21000-45000 / 10240-21000 /
+45000-49151 with bind tests, avoid list = main core/SOCKS/HTTP
+ports, daemon port never inside entry range, 3 allocation
+rounds, exact failure detail logged ([AppMode] port allocation
+failed: span/tried/last bind error) and chosen base/span/daemon
+logged on start. Status bar label_speed always shows Proxy /
+Direct / Split lines (Split 0.00 B/s while off/failed).
+Downgrade picker IsBugVersion includes mod23. Harness:
+test/mod24_harness.cpp. GUI rebuild as §4.
