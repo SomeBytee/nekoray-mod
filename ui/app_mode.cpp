@@ -45,8 +45,9 @@
 // Start = private profile instance (second core daemon + external
 // cores, hidden localhost SOCKS) + the official ProxiFyre engine
 // as an elevated console process from proxifyre/ beside
-// nekoray.exe (payload embedded in nekoray.exe, extracted on first
-// Split panel open / Start), configured by the app-config.json we
+// nekoray.exe (plain proxifyre/ folder in the ZIP, or downloaded
+// once from the Split panel — never embedded in nekoray.exe,
+// mod17), configured by the app-config.json we
 // write there. Stop = terminate the engine, remove our config,
 // then tear the private instance down. Split conflict-avoidance:
 // when the session reaches Running, the enabled split entries are
@@ -86,13 +87,6 @@
 //    show_log_impl per line.
 
 namespace {
-    // Serializes embedded-payload extraction (panel-open self-heal
-    // vs session worker) so both never write the same temp file.
-    std::mutex &EnsureFilesMutex() {
-        static std::mutex m;
-        return m;
-    }
-
     // mod13: status dot for the "Split connection" top-bar button.
     // QPushButton has no rich text, so the dot is a generated icon:
     // bright fill + dark outline stays visible on the light System
@@ -415,25 +409,19 @@ namespace {
         auto cancelled = [&] { return s->cancel.load(); };
         auto fail = [&](const QString &msg) { finish(FinalKind::StartFailed, msg); };
 
-        // mod16: engine payload embedded in nekoray.exe — extract
-        // whatever is missing/stale into proxifyre/ beside the exe
-        // (incomplete ZIP self-heals), verify, never partial-start.
-        QString extractError;
-        QStringList extracted;
-        {
-            std::lock_guard<std::mutex> lock(EnsureFilesMutex());
-            extracted = NekoRay::appmode::EnsureProxiFyreFiles(params.appDir, &extractError);
-        }
-        if (!extracted.isEmpty()) {
-            ui.log(QObject::tr("[AppMode] Extracted embedded ProxiFyre engine file(s): %1")
-                       .arg(extracted.join(QStringLiteral(", "))));
-        }
-        const auto proxifyreDir = NekoRay::appmode::win::ProxiFyreDir(params.appDir);
-        auto missing = NekoRay::appmode::MissingProxiFyreFiles(proxifyreDir);
-        if (!missing.isEmpty()) {
-            fail(QObject::tr("missing ProxiFyre file(s) in proxifyre folder next to "
-                             "nekoray.exe: %1. %2 Split connection was not started.")
-                     .arg(missing.join(QStringLiteral(", ")), extractError));
+        // mod17: engine payload is a plain proxifyre/ folder
+        // beside nekoray.exe (in the ZIP, or downloaded once via
+        // "Download engine" in the panel). Verify pinned hashes;
+        // never extract anything from nekoray.exe itself.
+        const auto badPayload = NekoRay::appmode::VerifyProxiFyreFiles(params.appDir);
+        if (!badPayload.isEmpty()) {
+            fail(QObject::tr("ProxiFyre engine file(s) missing or not the official "
+                             "v2.12.0 build in the proxifyre folder next to "
+                             "nekoray.exe: %1. Open Split connection and press "
+                             "\"Download engine\" once (official ZIP from GitHub, "
+                             "~1.8 MB, hash-verified), or extract the full Nekoray "
+                             "ZIP again. Split connection was not started.")
+                     .arg(badPayload.join(QStringLiteral(", "))));
             return;
         }
         if (cancelled()) {
@@ -580,6 +568,7 @@ namespace {
             return;
         }
 
+        const auto proxifyreDir = ProxiFyreDir(params.appDir);
         auto logSnapshot = SnapshotEngineLogs(proxifyreDir);
         s->engineLaunched = true; // teardown stops it from here on
 #ifdef Q_OS_WIN
@@ -752,33 +741,6 @@ void MainWindow::refreshAppModeButton() {
 }
 
 void MainWindow::openAppModeDialog() {
-    // mod16: self-heal the embedded ProxiFyre payload as soon as
-    // the panel opens. Extraction + hashing runs off the UI thread
-    // so opening the panel never lags; skipped while a session is
-    // active (the engine is in use, and start already ensured it).
-#ifdef Q_OS_WIN
-    if (appModeState == AppModeState::Stopped) {
-        auto appDir = QApplication::applicationDirPath();
-        runOnNewThread([this, appDir] {
-            QString extractError;
-            QStringList extracted;
-            {
-                std::lock_guard<std::mutex> lock(EnsureFilesMutex());
-                extracted = NekoRay::appmode::EnsureProxiFyreFiles(appDir, &extractError);
-            }
-            if (!extracted.isEmpty() || !extractError.isEmpty()) {
-                runOnUiThread([this, extracted, extractError] {
-                    if (!extracted.isEmpty()) {
-                        show_log_impl(tr("[AppMode] Extracted embedded ProxiFyre engine file(s): %1")
-                                          .arg(extracted.join(QStringLiteral(", "))));
-                    } else {
-                        show_log_impl(tr("[AppMode] %1").arg(extractError));
-                    }
-                });
-            }
-        });
-    }
-#endif
     DialogAppMode dialog(this, this);
     dialog.exec();
     refreshAppModeButton();

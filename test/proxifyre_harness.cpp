@@ -1,14 +1,14 @@
-// Test harness for mod16: ProxiFyre app-config.json generation
-// (entry mapping, options, excludes, DNS toggle), Windows Packet
-// Filter driver version parsing, and the embedded payload
-// extraction (res/proxifyre.qrc compiled in, like the GUI).
+// Test harness for mod16/17: ProxiFyre app-config.json
+// generation (entry mapping, options, excludes, DNS toggle),
+// Windows Packet Filter driver version parsing, and the
+// plain-folder payload verification (mod17: engine is NOT
+// embedded in nekoray.exe; proxifyre/ folder or verified
+// download of the official ZIP).
 // Pure helpers only (main/AppMode.hpp); the Windows-side
 // engine/driver code in main/ProxiFyreWin.hpp needs a real
 // Windows machine.
 // Build like the other harnesses, e.g.:
-//   rcc -name proxifyre res/proxifyre.qrc -o /tmp/proxifyre_qrc.cpp
 //   g++ -std=c++17 -fPIC -I. test/proxifyre_harness.cpp \
-//       /tmp/proxifyre_qrc.cpp \
 //       $(pkg-config --cflags --libs Qt5Widgets) -o proxifyre_harness
 #include <QApplication>
 #include <QDebug>
@@ -188,62 +188,49 @@ int main(int argc, char *argv[]) {
           "VC URL carries pinned hash + file name");
     CHECK(VcRedistSizeBytes() == 25635768, "VC redist pinned size");
 
-    // ---- embedded payload (mod16) ----
+    // ---- plain-folder payload (mod17, not embedded) ----
     {
-        auto embedded = EmbeddedProxiFyreFiles();
+        auto payload = ProxiFyrePayloadFiles();
         for (const auto &must: RequiredProxiFyreFiles())
-            CHECK(embedded.contains(must), qPrintable(QString("embedded payload has %1").arg(must)));
-        CHECK(embedded.contains("LICENSE-ProxiFyre-AGPL-3.0.txt") &&
-                  embedded.contains("NOTICE-ProxiFyre.txt"),
-              "AGPL LICENSE + NOTICE in embedded payload");
-        CHECK(!embedded.contains(DriverMsiFileName()) &&
-                  !embedded.contains(VcRedistFileName()) &&
-                  !embedded.join('/').contains(".msi"),
-              "driver MSI + VC redist NOT embedded (download-on-install)");
+            CHECK(payload.contains(must), qPrintable(QString("payload has %1").arg(must)));
+        CHECK(payload.contains("LICENSE-ProxiFyre-AGPL-3.0.txt") &&
+                  payload.contains("NOTICE-ProxiFyre.txt"),
+              "AGPL LICENSE + NOTICE in payload list");
+        CHECK(!payload.contains(DriverMsiFileName()) &&
+                  !payload.contains(VcRedistFileName()) &&
+                  !payload.join('/').contains(".msi"),
+              "driver MSI + VC redist NOT in payload (download-on-install)");
         bool hashesOk = true;
-        for (const auto &name: embedded)
-            if (EmbeddedProxiFyreSha256(name).length() != 64) hashesOk = false;
-        CHECK(hashesOk, "every embedded file has a pinned sha256");
-        CHECK(EmbeddedProxiFyreSha256("nope.exe").isEmpty(), "unknown embedded file: no hash");
+        for (const auto &name: payload)
+            if (ProxiFyreFileSha256(name).length() != 64) hashesOk = false;
+        CHECK(hashesOk, "every payload file has a pinned sha256");
+        CHECK(ProxiFyreFileSha256("nope.exe").isEmpty(), "unknown payload file: no hash");
+        CHECK(ProxiFyreZipDownloadUrl() ==
+                  "https://github.com/wiresock/proxifyre/releases/download/"
+                  "v2.12.0/ProxiFyre-v2.12.0-x64.zip",
+              "engine ZIP official download URL");
+        CHECK(ProxiFyreZipSizeBytes() == 1924412, "engine ZIP pinned size");
+        CHECK(ProxiFyreZipSha256() ==
+                  "183487eb09737e3bf460aaa0f02d46d32c2011e97662efd263bf23d7753ecc5c",
+              "engine ZIP pinned sha256");
 
         QTemporaryDir dir;
-        QString err;
-        auto extracted = EnsureProxiFyreFiles(dir.path(), &err);
-        CHECK(err.isEmpty(), "extraction: no error");
-        CHECK(extracted.size() == embedded.size(), "extraction: all files extracted first time");
-        CHECK(MissingProxiFyreFiles(dir.path() + "/proxifyre").isEmpty(),
-              "extraction: payload complete in proxifyre/");
-        bool onDiskOk = true;
-        for (const auto &name: embedded) {
+        auto bad = VerifyProxiFyreFiles(dir.path());
+        CHECK(bad.size() == RequiredProxiFyreFiles().size() + 1,
+              "verify: empty folder reports required files + sample");
+        QDir().mkpath(dir.path() + "/proxifyre");
+        for (const auto &name: payload) {
             QFile f(dir.path() + "/proxifyre/" + name);
-            if (!f.open(QIODevice::ReadOnly) ||
-                QString::fromLatin1(QCryptographicHash::hash(f.readAll(), QCryptographicHash::Sha256).toHex()) !=
-                    EmbeddedProxiFyreSha256(name))
-                onDiskOk = false;
+            f.open(QIODevice::WriteOnly);
+            f.write("dummy");
+            f.close();
         }
-        CHECK(onDiskOk, "extraction: on-disk hashes match pins");
-        extracted = EnsureProxiFyreFiles(dir.path(), &err);
-        CHECK(extracted.isEmpty() && err.isEmpty(), "extraction: second run is a no-op");
-        // Stale/corrupt file is replaced, others untouched.
-        QFile stale(dir.path() + "/proxifyre/ProxiFyre.exe");
-        stale.open(QIODevice::WriteOnly | QIODevice::Truncate);
-        stale.write("stale");
-        stale.close();
-        extracted = EnsureProxiFyreFiles(dir.path(), &err);
-        CHECK(extracted == QStringList{"ProxiFyre.exe"}, "extraction: stale file replaced only");
-        QFile fixed(dir.path() + "/proxifyre/ProxiFyre.exe");
-        fixed.open(QIODevice::ReadOnly);
-        CHECK(QString::fromLatin1(QCryptographicHash::hash(fixed.readAll(), QCryptographicHash::Sha256).toHex()) ==
-                  EmbeddedProxiFyreSha256("ProxiFyre.exe"),
-              "extraction: replaced file matches pin");
-        // User files in proxifyre/ are never touched.
-        QFile user(dir.path() + "/proxifyre/app-config.json");
-        user.open(QIODevice::WriteOnly);
-        user.write("{}");
-        user.close();
-        EnsureProxiFyreFiles(dir.path(), &err);
-        CHECK(QFile::exists(dir.path() + "/proxifyre/app-config.json"),
-              "extraction: app-config.json left alone");
+        bad = VerifyProxiFyreFiles(dir.path());
+        CHECK(bad.contains("ProxiFyre.exe") && bad.contains("socksify.dll") &&
+                  !bad.contains("NOTICE-ProxiFyre.txt"),
+              "verify: wrong-hash files reported, NOTICE not hash-checked");
+        CHECK(!MissingProxiFyreFiles(dir.path() + "/proxifyre").size(),
+              "verify: dummy payload present (missing-list empty)");
     }
 
     // ---- firewall rule batch (Install/Uninstall driver) ----

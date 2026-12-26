@@ -15,7 +15,7 @@
 //    here: traffic that reaches this instance is, by definition,
 //    selected-app traffic that must go through the selected profile.
 //  - BuildProxiFyreConfigJson: app-config.json for the engine.
-//  - EnsureProxiFyreFiles: extract the embedded engine payload.
+//  - VerifyProxiFyreFiles: pinned-hash check of proxifyre/.
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -470,13 +470,28 @@ namespace NekoRay::appmode {
     // HKLM\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full.
     inline bool IsNetFramework472OrLater(int release) { return release >= 461808; }
 
-    // mod16: the engine payload is embedded in nekoray.exe as
-    // base64 Qt resources (res/proxifyre.qrc), so the release ZIP
-    // needs no proxifyre/ folder and an incomplete install
-    // self-heals. Official ProxiFyre v2.12.0 x64 files, unmodified
-    // (AGPL-3.0; LICENSE + NOTICE are part of the payload and of
-    // the repo root). Pinned SHA-256 of the embedded bytes:
-    inline QString EmbeddedProxiFyreSha256(const QString &name) {
+    // mod17: the engine payload is NOT embedded in nekoray.exe
+    // (mod16 did that and Defender flagged the exe). It ships as
+    // a plain proxifyre/ folder beside nekoray.exe; where the
+    // ZIP cannot carry it (CI packaging), the Split panel
+    // downloads the official ProxiFyre v2.12.0 x64 ZIP once,
+    // verifies pinned size + SHA-256, and installs the payload
+    // files into proxifyre/ — same download-on-install pattern
+    // as the driver MSI. Official files, unmodified (AGPL-3.0;
+    // LICENSE + NOTICE travel with the payload). Pinned SHA-256:
+    inline QString ProxiFyreZipFileName() {
+        return QStringLiteral("ProxiFyre-v2.12.0-x64.zip");
+    }
+    inline QString ProxiFyreZipDownloadUrl() {
+        return QStringLiteral("https://github.com/wiresock/proxifyre/"
+                              "releases/download/v2.12.0/"
+                              "ProxiFyre-v2.12.0-x64.zip");
+    }
+    inline qint64 ProxiFyreZipSizeBytes() { return 1924412; } // ~1.8 MB
+    inline QString ProxiFyreZipSha256() {
+        return QStringLiteral("183487eb09737e3bf460aaa0f02d46d32c2011e97662efd263bf23d7753ecc5c");
+    }
+    inline QString ProxiFyreFileSha256(const QString &name) {
         if (name == QStringLiteral("ProxiFyre.exe"))
             return QStringLiteral("148f51c28569ac0987c1102209883d7b988b14a4d28a1d327a1091c333a3814e");
         if (name == QStringLiteral("socksify.dll"))
@@ -498,79 +513,41 @@ namespace NekoRay::appmode {
         if (name == QStringLiteral("LICENSE-ProxiFyre-AGPL-3.0.txt"))
             return QStringLiteral("8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef");
         if (name == QStringLiteral("NOTICE-ProxiFyre.txt"))
-            return QStringLiteral("5104d122d71ef8ab90c0abe90ab28fbe4da67557457746a5147ffc781999df4e");
+            return QStringLiteral("6221296d133522d215a6a9a178228ef722480c449212c0b0f8ab31c81b6e7094");
         return QString();
     }
-    inline QStringList EmbeddedProxiFyreFiles() {
+    // Payload files that must sit in proxifyre/ (the 9 official
+    // engine files + AGPL LICENSE + NOTICE). ProxiFyreUI files
+    // from the official ZIP are deliberately not installed.
+    inline QStringList ProxiFyrePayloadFiles() {
         return {QStringLiteral("ProxiFyre.exe"), QStringLiteral("socksify.dll"), QStringLiteral("ProxiFyre.Configuration.dll"), QStringLiteral("Newtonsoft.Json.dll"), QStringLiteral("NLog.dll"), QStringLiteral("Topshelf.dll"), QStringLiteral("ProxiFyre.exe.config"), QStringLiteral("NLog.config"), QStringLiteral("app-config.sample.json"), QStringLiteral("LICENSE-ProxiFyre-AGPL-3.0.txt"), QStringLiteral("NOTICE-ProxiFyre.txt")};
     }
 
-    // Extract the embedded payload into <appDir>/proxifyre/ (the
-    // folder the engine runs from, beside nekoray.exe). Files
-    // already present with the pinned hash are left untouched;
-    // missing or stale files are replaced. Each extraction is
-    // hash-verified before writing and written via a temp file +
-    // rename, so a half-written engine is never started. Other
-    // files in proxifyre/ (app-config.json, logs/, a hand-kept
-    // driver/ folder from the variant build) are never touched.
-    // Returns extracted names; on failure sets *errorOut (if
-    // given) and returns what was extracted so far.
-    inline QStringList EnsureProxiFyreFiles(const QString &appDir,
-                                            QString *errorOut = nullptr) {
-        QStringList extracted;
+    // Names of payload files in <appDir>/proxifyre/ that are
+    // missing or do not match their pinned SHA-256. Empty = the
+    // engine folder is complete and exactly the official build.
+    // Read-only: nothing is extracted or written here (mod17).
+    // LICENSE/NOTICE are not required to start (a downloaded
+    // payload may carry only the NOTICE source offer); when
+    // LICENSE is present its hash must match, NOTICE is ours
+    // and may legitimately differ, so it is not hash-checked.
+    inline QStringList VerifyProxiFyreFiles(const QString &appDir) {
+        QStringList bad;
         const QString dir = appDir + "/" + ProxiFyreDirName();
-        if (!QDir().mkpath(dir)) {
-            if (errorOut)
-                *errorOut = QStringLiteral("cannot create %1 (folder not writable? "
-                                           "run Nekoray as administrator, or move it "
-                                           "out of Program Files)").arg(dir);
-            return extracted;
-        }
-        for (const auto &name: EmbeddedProxiFyreFiles()) {
-            const QString target = dir + "/" + name;
-            if (QFile::exists(target)) {
-                QFile cur(target);
-                if (cur.open(QIODevice::ReadOnly) &&
-                    QString::fromLatin1(QCryptographicHash::hash(cur.readAll(), QCryptographicHash::Sha256).toHex()) ==
-                        EmbeddedProxiFyreSha256(name))
-                    continue;
+        for (const auto &name: ProxiFyrePayloadFiles()) {
+            QFile f(dir + "/" + name);
+            if (!f.open(QIODevice::ReadOnly)) {
+                if (name != QStringLiteral("LICENSE-ProxiFyre-AGPL-3.0.txt") &&
+                    name != QStringLiteral("NOTICE-ProxiFyre.txt"))
+                    bad << name;
+                continue;
             }
-            QFile res(QStringLiteral(":/proxifyre/") + name + QStringLiteral(".b64"));
-            if (!res.open(QIODevice::ReadOnly)) {
-                if (errorOut) *errorOut = QStringLiteral("embedded resource missing: ") + name;
-                return extracted;
-            }
-            const QByteArray data = QByteArray::fromBase64(res.readAll());
+            if (name == QStringLiteral("NOTICE-ProxiFyre.txt")) continue;
             const QString sha = QString::fromLatin1(
-                QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex());
-            if (sha != EmbeddedProxiFyreSha256(name)) {
-                if (errorOut) *errorOut = QStringLiteral("embedded %1 failed SHA-256 verification").arg(name);
-                return extracted;
-            }
-            const QString tmp = target + QStringLiteral(".extracting");
-            QFile::remove(tmp);
-            QFile out(tmp);
-            if (!out.open(QIODevice::WriteOnly) || out.write(data) != data.size()) {
-                if (errorOut)
-                    *errorOut = QStringLiteral("cannot write %1 (folder not writable? "
-                                               "run Nekoray as administrator, or move it "
-                                               "out of Program Files)").arg(target);
-                out.close();
-                QFile::remove(tmp);
-                return extracted;
-            }
-            out.close();
-            QFile::remove(target); // stale copy; fails if engine running
-            if (!QFile::rename(tmp, target)) {
-                QFile::remove(tmp);
-                if (errorOut)
-                    *errorOut = QStringLiteral("cannot replace %1 (stop Split connection first, "
-                                               "or run Nekoray as administrator)").arg(target);
-                return extracted;
-            }
-            extracted << name;
+                QCryptographicHash::hash(f.readAll(), QCryptographicHash::Sha256).toHex());
+            if (sha != ProxiFyreFileSha256(name)) bad << name;
         }
-        return extracted;
+        return bad;
     }
 
     inline int EnabledAppCount(const QList<AppRoutingEntry> &apps) {

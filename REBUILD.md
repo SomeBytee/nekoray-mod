@@ -920,3 +920,33 @@ Recv/Send signatures — no other defects found.
   "[Split] Split apps excluded from main connection".
 - Tests: proxifyre_harness 97/97, mod15_harness 41/41,
   mod16 conflict harness (see test/), GUI cross-compile.
+
+## 23. mod17: normal exe, plain proxifyre/ folder (Defender fix)
+
+- mod16 embedded the ProxiFyre payload in nekoray.exe as base64
+  Qt resources; Windows Defender flagged the CI exe
+  Trojan:Script/Wacatac.H!ml (Severe). mod17 removes ALL
+  embedded payload resources (res/proxifyre.qrc + res/proxifyre/
+  *.b64 deleted, CMake no longer links them): nekoray.exe is
+  back to normal GUI size/profile (~6.6 MB like mod9/local
+  ProxiFyre variant, vs 12.7 MB mod16 / 11.0 MB mod15).
+- Engine ships as plain proxifyre/ folder beside nekoray.exe in
+  the local ZIP (official v2.12.0 files + AGPL LICENSE/NOTICE).
+  GUI verifies pinned per-file SHA-256 before Start; missing/
+  wrong files fail with a clear message, nothing is extracted
+  from the exe.
+- CI route: the release workflow packaging list is fixed and
+  cannot be edited via the GitHub App (403 on workflows), and
+  repo pushes are text-only, so the CI ZIP cannot carry the
+  proxifyre/ folder. Instead "Download engine" in the Split
+  panel downloads the official ProxiFyre-v2.12.0-x64.zip once
+  (1,924,412 bytes, SHA-256 183487eb...ecc5c pinned), caches it
+  under config/proxifyre-driver/, extracts with tar.exe and
+  installs only the pinned payload files (hash-verified).
+  Same download-on-install pattern as driver MSI/VC runtime.
+  Updating from mod16 keeps the already-extracted proxifyre/
+  folder (update copy never deletes it).
+- Optional future CI improvement (needs one manual workflow
+  paste by the repo owner): add a pinned ProxiFyre download +
+  proxifyre/ copy + completeness-gate entries to release.yml,
+  then the CI ZIP carries the folder like the local ZIP.

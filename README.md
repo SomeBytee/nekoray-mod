@@ -1,4 +1,4 @@
-# Nekoray 2.28-mod16 — Windows x64 (portable)
+# Nekoray 2.28-mod17 — Windows x64 (portable)
 
 Our modded build of Nekoray 2.28, kept exactly as the original
 looks and works, with modern protocol support and UI/routing
@@ -6,12 +6,31 @@ improvements added on top. Existing profiles and saved settings
 are preserved. Unsigned exe; SmartScreen may warn.
 
 **Download:** see the [Releases](../../releases) page for the
-Windows ZIP (`nekoray-2.28-mod16-windows64.zip`, tag `2.28-mod16`).
+Windows ZIP (`nekoray-2.28-mod17-windows64.zip`, tag `2.28-mod17`).
 Extract fresh and copy your old `config` folder over. Verify the
 ZIP against the release's `SHA256SUMS.txt` (the CI-built ZIP hash
 is published there; it differs from any locally built copy).
 
-New in mod16:
+New in mod17:
+- nekoray.exe is a normal GUI exe again: the ProxiFyre engine is
+  NOT embedded in it anymore. mod16 embedded the payload
+  (base64) and Windows Defender flagged nekoray.exe
+  (Trojan:Script/Wacatac.H!ml) — do not download/test mod16.
+  The engine ships as a plain proxifyre/ folder beside
+  nekoray.exe in the ZIP (official ProxiFyre v2.12.0 files,
+  AGPL-3.0 LICENSE + NOTICE included). If the folder is
+  missing/incomplete, "Download engine" in Split connection
+  downloads the official ProxiFyre ZIP once (~1.8 MB),
+  verifies pinned size + SHA-256, and installs it.
+- All mod16 features kept: ProxiFyre Split connection
+  (user-confirmed working incl. Discord voice), child-process /
+  DNS / LAN options, Install/Uninstall driver (official signed
+  driver + VC runtime downloaded on install, verified, never
+  bundled), conflict avoidance (main System Proxy/VPN excludes
+  split apps while Split is active), async start, update dialog
+  MB/speed, Install update from ZIP.
+
+New in mod16 — BUG (Defender flags nekoray.exe, do not download/test):
 - Split connection engine switched to ProxiFyre (Windows Packet
   Filter NDIS driver, transparent TCP+UDP SOCKS5 per-app, no TUN,
   no injection) — user-confirmed working incl. Discord voice.
@@ -21,9 +40,8 @@ New in mod16:
   tunnel, keep LAN direct; driver status + Install/Uninstall
   driver buttons (official signed driver + VC runtime downloaded
   on install, hash + Authenticode verified, never bundled)
-- ProxiFyre payload embedded in nekoray.exe (base64, SHA-256
-  verified extraction to proxifyre/ on first use) so every
-  build/ZIP is complete; AGPL-3.0 license + NOTICE included
+- ProxiFyre payload embedded in nekoray.exe — this is what
+  Defender flagged; removed in mod17, see above
 - Conflict avoidance: while Split is active, main System Proxy /
   VPN routing automatically excludes enabled split apps/folders
   (direct process rules, restored on stop, log line shown)

@@ -22,11 +22,16 @@ endif ()
 find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Widgets Network Svg LinguistTools)
 
 if (NKR_CROSS)
-    set_property(TARGET Qt5::moc PROPERTY IMPORTED_LOCATION /usr/bin/moc)
-    set_property(TARGET Qt5::uic PROPERTY IMPORTED_LOCATION /usr/bin/uic)
-    set_property(TARGET Qt5::rcc PROPERTY IMPORTED_LOCATION /usr/bin/rcc)
-    set_property(TARGET Qt5::lrelease PROPERTY IMPORTED_LOCATION /usr/bin/lrelease)
-    set_property(TARGET Qt5::lupdate PROPERTY IMPORTED_LOCATION /usr/bin/lupdate)
+    # Host Qt tools; override with -DNKR_QT_HOST_BIN=<dir> when
+    # they are not in /usr/bin (local cross toolchain).
+    if (NOT DEFINED NKR_QT_HOST_BIN)
+        set(NKR_QT_HOST_BIN /usr/bin)
+    endif ()
+    set_property(TARGET Qt5::moc PROPERTY IMPORTED_LOCATION ${NKR_QT_HOST_BIN}/moc)
+    set_property(TARGET Qt5::uic PROPERTY IMPORTED_LOCATION ${NKR_QT_HOST_BIN}/uic)
+    set_property(TARGET Qt5::rcc PROPERTY IMPORTED_LOCATION ${NKR_QT_HOST_BIN}/rcc)
+    set_property(TARGET Qt5::lrelease PROPERTY IMPORTED_LOCATION ${NKR_QT_HOST_BIN}/lrelease)
+    set_property(TARGET Qt5::lupdate PROPERTY IMPORTED_LOCATION ${NKR_QT_HOST_BIN}/lupdate)
 endif ()
 
 #### Platform Variables ####
@@ -344,16 +349,18 @@ endif ()
 configure_file(translations/translations.qrc ${CMAKE_BINARY_DIR} COPYONLY)
 target_sources(nekoray PRIVATE ${CMAKE_BINARY_DIR}/translations.qrc)
 
-# mod16: Split connection engine is ProxiFyre v2.12.0, embedded in
-# nekoray.exe as base64 Qt resources (res/proxifyre.qrc) and
-# extracted to proxifyre/ beside nekoray.exe on first Split panel
-# open / Start. The WinDivert appcore (go/cmd/appcore, kept in the
-# tree for that track) is not embedded or bundled anymore, and
-# neither are the Windows Packet Filter driver MSI or the VC++
-# redistributable: both are downloaded on install, verified.
-if (WIN32)
-    target_sources(nekoray PRIVATE res/proxifyre.qrc)
-endif ()
+# mod17: nekoray.exe is a normal GUI exe again — NO embedded
+# payload resources. mod16 embedded the ProxiFyre engine as
+# base64 Qt resources and Windows Defender flagged the exe
+# (Trojan:Script/Wacatac.H!ml heuristic on the unsigned exe with
+# a large encoded payload + extraction). The engine now ships
+# as a plain proxifyre/ folder beside nekoray.exe in the ZIP;
+# builds whose ZIP cannot carry the folder (CI) download the
+# official ProxiFyre v2.12.0 ZIP on demand from the Split panel
+# (pinned size + SHA-256, like the driver MSI). The WinDivert
+# appcore (go/cmd/appcore, kept for that track), the Windows
+# Packet Filter driver MSI and the VC++ redistributable are
+# likewise not embedded/bundled.
 
 # Target Link
 

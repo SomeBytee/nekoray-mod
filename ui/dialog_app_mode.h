@@ -47,6 +47,7 @@ private:
     QCheckBox *dnsProxyCheck = nullptr;
     QCheckBox *bypassLanCheck = nullptr;
     QLabel *driverLabel = nullptr;
+    QPushButton *downloadEngineBtn = nullptr; // mod17 payload
     QPushButton *installDriverBtn = nullptr;
     QPushButton *uninstallDriverBtn = nullptr;
     QTimer *installTimer = nullptr; // polls the elevated installer
@@ -63,7 +64,8 @@ private:
     // Filter driver MSI from GitHub, and the VC++ redistributable
     // from Microsoft when the runtime is missing.
     // pendingDriverAction: 0 none, 2 install, 3 uninstall — run
-    // once the MSI is ready. downloadKind: 1 VC redist, 2 driver.
+    // once the MSI is ready. downloadKind: 1 VC redist, 2 driver,
+    // 3 ProxiFyre engine ZIP (mod17, payload not embedded).
     QNetworkAccessManager *downloadNam = nullptr;
     QNetworkReply *downloadReply = nullptr; // non-null while downloading
     QFile *downloadPartFile = nullptr;      // .part file being written
@@ -79,6 +81,7 @@ private:
     void refreshPingLabel(); // mod13: last known HTTP ping of selected config
     void onPingClicked();    // mod13: start, or cancel while running
     void refreshDriverStatus(); // proxifyre: driver row label/buttons
+    void onDownloadEngineClicked(); // mod17: official engine ZIP
     void onInstallDriverClicked();
     void onUninstallDriverClicked();
     void pollInstaller(); // QTimer: installer finished?
@@ -89,7 +92,7 @@ private:
     // needed. Failures are reported to the user directly
     // (errorOut kept for signature symmetry, currently unused).
     bool ensureDriverMsiThen(int action, QString *errorOut);
-    void startInstallerDownload(int kind); // 1 VC redist, 2 driver MSI
+    void startInstallerDownload(int kind); // 1 VC, 2 driver, 3 engine
     void onInstallerDownloadFinished();
     void proceedDriverAction(int action); // MSI ready: VC? -> MSI stage
     void ensureVcRedistThenInstall();     // VC cache/download -> stage 1

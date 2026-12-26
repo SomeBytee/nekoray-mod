@@ -18,11 +18,14 @@ Source offer (AGPL-3.0 section 6): the complete corresponding source code
 for the bundled ProxiFyre binaries is available from the upstream project
 at https://github.com/wiresock/proxifyre (release tag v2.12.0). The
 binaries here are unmodified files extracted from the official release ZIP
-above; verify them against the ZIP SHA-256. In Nekoray-mod 2.28-mod16+
-the engine payload is embedded in nekoray.exe (base64 Qt resources,
-res/proxifyre/*.b64 in the source tree, each file SHA-256 pinned in
-main/AppMode.hpp) and extracted to the proxifyre/ folder beside
-nekoray.exe on first Split panel open / Start.
+above; verify them against the ZIP SHA-256. In Nekoray-mod
+2.28-mod17+ the engine payload is a plain proxifyre/ folder beside
+nekoray.exe (included in the release ZIP), never embedded in
+nekoray.exe — mod16 embedded it and Windows Defender flagged the
+exe. If the folder is missing, "Download engine" in Split
+connection downloads the official ZIP above once, verifies the
+pinned size + SHA-256, and installs the payload files (each file
+SHA-256 pinned in main/AppMode.hpp).
 
 Bundled engine files: ProxiFyre.exe, ProxiFyre.exe.config,
 ProxiFyre.Configuration.dll, socksify.dll, Newtonsoft.Json.dll, NLog.dll,

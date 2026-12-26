@@ -172,9 +172,11 @@ namespace NekoRay::appupdate {
 
     // mod11/mod16: bundle completeness gate. A release ZIP missing
     // any of these (e.g. built by an outdated workflow) must never
-    // replace a working install. Since mod16 the Split connection
-    // engine (ProxiFyre) is embedded in nekoray.exe, so the exe is
-    // the only essential bundle file; pre-mod16 ZIPs carrying
+    // replace a working install. Since mod17 the Split engine
+    // (ProxiFyre) is a plain proxifyre/ folder, never embedded;
+    // a ZIP without it still installs (existing proxifyre/ is
+    // kept by the copy, or Download engine fetches it), so the
+    // exe is the only essential bundle file; older ZIPs carrying
     // appcore/WinDivert files still install (extra files copied,
     // ignored). MissingBundleFiles lists ALL absent files.
     inline QStringList RequiredBundleFiles() {
@@ -305,9 +307,9 @@ namespace NekoRay::appupdate {
     }
 
     // Bundle files whose absence must abort an install. The Split
-    // connection engine is NOT essential in the ZIP: it is embedded
-    // in nekoray.exe and extracted (self-heal) when Split
-    // connection starts / its panel opens.
+    // engine proxifyre/ folder is NOT essential in the ZIP: an
+    // existing folder survives the update copy, and Download
+    // engine in the Split panel fetches it verified if absent.
     inline QStringList EssentialMissingBundleFiles(const QString &dir) {
         return MissingBundleFiles(dir);
     }

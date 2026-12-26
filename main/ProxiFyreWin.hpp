@@ -17,6 +17,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QProcess>
 #include <QSettings>
 #include <QString>
 #include <QStringList>
@@ -69,6 +70,10 @@ namespace NekoRay::appmode::win {
     }
     inline QString VcRedistPath(const QString &appDir) {
         return DriverMsiCacheDir(appDir) + "/" + VcRedistFileName();
+    }
+
+    inline QString EngineZipPath(const QString &appDir) {
+        return DriverMsiCacheDir(appDir) + "/" + ProxiFyreZipFileName();
     }
 
     inline QString Sha256OfFile(const QString &path) {
@@ -369,5 +374,73 @@ namespace NekoRay::appmode::win {
         return false;
     }
 #endif
+
+
+    // mod17: install the engine payload from the downloaded
+    // official ProxiFyre ZIP (already size+SHA-256 verified by
+    // the caller) into proxifyre/ beside nekoray.exe. Extraction
+    // uses tar.exe (bsdtar, ships with Windows 10+; same tool
+    // the app updater uses) into a staging folder; only the
+    // pinned payload files are copied over (ProxiFyreUI etc.
+    // stay out), each hash-verified after copying. LICENSE is
+    // copied from beside nekoray.exe when present; NOTICE is
+    // (re)written with the AGPL source offer. Existing
+    // app-config.json / logs/ are never touched.
+    inline bool InstallProxiFyrePayloadFromZip(const QString &zipPath,
+                                               const QString &appDir,
+                                               QString *errorOut = nullptr) {
+        const QString staging = DriverMsiCacheDir(appDir) + "/engine-staging";
+        QDir(staging).removeRecursively();
+        if (!QDir().mkpath(staging) || !QDir().mkpath(ProxiFyreDir(appDir))) {
+            if (errorOut) *errorOut = QStringLiteral("cannot create %1 (folder not writable?)").arg(staging);
+            return false;
+        }
+        QProcess tar;
+        tar.start(QStringLiteral("tar"),
+                  {QStringLiteral("-xf"), QDir::toNativeSeparators(zipPath),
+                   QStringLiteral("-C"), QDir::toNativeSeparators(staging)});
+        if (!tar.waitForFinished(120000) ||
+            tar.exitStatus() != QProcess::NormalExit || tar.exitCode() != 0) {
+            if (errorOut) *errorOut = QStringLiteral("could not extract %1 with tar.exe").arg(zipPath);
+            QDir(staging).removeRecursively();
+            return false;
+        }
+        for (const auto &name: ProxiFyrePayloadFiles()) {
+            if (name == QStringLiteral("NOTICE-ProxiFyre.txt")) continue;
+            QString src = staging + "/" + name;
+            if (!QFile::exists(src) &&
+                name == QStringLiteral("LICENSE-ProxiFyre-AGPL-3.0.txt"))
+                src = appDir + "/" + name; // shipped beside nekoray.exe
+            const QString dst = ProxiFyreDir(appDir) + "/" + name;
+            if (!QFile::exists(src)) {
+                if (name == QStringLiteral("LICENSE-ProxiFyre-AGPL-3.0.txt"))
+                    continue; // NOTICE carries the source offer
+                if (errorOut) *errorOut = QStringLiteral("official ZIP is missing %1").arg(name);
+                QDir(staging).removeRecursively();
+                return false;
+            }
+            QFile::remove(dst);
+            if (!QFile::copy(src, dst) ||
+                Sha256OfFile(dst) != ProxiFyreFileSha256(name)) {
+                if (errorOut) *errorOut = QStringLiteral("installed %1 failed SHA-256 verification").arg(name);
+                QDir(staging).removeRecursively();
+                return false;
+            }
+        }
+        const QByteArray notice =
+            "ProxiFyre v2.12.0 engine files in this folder are unmodified\n"
+            "files from the official release ZIP ProxiFyre-v2.12.0-x64.zip\n"
+            "(SHA-256 183487eb09737e3bf460aaa0f02d46d32c2011e97662efd263bf23d7753ecc5c),\n"
+            "downloaded from https://github.com/wiresock/proxifyre/releases/tag/v2.12.0\n"
+            "ProxiFyre is licensed under the GNU Affero General Public\n"
+            "License v3.0 (AGPL-3.0); see LICENSE-ProxiFyre-AGPL-3.0.txt.\n"
+            "Complete corresponding source code (AGPL-3.0 section 6):\n"
+            "https://github.com/wiresock/proxifyre (tag v2.12.0).\n";
+        QFile noticeFile(ProxiFyreDir(appDir) + "/NOTICE-ProxiFyre.txt");
+        if (noticeFile.open(QIODevice::WriteOnly | QIODevice::Truncate))
+            noticeFile.write(notice);
+        QDir(staging).removeRecursively();
+        return VerifyProxiFyreFiles(appDir).isEmpty();
+    }
 
 } // namespace NekoRay::appmode::win

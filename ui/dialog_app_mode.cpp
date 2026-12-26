@@ -81,8 +81,10 @@ void ShowSplitConnectionHelp(QWidget *parent) {
             "connections are routed. Restart the app if it keeps using old "
             "connections.</li>"
             "<li>The engine is ProxiFyre (Windows Packet Filter driver), "
-            "embedded in Nekoray and extracted to the <i>proxifyre</i> "
-            "folder beside it automatically. Install the driver once "
+            "in the <i>proxifyre</i> folder beside Nekoray (included "
+            "in the ZIP; if it is missing, press <b>Download engine</b> "
+            "once — the official ProxiFyre ZIP, ~1.8 MB, hash-verified). "
+            "Install the driver once "
             "with the <b>Install driver</b> button in the panel: the "
             "official signed driver installer (~0.8 MB) is downloaded "
             "once from GitHub (wiresock/ndisapi), verified, and cached "
@@ -234,6 +236,16 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
         tr("Removes the Windows Packet Filter driver (using the "
            "cached official installer, downloaded again if needed) "
            "and the inbound firewall rules Install driver added."));
+    downloadEngineBtn = new QPushButton(tr("Download engine"), this);
+    downloadEngineBtn->setToolTip(
+        tr("Downloads the official ProxiFyre v2.12.0 engine ZIP "
+           "(~1.8 MB) from GitHub (wiresock/proxifyre), verifies its "
+           "pinned SHA-256, and installs the engine files into the "
+           "proxifyre folder beside Nekoray. Only needed when that "
+           "folder is missing or incomplete — the full Nekoray ZIP "
+           "already includes it. The engine is not embedded in "
+           "nekoray.exe."));
+    driverRow->addWidget(downloadEngineBtn);
     driverRow->addWidget(installDriverBtn);
     driverRow->addWidget(uninstallDriverBtn);
     vbox->addLayout(driverRow);
@@ -337,6 +349,8 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
             refreshStatus();
         });
     }
+    connect(downloadEngineBtn, &QPushButton::clicked, this,
+            &DialogAppMode::onDownloadEngineClicked);
     connect(installDriverBtn, &QPushButton::clicked, this,
             &DialogAppMode::onInstallDriverClicked);
     connect(uninstallDriverBtn, &QPushButton::clicked, this,
@@ -548,18 +562,27 @@ void DialogAppMode::refreshDriverStatus() {
                       "installer, ~0.8 MB, from GitHub)");
             break;
     }
+    const bool engineOk = NekoRay::appmode::VerifyProxiFyreFiles(
+                              QApplication::applicationDirPath())
+                              .isEmpty();
+    text += engineOk ? tr(" Engine: proxifyre folder complete.")
+                     : tr(" Engine: proxifyre folder missing/incomplete — "
+                          "press Download engine once.");
     const bool vcMissing = !IsVcRuntimeInstalled();
     if (vcMissing) {
         text += tr(" Visual C++ runtime: missing — Install driver "
                    "downloads it from Microsoft too.");
     }
     driverLabel->setText(text);
+    downloadEngineBtn->setText(tr("Download engine"));
+    downloadEngineBtn->setEnabled(!engineOk);
     installDriverBtn->setText(tr("Install driver"));
     installDriverBtn->setEnabled(driver.kind != DriverStatus::Kind::Compatible || vcMissing);
     uninstallDriverBtn->setEnabled(driver.kind != DriverStatus::Kind::NotInstalled);
     if (mw->appModeState != MainWindow::AppModeState::Stopped) {
         // Never install/uninstall the driver under a running (or
         // starting/stopping) engine.
+        downloadEngineBtn->setEnabled(false);
         installDriverBtn->setEnabled(false);
         uninstallDriverBtn->setEnabled(false);
     }
@@ -669,6 +692,7 @@ bool DialogAppMode::launchInstallerStage(int stage, QString *errorOut) {
                              : tr("Installing %1… (administrator approval "
                                   "may be asked; this can take a minute)")
                                    .arg(label));
+    downloadEngineBtn->setEnabled(false);
     installDriverBtn->setEnabled(false);
     uninstallDriverBtn->setEnabled(false);
     if (installTimer == nullptr) {
@@ -796,6 +820,44 @@ void DialogAppMode::pollInstaller() {
                          : tr("Driver installed. You can Start Split connection now."));
 }
 
+// mod17: engine payload download (kind 3). Reuse the verified
+// cache when present; the ZIP is not an installer and is never
+// run — payload files are hash-verified after extraction.
+void DialogAppMode::onDownloadEngineClicked() {
+    using namespace NekoRay::appmode::win;
+    if (downloadReply != nullptr) {
+        downloadReply->setProperty("nekorayCancelled", true);
+        downloadReply->abort();
+        return;
+    }
+    if (driverBusy()) return;
+    const QString appDir = QApplication::applicationDirPath();
+    if (NekoRay::appmode::VerifyProxiFyreFiles(appDir).isEmpty()) {
+        refreshDriverStatus();
+        return;
+    }
+    const QString cachePath = EngineZipPath(appDir);
+    if (QFile::exists(cachePath)) {
+        if (QFileInfo(cachePath).size() == NekoRay::appmode::ProxiFyreZipSizeBytes() &&
+            Sha256OfFile(cachePath) == NekoRay::appmode::ProxiFyreZipSha256()) {
+            QString error;
+            if (InstallProxiFyrePayloadFromZip(cachePath, appDir, &error)) {
+                refreshDriverStatus();
+                QMessageBox::information(
+                    this, tr("Split connection"),
+                    tr("ProxiFyre engine installed into the proxifyre "
+                       "folder (official v2.12.0, hash-verified)."));
+            } else {
+                refreshDriverStatus();
+                QMessageBox::warning(this, tr("Split connection"), error);
+            }
+            return;
+        }
+        QFile::remove(cachePath);
+    }
+    startInstallerDownload(3);
+}
+
 void DialogAppMode::onInstallDriverClicked() {
     using namespace NekoRay::appmode::win;
     if (downloadReply != nullptr) {
@@ -915,13 +977,18 @@ void DialogAppMode::startInstallerDownload(int kind) {
     const QString cacheDir = DriverMsiCacheDir(QApplication::applicationDirPath());
     const QString cachePath = kind == 1
                                   ? VcRedistPath(QApplication::applicationDirPath())
-                                  : DriverMsiPath(QApplication::applicationDirPath());
+                                  : kind == 3
+                                        ? EngineZipPath(QApplication::applicationDirPath())
+                                        : DriverMsiPath(QApplication::applicationDirPath());
     const QString url = kind == 1 ? NekoRay::appmode::VcRedistDownloadUrl()
-                                  : NekoRay::appmode::DriverMsiDownloadUrl();
+                        : kind == 3 ? NekoRay::appmode::ProxiFyreZipDownloadUrl()
+                                    : NekoRay::appmode::DriverMsiDownloadUrl();
     const QString what = kind == 1
                              ? tr("Microsoft Visual C++ runtime installer")
-                             : tr("official signed Windows Packet Filter "
-                                  "driver installer");
+                             : kind == 3
+                                   ? tr("official ProxiFyre engine ZIP")
+                                   : tr("official signed Windows Packet Filter "
+                                        "driver installer");
     const QString from = kind == 1 ? tr("Microsoft") : tr("GitHub");
     if (!QDir().mkpath(cacheDir)) {
         pendingDriverAction = 0;
@@ -967,6 +1034,8 @@ void DialogAppMode::startInstallerDownload(int kind) {
                                             ? total
                                             : (kind == 1
                                                    ? NekoRay::appmode::VcRedistSizeBytes()
+                                               : kind == 3
+                                                   ? NekoRay::appmode::ProxiFyreZipSizeBytes()
                                                    : NekoRay::appmode::DriverMsiSizeBytes());
                 const int percent = expected > 0
                                         ? int(received * 100 / expected)
@@ -994,8 +1063,15 @@ void DialogAppMode::startInstallerDownload(int kind) {
     // 0.8 MB driver / ~25 MB VC runtime; generous for slow links.
     downloadTimeout->start(kind == 1 ? 600000 : 120000);
     driverLabel->setText(tr("Downloading the %1 from %2…").arg(what, from));
-    installDriverBtn->setText(tr("Cancel download"));
-    installDriverBtn->setEnabled(true);
+    if (kind == 3) {
+        downloadEngineBtn->setText(tr("Cancel download"));
+        downloadEngineBtn->setEnabled(true);
+        installDriverBtn->setEnabled(false);
+    } else {
+        installDriverBtn->setText(tr("Cancel download"));
+        installDriverBtn->setEnabled(true);
+        downloadEngineBtn->setEnabled(false);
+    }
     uninstallDriverBtn->setEnabled(false);
 }
 
@@ -1010,7 +1086,8 @@ void DialogAppMode::onInstallerDownloadFinished() {
     downloadKind = 0;
     const QString what = kind == 1
                              ? tr("Microsoft Visual C++ runtime installer")
-                             : tr("official driver installer");
+                             : kind == 3 ? tr("official ProxiFyre engine ZIP")
+                                         : tr("official driver installer");
     const bool cancelled = reply->property("nekorayCancelled").toBool();
     const bool timedOut = reply->property("nekorayTimedOut").toBool();
     const auto netError = reply->error();
@@ -1023,7 +1100,9 @@ void DialogAppMode::onInstallerDownloadFinished() {
     reply->deleteLater();
     const QString cachePath = kind == 1
                                   ? VcRedistPath(QApplication::applicationDirPath())
-                                  : DriverMsiPath(QApplication::applicationDirPath());
+                                  : kind == 3
+                                        ? EngineZipPath(QApplication::applicationDirPath())
+                                        : DriverMsiPath(QApplication::applicationDirPath());
     const QString partPath = cachePath + QStringLiteral(".part");
     auto discardPart = [this, partPath] {
         if (downloadPartFile != nullptr) {
@@ -1035,8 +1114,11 @@ void DialogAppMode::onInstallerDownloadFinished() {
     if (cancelled) {
         discardPart();
         refreshDriverStatus();
-        driverLabel->setText(tr("Installer download cancelled. "
-                                "Press Install driver to try again."));
+        driverLabel->setText(kind == 3
+                                 ? tr("Engine download cancelled. "
+                                      "Press Download engine to try again.")
+                                 : tr("Installer download cancelled. "
+                                      "Press Install driver to try again."));
         return;
     }
     if (netError != QNetworkReply::NoError) {
@@ -1061,9 +1143,13 @@ void DialogAppMode::onInstallerDownloadFinished() {
     // deletes the download; no installer ever sees it.
     const qint64 expectedSize = kind == 1
                                     ? NekoRay::appmode::VcRedistSizeBytes()
+                                : kind == 3
+                                    ? NekoRay::appmode::ProxiFyreZipSizeBytes()
                                     : NekoRay::appmode::DriverMsiSizeBytes();
     const QString expectedHash = kind == 1
                                      ? NekoRay::appmode::VcRedistSha256()
+                                 : kind == 3
+                                     ? NekoRay::appmode::ProxiFyreZipSha256()
                                      : NekoRay::appmode::DriverMsiSha256();
     const qint64 size = QFileInfo(partPath).size();
     if (size != expectedSize || Sha256OfFile(partPath) != expectedHash) {
@@ -1078,7 +1164,9 @@ void DialogAppMode::onInstallerDownloadFinished() {
         return;
     }
     QString sigError;
-    if (!VerifyAuthenticodeSignature(partPath, &sigError)) {
+    // Engine ZIP is unsigned upstream; pinned SHA-256 above is
+    // the gate (installers additionally get Authenticode).
+    if (kind != 3 && !VerifyAuthenticodeSignature(partPath, &sigError)) {
         discardPart();
         refreshDriverStatus();
         QMessageBox::warning(
@@ -1103,7 +1191,21 @@ void DialogAppMode::onInstallerDownloadFinished() {
                 .arg(what, QDir::toNativeSeparators(cachePath)));
         return;
     }
-    if (kind == 1) {
+    if (kind == 3) {
+        QString error;
+        const QString appDir = QApplication::applicationDirPath();
+        if (InstallProxiFyrePayloadFromZip(cachePath, appDir, &error)) {
+            refreshDriverStatus();
+            QMessageBox::information(
+                this, tr("Split connection"),
+                tr("ProxiFyre engine downloaded and installed into the "
+                   "proxifyre folder (official v2.12.0, hash-verified). "
+                   "You can Start Split connection now."));
+        } else {
+            refreshDriverStatus();
+            QMessageBox::warning(this, tr("Split connection"), error);
+        }
+    } else if (kind == 1) {
         // VC runtime installer ready; run it, pollInstaller then
         // continues with the driver MSI stage.
         QString error;

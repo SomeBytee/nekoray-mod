@@ -393,7 +393,7 @@ void MainWindow::CheckUpdate() {
                         }
                         // mod11 completeness gate BEFORE replacing
                         // anything (engine files may be absent from
-                        // the ZIP: embedded, self-heal on start).
+                        // the ZIP: proxifyre/ folder or Download engine).
                         auto missingBundle = EssentialMissingBundleFiles(sourceDir);
                         if (!missingBundle.isEmpty()) {
                             show_log_impl(tr("[Update] Incomplete bundle, missing: %1 "
@@ -597,8 +597,8 @@ void MainWindow::installUpdateFromZip() {
                 return;
             }
             // Completeness gate: only nekoray.exe is essential in
-            // the ZIP; App Mode engine files are embedded in it
-            // and self-heal on Split connection start.
+            // the ZIP; the proxifyre/ engine folder survives the
+            // update copy or is fetched via Download engine.
             auto missingBundle = EssentialMissingBundleFiles(sourceDir);
             if (!missingBundle.isEmpty()) {
                 finish();
