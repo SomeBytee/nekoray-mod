@@ -1,4 +1,8 @@
-# Nekoray 2.28-mod18 — Windows x64 (portable)
+# Nekoray 2.28-mod18 — Windows x64 (portable) ⭐ PERFECT BUILD
+
+> **⭐ PERFECT BUILD (2026-12-26): mod18 is marked the perfect
+> build for now** — Split connection (ProxiFyre) + System Proxy
+> conflict fixed and confirmed. Download this one.
 
 Our modded build of Nekoray 2.28, kept exactly as the original
 looks and works, with modern protocol support and UI/routing
