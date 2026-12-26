@@ -30,12 +30,18 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#ifndef WINVER
+#define WINVER 0x0601
+#endif
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0601
+#endif
 #include <windows.h>
 #include <shellapi.h>
 #include <winsvc.h>
-#include <softpub.h> // WinVerifyTrust (link wintrust)
 #include <wincrypt.h>
 #include <wintrust.h>
+#include <softpub.h> // WinVerifyTrust (link wintrust)
 #endif
 
 namespace NekoRay::appmode::win {
