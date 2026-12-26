@@ -185,7 +185,7 @@ namespace NekoRay::appmode {
     // these files self-heals. Pinned SHA-256 of the embedded bytes:
     inline QString EmbeddedAppModeSha256(const QString &name) {
         if (name == QStringLiteral("appcore.exe"))
-            return QStringLiteral("f4beda8a7e45ef8908384d340b882c1af9ed087d61a4a9424eb18ac51ee3183a");
+            return QStringLiteral("5272c44a7d4cab89cef6a2c9e1a261705daa687e03a89263400e8411a1bc23bd");
         if (name == QStringLiteral("WinDivert.dll"))
             return QStringLiteral("c1e060ee19444a259b2162f8af0f3fe8c4428a1c6f694dce20de194ac8d7d9a2");
         if (name == QStringLiteral("WinDivert64.sys"))

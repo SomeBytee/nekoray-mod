@@ -1,4 +1,4 @@
-# Nekoray 2.28-mod13 — Windows x64 (portable)
+# Nekoray 2.28-mod14 — Windows x64 (portable)
 
 Our modded build of Nekoray 2.28, kept exactly as the original
 looks and works, with modern protocol support and UI/routing
@@ -6,10 +6,18 @@ improvements added on top. Existing profiles and saved settings
 are preserved. Unsigned exe; SmartScreen may warn.
 
 **Download:** see the [Releases](../../releases) page for the
-Windows ZIP (`nekoray-2.28-mod13-windows64.zip`, tag `2.28-mod13`).
+Windows ZIP (`nekoray-2.28-mod14-windows64.zip`, tag `2.28-mod14`).
 Extract fresh and copy your old `config` folder over. Verify the
 ZIP against the release's `SHA256SUMS.txt` (the CI-built ZIP hash
 is published there; it differs from any locally built copy).
+
+New in mod14:
+- Split connection reflection fix: app->relay packets reinjected
+  outbound on loopback (inbound loopback injection never reached
+  the relay); firewall inbound rule fallback chain with netsh
+  verification and one-line errors
+- Status text under Split connection button: "Split connection
+  active" / "Splitting not active" / starting
 
 New in mod13:
 - Split connection (renamed from App selection) data-plane fix:

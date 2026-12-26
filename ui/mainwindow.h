@@ -14,6 +14,7 @@
 #include <QTextDocument>
 #include <QShortcut>
 #include <QPushButton>
+#include <QLabel>
 #include <QCheckBox>
 #include <QToolButton>
 
@@ -160,6 +161,8 @@ private:
     // mod10: App Mode (per-app full tunnel)
     QPushButton *appModeButton = nullptr;
     QPushButton *appModeHelpButton = nullptr; // mod13: "?" next to it
+    QWidget *appModeContainer = nullptr;      // mod14: button row + status label
+    QLabel *appModeStatusLabel = nullptr;     // mod14: text below the button
     bool appModeRunning = false;
     bool appModeStarting = false;
     int appModeProfileId = -1919;

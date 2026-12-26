@@ -12,13 +12,24 @@ import (
 //
 // Reflection NAT:
 //   app -> orig        outbound, src=localIP:appPort dst=origIP:origPort
-//   rewritten          inbound,  src=127.0.0.1:appPort dst=127.0.0.1:relayPort
+//   rewritten          outbound loopback, src=127.0.0.1:appPort dst=127.0.0.1:relayPort
 //                      (local relay accepts; peer port = appPort = lookup key)
 //   relay -> app       outbound loopback, src=127.0.0.1:relayPort dst=127.0.0.1:appPort
 //   rewritten          inbound,  src=origIP:origPort dst=localIP:appPort
+// The app->relay leg MUST be reinjected outbound: a loopback proxy
+// packet (src=dst=127.0.0.1, or ::1) injected inbound is never
+// delivered to the relay listener (WinDivert issue #82's working
+// loopback redirector injects outbound; mod13 log: redirects=13,
+// relayTcpAccepts=0 with inbound injection). The relay->app leg stays
+// inbound — its rewritten destination is the app's real local address,
+// so it must arrive as a received packet from origIP.
 // Reinjected packets carry WinDivert's Impostor flag and the capture
 // filter excludes impostor packets, so rewritten packets are not
-// captured again.
+// captured again. The app->relay packet is doubly excluded even
+// without the impostor flag: the engine sets its loopback flag (the
+// filter's outbound clause requires !loopback) and its source port is
+// appPort, not the relay port (the filter's loopback clause requires
+// SrcPort == relayPort).
 
 type flowKey struct {
 	proto   uint8
@@ -128,9 +139,10 @@ type processor struct {
 type pktResult struct {
 	outbound bool // direction to reinject with
 	changed  bool
-	// reflect: 0 = keep interface, 1 = inject inbound on loopback
-	// interface (app -> relay), 2 = inject inbound on the interface
-	// owning origSrc (relay -> app).
+	// reflect: 0 = keep interface, 1 = inject outbound on loopback
+	// interface (app -> relay; outbound is mandatory for loopback
+	// delivery to the relay, see header comment), 2 = inject inbound
+	// on the interface owning origSrc (relay -> app).
 	reflect int
 	origSrc netip.Addr
 }
@@ -177,7 +189,7 @@ func (pr *processor) process(p []byte, outbound, loopback bool) pktResult {
 		lb := loopbackFor(in.version)
 		rewriteAddrs(p, in, lb, in.srcPort, lb, relayPort)
 		pr.touch(e, now, in)
-		return pktResult{outbound: false, changed: true, reflect: 1}
+		return pktResult{outbound: true, changed: true, reflect: 1} // outbound: loopback->relay delivery requires it
 	}
 	if exp, seen := pr.flows.direct[key]; seen && now.Before(exp) {
 		// Slide UDP direct cache; TCP direct flows re-decide after TTL
@@ -264,7 +276,7 @@ func (pr *processor) process(p []byte, outbound, loopback bool) pktResult {
 	}
 	lb := loopbackFor(in.version)
 	rewriteAddrs(p, in, lb, in.srcPort, lb, relayPort)
-	return pktResult{outbound: false, changed: true, reflect: 1}
+	return pktResult{outbound: true, changed: true, reflect: 1} // outbound: loopback->relay delivery requires it
 }
 
 func (pr *processor) touch(e *flowEntry, now time.Time, in pktInfo) {

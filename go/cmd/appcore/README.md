@@ -104,14 +104,22 @@ Written by the GUI; pass its absolute path with `-config`.
    hijacked and not broken.
 4. Reflection NAT for redirected flows:
    `app → orig` is rewritten to `127.0.0.1:appPort → 127.0.0.1:relayPort`
-   and reinjected inbound on the loopback interface; the relay accepts,
-   looks up the original destination by peer port, and dials it via
-   SOCKS5 CONNECT (TCP) or a per-flow SOCKS5 UDP ASSOCIATE (UDP).
-   Relay replies are captured on loopback and reflected back:
-   source rewritten to the original destination, reinjected inbound on
-   the interface owning the app's original source address. IP/TCP/UDP
-   checksums are recalculated in appcore. IPv6 works the same way via
-   `::1`.
+   and reinjected **outbound** on the loopback interface — outbound is
+   mandatory, an inbound-injected loopback packet never reaches the
+   relay listener (WinDivert issue #82; mod13 log: redirects happened,
+   relay accepts stayed 0). The relay accepts, looks up the original
+   destination by peer port, and dials it via SOCKS5 CONNECT (TCP) or
+   a per-flow SOCKS5 UDP ASSOCIATE (UDP). Relay replies are captured
+   on loopback and reflected back: source rewritten to the original
+   destination, reinjected inbound on the interface owning the app's
+   original source address. IP/TCP/UDP checksums are recalculated in
+   appcore. IPv6 works the same way via `::1`. As belt-and-braces,
+   appcore also adds a temporary inbound Windows Firewall allow rule
+   per protocol (`Nekoray Split Connection (appcore relay) TCP`/`UDP`,
+   scoped to the exe + relay port, least-privilege variant chain with
+   `show rule` verification; removed on exit) so the relay accept is
+   never firewall-blocked; if adding it fails, capture still starts
+   and the log says to allow `appcore.exe` in Windows Firewall.
 5. Direct destinations (never tunneled, even for selected apps):
    loopback, private RFC1918, CGNAT 100.64/10, ULA, link-local,
    multicast, broadcast, unspecified, reserved/benchmarking ranges —
@@ -126,7 +134,8 @@ Written by the GUI; pass its absolute path with `-config`.
 
 Shutdown: stopFile, parent death, Ctrl+C/console close, or SIGTERM ⇒
 WinDivert handles are shut down/closed (driver unloads when the last
-handle closes), relay closes, status `stopped`, exit 0. No persistent
+handle closes), relay closes, the temporary firewall rules are
+deleted, status `stopped`, exit 0. No persistent
 system changes: no routes, no adapter, no registry. (WinDivert itself
 registers its driver service on first use; that's upstream behavior.)
 Redirected connections that are open at shutdown will drop.

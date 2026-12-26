@@ -831,3 +831,31 @@ Recv/Send signatures — no other defects found.
 - appcore go test (incl. TestDnsRelayDst), vet Linux+windows.
 - test/mod13_harness.cpp: embedded engine extraction/pin.
 - Regression harnesses mod12..mod1.
+
+## 20. mod14: Split connection reflection direction + status text
+
+- appcore flow.go: app->relay reflection injected OUTBOUND on
+  loopback (src=dst=127.0.0.1/::1). Inbound loopback injection
+  (mod10-13) never reached the relay on real Windows
+  (redirects>0, relayTcpAccepts=0); WinDivert issue #82 working
+  loopback redirector uses outbound. Relay->app stays inbound.
+- appcore firewall.go + engine_windows.go: netsh inbound rule
+  fallback chain a-d (program+port+localsubnet, program+port,
+  port+localsubnet, program; profile=any), distinct TCP/UDP
+  rule names, show-rule verification, trimmed one-line errors,
+  delete legacy+new names on start/exit. remoteip=127.0.0.1,::1
+  (mod13) is invalid netsh syntax and never added.
+- GUI: status text under Split connection button ("Split
+  connection active" / "Splitting not active" / starting),
+  palette-aware colors, container layout in top bar.
+- Rebuild appcore (go1.23.4 windows/amd64 -trimpath -s -w),
+  regenerate res/appmode/appcore.exe.b64, update pinned SHA in
+  main/AppMode.hpp (mod14 appcore 5272c44a...3bd), bump
+  version, rebuild GUI both variants, strip. Patch slim style.
+
+### mod14 tests
+
+- appcore go test (reflection outbound TCP/UDP new+existing,
+  firewall variant args/verify/trim), vet Linux+windows.
+- test/mod14_harness.cpp: embedded engine extraction/pin.
+- Regression harnesses mod13..mod1.

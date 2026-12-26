@@ -2568,6 +2568,14 @@ Update aborted; your current version was not touched. Wait for a complete releas
         <source>HTTP ping needs the core connection</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Split connection active</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Splitting not active</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>ProxyItem</name>

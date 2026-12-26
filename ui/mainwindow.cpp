@@ -38,7 +38,9 @@
 #endif
 
 #include <QClipboard>
+#include <QHBoxLayout>
 #include <QLabel>
+#include <QVBoxLayout>
 #include <QTextBlock>
 #include <QScrollBar>
 #include <QMutex>
@@ -391,21 +393,40 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWi
     // mod10: Split connection (App Mode, renamed mod13) next to
     // Update subscription /
     // VPN mode / System Proxy.
-    appModeButton = new QPushButton(tr("Split connection"), this);
-    ui->horizontalLayout_2->insertWidget(ui->horizontalLayout_2->count() - 2, appModeButton);
+    // mod14: button + "?" in a row, status text centered below them,
+    // wrapped in one container occupying the button's old top-bar slot.
+    appModeContainer = new QWidget(this);
+    auto *appModeLayout = new QVBoxLayout(appModeContainer);
+    appModeLayout->setContentsMargins(0, 0, 0, 0);
+    appModeLayout->setSpacing(2);
+    auto *appModeRow = new QHBoxLayout;
+    appModeRow->setContentsMargins(0, 0, 0, 0);
+    appModeRow->setSpacing(2);
+    appModeButton = new QPushButton(tr("Split connection"), appModeContainer);
     connect(appModeButton, &QPushButton::clicked, this, [=] { openAppModeDialog(); });
-    refreshAppModeButton();
     // mod13: "?" help right beside Split connection.
-    appModeHelpButton = new QPushButton(QStringLiteral("?"), this);
+    appModeHelpButton = new QPushButton(QStringLiteral("?"), appModeContainer);
     appModeHelpButton->setToolTip(tr("What is Split connection?"));
     appModeHelpButton->setAccessibleName(tr("What is Split connection?"));
     appModeHelpButton->setMaximumWidth(
         appModeHelpButton->fontMetrics().horizontalAdvance(QStringLiteral("?")) + 36);
     appModeHelpButton->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
-    ui->horizontalLayout_2->insertWidget(ui->horizontalLayout_2->indexOf(appModeButton) + 1,
-                                         appModeHelpButton);
     connect(appModeHelpButton, &QPushButton::clicked, this,
             [=] { ShowSplitConnectionHelp(this); });
+    // Stretches keep the row centered when the status text below is
+    // wider than the buttons.
+    appModeRow->addStretch(1);
+    appModeRow->addWidget(appModeButton);
+    appModeRow->addWidget(appModeHelpButton);
+    appModeRow->addStretch(1);
+    appModeLayout->addLayout(appModeRow);
+    appModeStatusLabel = new QLabel(appModeContainer);
+    appModeStatusLabel->setAlignment(Qt::AlignCenter);
+    appModeStatusLabel->setWordWrap(false);
+    appModeStatusLabel->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
+    appModeLayout->addWidget(appModeStatusLabel);
+    ui->horizontalLayout_2->insertWidget(ui->horizontalLayout_2->count() - 2, appModeContainer);
+    refreshAppModeButton();
     // mod5: Microsoft Store & services sub-option, directly below
     // System Proxy; visible only while System Proxy is checked,
     // checked by default, uncheckable. Applying needs admin (UAC):
@@ -2071,7 +2092,11 @@ void MainWindow::fixTopBarButtonSizes() {
         updateSubButton->updateGeometry();
     }
     if (appModeButton != nullptr) {
-        appModeButton->setMinimumHeight(appModeButton->fontMetrics().height() + 20);
+        auto fm = appModeButton->fontMetrics();
+        appModeButton->setMinimumHeight(fm.height() + 20);
+        // Widest button text (starting, with dot icon) + padding.
+        appModeButton->setMinimumWidth(fm.horizontalAdvance(tr("Split connection …")) +
+                                       appModeButton->iconSize().width() + 36);
         appModeButton->updateGeometry();
     }
     if (appModeHelpButton != nullptr) {
@@ -2080,6 +2105,37 @@ void MainWindow::fixTopBarButtonSizes() {
         appModeHelpButton->setMinimumWidth(fm.horizontalAdvance(QStringLiteral("?")) + 24);
         appModeHelpButton->setMaximumWidth(fm.horizontalAdvance(QStringLiteral("?")) + 36);
         appModeHelpButton->updateGeometry();
+    }
+    if (appModeStatusLabel != nullptr && appModeButton != nullptr) {
+        // mod14: small label under the button; re-derive from the
+        // button font so theme/font changes keep it proportional.
+        auto labelFont = appModeButton->font();
+        if (labelFont.pointSize() > 0) {
+            labelFont.setPointSize(qBound(8, labelFont.pointSize() - 1, 9));
+        } else if (labelFont.pixelSize() > 0) {
+            labelFont.setPixelSize(qMax(10, labelFont.pixelSize() * 9 / 10));
+        }
+        appModeStatusLabel->setFont(labelFont);
+        auto fm = appModeStatusLabel->fontMetrics();
+        // Widest of the three status texts, so none of them clip
+        // ("Split connection starting…" is wider than "...active").
+        int textWidth = 0;
+        for (const auto &text: {tr("Split connection active"), tr("Splitting not active"),
+                                tr("Split connection starting…")}) {
+            textWidth = qMax(textWidth, fm.horizontalAdvance(text));
+        }
+        appModeStatusLabel->setMinimumWidth(textWidth + 4);
+        appModeStatusLabel->setMinimumHeight(fm.height() + 2);
+        appModeStatusLabel->updateGeometry();
+        if (appModeContainer != nullptr) {
+            int rowWidth = appModeButton->minimumWidth() + 2 +
+                           (appModeHelpButton != nullptr ? appModeHelpButton->minimumWidth() : 0);
+            appModeContainer->setMinimumWidth(qMax(textWidth + 4, rowWidth));
+            appModeContainer->updateGeometry();
+        }
+        // Theme switch may change the background: refresh the
+        // label text/color for the new palette.
+        refreshAppModeButton();
     }
     for (auto *c: {ui->checkBox_VPN, ui->checkBox_SystemProxy, checkBox_MsServices}) {
         if (c == nullptr) continue;

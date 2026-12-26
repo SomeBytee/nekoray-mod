@@ -20,6 +20,7 @@
 #include <QJsonDocument>
 #include <QMessageBox>
 #include <QPainter>
+#include <QPalette>
 #include <QPen>
 #include <QPixmap>
 #include <QProcess>
@@ -123,6 +124,25 @@ void MainWindow::refreshAppModeButton() {
     appModeButton->setToolTip(appModeStatusText.isEmpty()
                                   ? tr("Split connection: tunnel only selected apps through a chosen config")
                                   : appModeStatusText);
+    // mod14: status text below the button, matching the dot.
+    // Palette-aware shades: bright on dark themes (blacksoft sets
+    // the app palette from its background), darker on light ones
+    // (System), so the small text stays readable either way.
+    if (appModeStatusLabel != nullptr) {
+        const bool darkBg = palette().color(QPalette::Window).lightness() < 128;
+        QString color;
+        if (appModeRunning) {
+            appModeStatusLabel->setText(tr("Split connection active"));
+            color = darkBg ? QStringLiteral("#4ade80") : QStringLiteral("#15803d");
+        } else if (appModeStarting) {
+            appModeStatusLabel->setText(tr("Split connection starting…"));
+            color = darkBg ? QStringLiteral("#fbbf24") : QStringLiteral("#b45309");
+        } else {
+            appModeStatusLabel->setText(tr("Splitting not active"));
+            color = darkBg ? QStringLiteral("#f87171") : QStringLiteral("#dc2626");
+        }
+        appModeStatusLabel->setStyleSheet(QStringLiteral("color: %1;").arg(color));
+    }
 }
 
 void MainWindow::openAppModeDialog() {

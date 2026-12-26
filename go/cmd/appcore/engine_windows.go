@@ -562,52 +562,108 @@ func describeOpenError(err error) string {
 	return err.Error()
 }
 
-// Reflected packets arrive at the relay as INBOUND connections, which
-// Windows Firewall may block (no inbound rule for appcore.exe) —
-// mod12 log: redirects logged, relay never reached, apps hang.
-// Add a scoped inbound allow rule for this exe + relay ports +
-// loopback remote only, removed on exit. Best-effort: failure is
-// logged, capture still starts.
-const fwRuleName = "Nekoray Split Connection (appcore relay)"
+// Belt-and-braces inbound allow rule for the relay, removed on exit.
+// Reflected app->relay traffic is injected OUTBOUND on loopback
+// (flow.go; inbound loopback injection never reaches the relay), so
+// it may need no inbound rule at all — but if Windows Firewall /
+// security software classifies the relay accept as inbound, this
+// scoped rule (this exe + relay port, see firewall.go variant chain)
+// keeps it from being blocked. Best-effort: failure is logged
+// distinctly and capture still starts. Argument construction is in
+// firewall.go (pure, unit-tested); this is only the netsh execution.
 
-func fwRule(args ...string) error {
+// fwNetsh runs `netsh advfirewall firewall <args...>` and returns its
+// combined output. On failure the error carries only the first
+// non-empty output line (trimNetshOutput), never the usage dump.
+func fwNetsh(args ...string) (string, error) {
 	cmd := exec.Command("netsh", append([]string{"advfirewall", "firewall"}, args...)...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
+		if first := trimNetshOutput(string(out)); first != "" {
+			return string(out), fmt.Errorf("%v: %s", err, first)
+		}
+		return string(out), err
 	}
-	return nil
+	return string(out), nil
 }
 
-func addFirewallRules(rel *relay, lg *logger) {
+// deleteAllFirewallRules deletes the legacy shared name and both
+// per-protocol names, returning one trimmed error per name that
+// failed for a reason other than "no such rule" (the normal case for
+// the legacy name, and for all names if adding failed).
+func deleteAllFirewallRules() []error {
+	var errs []error
+	for _, name := range fwAllRuleNames() {
+		if _, err := fwNetsh(fwDeleteRuleArgs(name)...); err != nil {
+			if strings.Contains(err.Error(), "No rules match") {
+				continue
+			}
+			errs = append(errs, fmt.Errorf("delete %q: %w", name, err))
+		}
+	}
+	return errs
+}
+
+// addFirewallRules tries the variant chain (firewall.go) per protocol
+// until a rule adds AND verifies via `show rule`. Returns true only
+// if both TCP and UDP rules are in place.
+func addFirewallRules(rel *relay, lg *logger) bool {
 	exe, err := os.Executable()
 	if err != nil {
-		lg.logf("firewall: cannot resolve exe path: %v (continuing)", err)
-		return
+		lg.logf("firewall: ERROR cannot resolve exe path: %v", err)
+		return false
 	}
-	// Clear stale rules from a crashed previous run first.
-	fwRule("delete", "rule", "name="+fwRuleName)
+	// Clear stale rules from a crashed previous run first (legacy
+	// shared name + both per-protocol names). Errors ignored: a
+	// missing rule is the expected case.
+	deleteAllFirewallRules()
+	ok := true
 	for _, r := range []struct {
 		proto string
 		port  uint16
 	}{{"TCP", rel.tcpPort}, {"UDP", rel.udpPort}} {
-		err := fwRule("add", "rule", "name="+fwRuleName, "dir=in", "action=allow",
-			"program="+exe, "protocol="+r.proto,
-			fmt.Sprintf("localport=%d", r.port),
-			"remoteip=127.0.0.1,::1", "profile=any", "enable=yes")
-		if err != nil {
-			lg.logf("firewall: add %s inbound rule for relay port %d FAILED: %v (reflected packets may be blocked)", r.proto, r.port, err)
-		} else {
-			lg.logf("firewall: inbound allow rule added (%s relay port %d, loopback only)", r.proto, r.port)
+		name := fwRuleNameFor(r.proto)
+		var lastErr error
+		added := false
+		for _, v := range fwAddRuleVariants(exe, r.proto, r.port) {
+			if _, err := fwNetsh(v.args...); err != nil {
+				lastErr = err
+				lg.logf("firewall: variant %s add %s inbound rule (relay port %d) failed: %v; trying next variant", v.letter, r.proto, r.port, err)
+				continue
+			}
+			out, err := fwNetsh(fwShowRuleArgs(name)...)
+			if err != nil || !fwVerifyRuleOutput(out, name, v.verifyPort) {
+				// Added but not verifiable: remove it so the next
+				// variant does not stack a duplicate-named rule.
+				fwNetsh(fwDeleteRuleArgs(name)...)
+				if err != nil {
+					lastErr = fmt.Errorf("variant %s added but show rule failed: %w", v.letter, err)
+				} else {
+					lastErr = fmt.Errorf("variant %s added but show rule output did not mention %q/port %d: %s",
+						v.letter, name, v.verifyPort, trimNetshOutput(out))
+				}
+				lg.logf("firewall: %v; trying next variant", lastErr)
+				continue
+			}
+			lg.logf("firewall: inbound allow rule added+verified (%s relay port %d, variant %s, name %q)", r.proto, r.port, v.letter, name)
+			added = true
+			break
+		}
+		if !added {
+			ok = false
+			lg.logf("firewall: ERROR add %s inbound rule for relay port %d FAILED (all variants a-d), last error: %v", r.proto, r.port, lastErr)
 		}
 	}
+	return ok
 }
 
 func removeFirewallRules(lg *logger) {
-	if err := fwRule("delete", "rule", "name="+fwRuleName); err != nil {
-		lg.logf("firewall: remove rule failed: %v", err)
+	if errs := deleteAllFirewallRules(); len(errs) > 0 {
+		for _, err := range errs {
+			lg.logf("firewall: remove rule failed: %v", err)
+		}
 	} else {
-		lg.logf("firewall: inbound allow rule removed")
+		lg.logf("firewall: inbound allow rules removed")
 	}
 }
 
@@ -664,7 +720,11 @@ func runEngine(cfg *config, proc *processor, rel *relay, lg *logger,
 	wd.SetParam(netHandle, wdParamQueueTime, 4000)
 	wd.SetParam(netHandle, wdParamQueueSize, 16*1024*1024)
 	lg.logf("WinDivert handles open, filter: %s", filter)
-	addFirewallRules(rel, lg)
+	if !addFirewallRules(rel, lg) {
+		// Do not abort: reflected app->relay traffic is outbound
+		// loopback and may work without an inbound rule.
+		lg.logf("firewall: WARNING inbound allow rule setup failed (see ERROR above); reflected traffic may be blocked — allow appcore.exe in Windows Firewall if apps hang. Continuing capture (outbound loopback may work without the rule).")
+	}
 	defer removeFirewallRules(lg)
 	onReady()
 	// Decisive stats: if redirects happen but relay accepts stay 0,
@@ -685,7 +745,7 @@ func runEngine(cfg *config, proc *processor, rel *relay, lg *logger,
 					redir, rel.tcpAccepts.Load(), rel.socksOK.Load(), rel.socksFail.Load(),
 					rel.udpAssocOK.Load(), rel.udpReplies.Load())
 				if rel.tcpAccepts.Load() == 0 && rel.udpAssocOK.Load() == 0 {
-					lg.logf("WARNING: flows redirected but none reached the relay — reflected inbound packets likely blocked (Windows Firewall / security software). Check the firewall rule above.")
+					lg.logf("WARNING: flows redirected but none reached the relay — reflected outbound-loopback packets likely blocked before the relay (Windows Firewall / security software). Check the firewall rule above.")
 				}
 			}
 		}
@@ -744,6 +804,11 @@ func runEngine(cfg *config, proc *processor, rel *relay, lg *logger,
 			addr.markChecksumsValid()
 			switch res.reflect {
 			case 1:
+				// app->relay: outbound (res.outbound, set above) on
+				// the loopback interface. Outbound is mandatory for
+				// loopback delivery to the relay (flow.go header);
+				// impostor flag + loopback flag + SrcPort=appPort
+				// keep it out of the capture filter.
 				addr.setLoopback(true)
 				if lbIdx != 0 {
 					addr.setIfIdx(lbIdx)

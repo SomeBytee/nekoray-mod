@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/binary"
 	"net/netip"
 	"testing"
 	"time"
@@ -220,8 +221,11 @@ func TestProcessorRedirectAndReflect(t *testing.T) {
 	pkt := buildTCP4(netip.MustParseAddr("192.168.1.5"), 12345,
 		netip.MustParseAddr("93.184.216.34"), 443, tcpSYN, nil)
 	res := pr.process(pkt, true, false)
-	if !res.changed || res.outbound || res.reflect != 1 {
-		t.Fatalf("SYN not redirected: %+v", res)
+	// app->relay reflection must be OUTBOUND loopback: inbound
+	// loopback injection never reaches the relay (mod13:
+	// redirects=13, relayTcpAccepts=0).
+	if !res.changed || !res.outbound || res.reflect != 1 {
+		t.Fatalf("SYN not redirected outbound to relay: %+v", res)
 	}
 	in, _ := parsePacket(pkt)
 	if in.dst.String() != "127.0.0.1" || in.dstPort != 2081 || in.srcPort != 12345 {
@@ -244,6 +248,94 @@ func TestProcessorRedirectAndReflect(t *testing.T) {
 	}
 	if !verifyChecksums(reply, rin) {
 		t.Error("checksums bad after reflect")
+	}
+}
+
+func buildUDP4(src netip.Addr, srcPort uint16, dst netip.Addr, dstPort uint16, payload []byte) []byte {
+	p := make([]byte, 20+8+len(payload))
+	p[0] = 0x45
+	binary.BigEndian.PutUint16(p[2:4], uint16(len(p)))
+	p[8] = 64
+	p[9] = protoUDP
+	s, d := src.As4(), dst.As4()
+	copy(p[12:16], s[:])
+	copy(p[16:20], d[:])
+	binary.BigEndian.PutUint16(p[10:12], checksum(p[:20]))
+	binary.BigEndian.PutUint16(p[20:22], srcPort)
+	binary.BigEndian.PutUint16(p[22:24], dstPort)
+	binary.BigEndian.PutUint16(p[24:26], uint16(8+len(payload)))
+	copy(p[28:], payload)
+	c := l4Checksum(src, dst, protoUDP, p[20:])
+	if c == 0 {
+		c = 0xffff
+	}
+	binary.BigEndian.PutUint16(p[26:28], c)
+	return p
+}
+
+// app->relay reflection is outbound for new AND existing flows, TCP
+// and UDP; relay->app stays inbound (reflect=2).
+func TestProcessorReflectionOutboundTCPUDP(t *testing.T) {
+	local := netip.MustParseAddr("192.168.1.5")
+	orig := netip.MustParseAddr("93.184.216.34")
+	cases := []struct {
+		name      string
+		relayPort uint16
+		appPort   uint16
+		newPkt    func() []byte
+		nextPkt   func() []byte
+		replyPkt  func() []byte
+	}{
+		{
+			name: "tcp", relayPort: 2081, appPort: 12345,
+			newPkt:  func() []byte { return buildTCP4(local, 12345, orig, 443, tcpSYN, nil) },
+			nextPkt: func() []byte { return buildTCP4(local, 12345, orig, 443, tcpACK, []byte("data")) },
+			replyPkt: func() []byte {
+				return buildTCP4(netip.MustParseAddr("127.0.0.1"), 2081, netip.MustParseAddr("127.0.0.1"), 12345, tcpSYN|tcpACK, nil)
+			},
+		},
+		{
+			name: "udp", relayPort: 2082, appPort: 12346,
+			newPkt:  func() []byte { return buildUDP4(local, 12346, orig, 443, []byte("one")) },
+			nextPkt: func() []byte { return buildUDP4(local, 12346, orig, 443, []byte("two")) },
+			replyPkt: func() []byte {
+				return buildUDP4(netip.MustParseAddr("127.0.0.1"), 2082, netip.MustParseAddr("127.0.0.1"), 12346, []byte("back"))
+			},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			pr := newTestProcessor()
+			for _, stage := range []struct {
+				what string
+				pkt  []byte
+			}{{"new flow", c.newPkt()}, {"existing flow", c.nextPkt()}} {
+				res := pr.process(stage.pkt, true, false)
+				if !res.changed || !res.outbound || res.reflect != 1 {
+					t.Fatalf("%s: want changed outbound reflect=1, got %+v", stage.what, res)
+				}
+				in, _ := parsePacket(stage.pkt)
+				if in.src.String() != "127.0.0.1" || in.srcPort != c.appPort ||
+					in.dst.String() != "127.0.0.1" || in.dstPort != c.relayPort {
+					t.Errorf("%s: rewritten packet wrong: %+v", stage.what, in)
+				}
+				if !verifyChecksums(stage.pkt, in) {
+					t.Errorf("%s: checksums bad after rewrite", stage.what)
+				}
+			}
+			reply := c.replyPkt()
+			res := pr.process(reply, true, true)
+			if !res.changed || res.outbound || res.reflect != 2 {
+				t.Fatalf("relay->app: want changed inbound reflect=2, got %+v", res)
+			}
+			rin, _ := parsePacket(reply)
+			if rin.src != orig || rin.srcPort != 443 || rin.dst != local || rin.dstPort != c.appPort {
+				t.Errorf("relay->app reflected packet wrong: %+v", rin)
+			}
+			if !verifyChecksums(reply, rin) {
+				t.Error("relay->app checksums bad after reflect")
+			}
+		})
 	}
 }
 
