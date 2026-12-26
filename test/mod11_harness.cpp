@@ -132,13 +132,12 @@ int main(int argc, char *argv[]) {
             CHECK(sha == NekoRay::appmode::EmbeddedAppModeSha256(name),
                   qPrintable("extracted hash matches pinned: " + name));
         }
-        // Existing file untouched + idempotent.
-        Touch(dir.path() + "/appcore.exe"); // overwrite with "x"
+        // Idempotent when current; stale engine replaced (mod12).
         extracted = NekoRay::appmode::EnsureAppModeFiles(dir.path(), &err);
-        CHECK(extracted.isEmpty(), "ensure extracts nothing when files exist");
-        QFile f(dir.path() + "/appcore.exe");
-        f.open(QIODevice::ReadOnly);
-        CHECK(f.readAll() == "x", "existing appcore.exe not overwritten");
+        CHECK(extracted.isEmpty(), "ensure extracts nothing when current");
+        Touch(dir.path() + "/appcore.exe"); // stale "x"
+        extracted = NekoRay::appmode::EnsureAppModeFiles(dir.path(), &err);
+        CHECK(extracted == QStringList({"appcore.exe"}), "stale appcore.exe replaced");
         // Partial: delete driver, only it re-extracts.
         QFile::remove(dir.path() + "/WinDivert64.sys");
         extracted = NekoRay::appmode::EnsureAppModeFiles(dir.path(), &err);

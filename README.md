@@ -1,4 +1,4 @@
-# Nekoray 2.28-mod11 — Windows x64 (portable)
+# Nekoray 2.28-mod12 — Windows x64 (portable)
 
 Our modded build of Nekoray 2.28, kept exactly as the original
 looks and works, with modern protocol support and UI/routing
@@ -6,10 +6,16 @@ improvements added on top. Existing profiles and saved settings
 are preserved. Unsigned exe; SmartScreen may warn.
 
 **Download:** see the [Releases](../../releases) page for the
-Windows ZIP (`nekoray-2.28-mod11-windows64.zip`, tag `2.28-mod11`).
+Windows ZIP (`nekoray-2.28-mod12-windows64.zip`, tag `2.28-mod12`).
 Extract fresh and copy your old `config` folder over. Verify the
 ZIP against the release's `SHA256SUMS.txt` (the CI-built ZIP hash
 is published there; it differs from any locally built copy).
+
+New in mod12:
+- App Mode start fix: WinDivert SOCKET layer opened with
+  RECV_ONLY as required (mod11 failed ERROR_INVALID_PARAMETER)
+- Stale appcore.exe auto-replaced by pinned embedded build
+- appcore --selftest elevated verifies driver handles
 
 New in mod11:
 - New groups default to "manually column width" checked (dragged

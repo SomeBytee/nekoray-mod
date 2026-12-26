@@ -314,7 +314,7 @@ func TestSocksUDPCodec(t *testing.T) {
 
 func TestSelftestChecks(t *testing.T) {
 	for _, r := range selftestChecks() {
-		if r.err == errSkipUDP {
+		if r.err == errSkipUDP || r.err == errSkipDriver {
 			t.Logf("skipped %s: %v", r.name, r.err)
 			continue
 		}

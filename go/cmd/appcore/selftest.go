@@ -15,6 +15,7 @@ import (
 // fake SOCKS5 server with echo targets. Prints PASS/FAIL lines.
 
 var errSkipUDP = fmt.Errorf("UDP loopback blocked in this environment (sendto not permitted); run --selftest on Windows")
+var errSkipDriver = fmt.Errorf("driver check needs Windows + administrator; run --selftest elevated on Windows")
 
 type checkResult struct {
 	name string
@@ -25,7 +26,7 @@ func runSelftest(w io.Writer) int {
 	results := selftestChecks()
 	failed, skipped := 0, 0
 	for _, r := range results {
-		if r.err == errSkipUDP {
+		if r.err == errSkipUDP || r.err == errSkipDriver {
 			fmt.Fprintf(w, "SKIP %s: %v\n", r.name, r.err)
 			skipped++
 		} else if r.err != nil {
@@ -138,6 +139,7 @@ func selftestChecks() []checkResult {
 	// Relay TCP+UDP through fake SOCKS.
 	add("relay TCP via SOCKS5 (loopback echo)", selftestRelayTCP(cfg))
 	add("relay UDP via SOCKS5 (loopback echo)", selftestRelayUDP(cfg))
+	out = append(out, driverSelftest()...)
 	return out
 }
 

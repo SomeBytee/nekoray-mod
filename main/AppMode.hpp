@@ -185,7 +185,7 @@ namespace NekoRay::appmode {
     // these files self-heals. Pinned SHA-256 of the embedded bytes:
     inline QString EmbeddedAppModeSha256(const QString &name) {
         if (name == QStringLiteral("appcore.exe"))
-            return QStringLiteral("a07e3c7183a9a9221ca043e5e9e34f2afecd6b53eec9ecfdda2d5b0a387e0d79");
+            return QStringLiteral("ad0afedf01af5e582b9271e54bf4ef6ddfe8129eba1d6ed64542c100f2e6c602");
         if (name == QStringLiteral("WinDivert.dll"))
             return QStringLiteral("c1e060ee19444a259b2162f8af0f3fe8c4428a1c6f694dce20de194ac8d7d9a2");
         if (name == QStringLiteral("WinDivert64.sys"))
@@ -207,7 +207,15 @@ namespace NekoRay::appmode {
         QStringList extracted;
         for (const auto &name: EmbeddedAppModeFiles()) {
             const QString target = dir + "/" + name;
-            if (QFile::exists(target)) continue;
+            if (QFile::exists(target)) {
+                // Keep only the pinned build: a stale engine from an
+                // older mod (e.g. mod11 appcore) must be replaced.
+                QFile cur(target);
+                if (cur.open(QIODevice::ReadOnly) &&
+                    QString::fromLatin1(QCryptographicHash::hash(cur.readAll(), QCryptographicHash::Sha256).toHex()) ==
+                        EmbeddedAppModeSha256(name))
+                    continue;
+            }
             QFile res(QStringLiteral(":/appmode/") + name + QStringLiteral(".b64"));
             if (!res.open(QIODevice::ReadOnly)) {
                 if (errorOut) *errorOut = QStringLiteral("embedded resource missing: ") + name;
@@ -233,9 +241,12 @@ namespace NekoRay::appmode {
                 return extracted;
             }
             out.close();
+            QFile::remove(target); // stale copy; fails if appcore running
             if (!QFile::rename(tmp, target)) {
                 QFile::remove(tmp);
-                if (errorOut) *errorOut = QStringLiteral("cannot create %1").arg(target);
+                if (errorOut)
+                    *errorOut = QStringLiteral("cannot replace %1 (stop App Mode first, "
+                                               "or run Nekoray as administrator)").arg(target);
                 return extracted;
             }
             extracted << name;

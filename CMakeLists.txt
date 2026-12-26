@@ -278,7 +278,6 @@ set(PROJECT_SOURCES
 
         res/neko.qrc
         res/flags.qrc
-        res/appmode.qrc
         res/theme/feiyangqingyun/qss.qrc
         ${QV2RAY_RC}
         )
@@ -342,6 +341,16 @@ else ()
 endif ()
 configure_file(translations/translations.qrc ${CMAKE_BINARY_DIR} COPYONLY)
 target_sources(nekoray PRIVATE ${CMAKE_BINARY_DIR}/translations.qrc)
+
+# mod11/12: App Mode engine embedded in nekoray.exe (default).
+# OFF = standalone-engine build: appcore.exe + WinDivert files must
+# sit beside nekoray.exe as plain files, nothing embedded.
+option(NKR_EMBED_APPCORE "Embed App Mode engine in nekoray.exe" ON)
+if (NKR_EMBED_APPCORE)
+    target_sources(nekoray PRIVATE res/appmode.qrc)
+else ()
+    target_compile_definitions(nekoray PRIVATE NKR_NO_EMBEDDED_ENGINE)
+endif ()
 
 # Target Link
 

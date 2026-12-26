@@ -759,3 +759,47 @@ re-run cmake configure, rebuild GUI as §4. Exe grows ~4 MB
 - Regression: mod10 19/19, mod9 19/19, mod8 40/40, mod7 34/34,
   mod6 20/20, mod5 44/44, mod4 66/66, mod3 87/87, mod1 84/84.
 - Patch `git apply` verified on pristine 2.28 (`0b10200`).
+
+## 18. mod12 (App Mode WinDivertOpen SOCKET fix)
+
+Real-Windows mod11 failure: `WinDivertOpen(SOCKET) failed:
+invalid filter/parameter` (ERROR_INVALID_PARAMETER 87).
+Root cause: WinDivert SOCKET layer must be opened with
+`WINDIVERT_FLAG_RECV_ONLY` (official docs example; socketdump
+uses `SNIFF|RECV_ONLY`). mod11 passed only `SNIFF`.
+Fix in `go/cmd/appcore/engine_windows.go`: open
+`SNIFF|RECV_ONLY`, narrowed socket filter (TCP CONNECT/CLOSE,
+UDP BIND/CONNECT/CLOSE). Full WinDivert audit vs official
+2.2.2 header (`dl/WinDivert-2.2.2-A.zip`, SHA-256
+`63cb4176...f3f15`): layer/flag/param/shutdown enums, filter
+fields (`!impostor`, `outbound`, `loopback`, `tcp.SrcPort`,
+`udp.SrcPort` all valid NETWORK fields), WINDIVERT_ADDRESS
+layout (flags@8: event bits 8-15, outbound 17, loopback 18,
+IPv6 20, checksums 21-23; Network IfIdx@16; Socket PID@32,
+LocalPort@68, Protocol@72), SetParam values in range,
+Recv/Send signatures — no other defects found.
+
+- Rebuild appcore (Go, `GOOS=windows GOARCH=amd64 go build
+  -trimpath -ldflags '-s -w'`), regenerate
+  `res/appmode/appcore.exe.b64` (`base64 -w 76`), update
+  pinned hash in `main/AppMode.hpp`
+  (mod12 appcore `ad0afedf...e602`).
+- `EnsureAppModeFiles` now replaces a stale engine whose
+  SHA-256 differs from pinned (mod11 appcore next to a mod12
+  GUI), instead of keeping it.
+- `appcore.exe --selftest` elevated on Windows opens+closes
+  SOCKET (sniff|recv_only) and NETWORK handles with the real
+  filters, PASS/FAIL with Win32 error; non-admin SKIP.
+- Bump version, rebuild GUI §4. ZIP diff vs mod11:
+  `nekoray.exe` + `appcore.exe` + README.
+- Patch is slim style: `git diff --binary 0b10200 --
+  . ':(exclude)res/appmode/*.b64'` (~1.1 MB, pushable);
+  `.b64` resources travel as source in the repo.
+
+### mod12 tests
+
+- appcore `go test` 14/14, vet clean Linux+windows.
+- `test/mod12_harness.cpp`: stale-engine replacement.
+- Regression: mod11 27, mod10 19, mod9 19, mod8 40, mod7 34,
+  mod6 20, mod5 44, mod4 66, mod3 87, mod1 84.
+- Patch `git apply` verified on pristine 2.28 (`0b10200`).

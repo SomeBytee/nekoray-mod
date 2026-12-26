@@ -121,6 +121,8 @@ bool MainWindow::startAppMode(QString *errorOut) {
         appModeStarting = false;
         appModeRunning = false;
         appModeStatusText = tr("App Mode failed: %1").arg(msg);
+        if (!msg.contains(QStringLiteral("appmode.log")))
+            appModeStatusText += tr(" See config/appmode.log.");
         show_log_impl("[AppMode] " + appModeStatusText);
         if (errorOut != nullptr) *errorOut = msg;
         refreshAppModeButton();
@@ -328,7 +330,18 @@ void MainWindow::stopAppMode(bool logIt) {
         delete appCoreProc;
         appCoreProc = nullptr;
     } else {
-        QThread::msleep(700);
+        // Elevated appcore: wait until it reports stopped (handles
+        // closed) before tearing the private SOCKS down, so
+        // selected apps never point at a dead relay.
+        QElapsedTimer t;
+        t.start();
+        while (t.elapsed() < 4000) {
+            QFile status(AppModeStatusPath());
+            if (status.open(QIODevice::ReadOnly) &&
+                QString::fromLocal8Bit(status.readAll()).trimmed() == "stopped")
+                break;
+            QThread::msleep(100);
+        }
     }
     TeardownPrivateInstance();
     appModeRunning = false;

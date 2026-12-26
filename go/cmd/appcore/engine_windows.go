@@ -23,12 +23,24 @@ const (
 	wdLayerNetwork     = 0
 	wdLayerSocket      = 3
 	wdFlagSniff        = 0x0001
+	wdFlagRecvOnly     = 0x0004 // mandatory on SOCKET layer (docs/socketdump)
 	wdParamQueueLength = 0
 	wdParamQueueTime   = 1
 	wdParamQueueSize   = 2
 	wdShutdownBoth     = 0x3
 	invalidHandle      = ^uintptr(0)
 )
+
+// Socket layer: RECV_ONLY is mandatory (WinDivert docs: "must be
+// opened with WINDIVERT_FLAG_RECV_ONLY"; official socketdump uses
+// SNIFF|RECV_ONLY). Without it WinDivertOpen fails with
+// ERROR_INVALID_PARAMETER (87) — the mod11 real-Windows bug.
+const socketFilter = "(tcp and (event == CONNECT or event == CLOSE)) or (udp and (event == BIND or event == CONNECT or event == CLOSE))"
+
+func networkFilter(tcpPort, udpPort uint16) string {
+	return fmt.Sprintf("!impostor and ((outbound and !loopback and (tcp or udp)) or (loopback and ((tcp and tcp.SrcPort == %d) or (udp and udp.SrcPort == %d))))",
+		tcpPort, udpPort)
+}
 
 type wdAddr [80]byte // WINDIVERT_ADDRESS
 
@@ -153,6 +165,46 @@ func (w *winDivert) Shutdown(h uintptr) {
 
 func (w *winDivert) SetParam(h uintptr, param int32, value uint64) {
 	w.setParam.Call(h, uintptr(param), uintptr(value))
+}
+
+// driverSelftest opens+closes both real handles with the real
+// filters/flags (no capture loop), so --selftest elevated verifies
+// the exact WinDivertOpen calls App Mode makes.
+func driverSelftest() []checkResult {
+	if !isAdmin() {
+		return []checkResult{
+			{"WinDivert SOCKET open (sniff|recv_only)", errSkipDriver},
+			{"WinDivert NETWORK open + SetParam", errSkipDriver},
+		}
+	}
+	wd, _, err := loadWinDivert(exeDir())
+	if err != nil {
+		return []checkResult{
+			{"WinDivert SOCKET open (sniff|recv_only)", err},
+			{"WinDivert NETWORK open + SetParam", err},
+		}
+	}
+	var out []checkResult
+	h, err := wd.Open(socketFilter, wdLayerSocket, 0, wdFlagSniff|wdFlagRecvOnly)
+	if err != nil {
+		out = append(out, checkResult{"WinDivert SOCKET open (sniff|recv_only)",
+			fmt.Errorf("WinDivertOpen(SOCKET) failed: %s", describeOpenError(err))})
+	} else {
+		wd.Close(h)
+		out = append(out, checkResult{"WinDivert SOCKET open (sniff|recv_only)", nil})
+	}
+	h, err = wd.Open(networkFilter(freeTCPPort(), freeUDPPort()), wdLayerNetwork, 0, 0)
+	if err != nil {
+		out = append(out, checkResult{"WinDivert NETWORK open + SetParam",
+			fmt.Errorf("WinDivertOpen(NETWORK) failed: %s", describeOpenError(err))})
+	} else {
+		wd.SetParam(h, wdParamQueueLength, 8192)
+		wd.SetParam(h, wdParamQueueTime, 4000)
+		wd.SetParam(h, wdParamQueueSize, 16*1024*1024)
+		wd.Close(h)
+		out = append(out, checkResult{"WinDivert NETWORK open + SetParam", nil})
+	}
+	return out
 }
 
 func isAdmin() bool {
@@ -546,14 +598,13 @@ func runEngine(cfg *config, proc *processor, rel *relay, lg *logger,
 		origLogf(format, args...)
 	}
 
-	sockHandle, err := wd.Open("true", wdLayerSocket, 0, wdFlagSniff)
+	sockHandle, err := wd.Open(socketFilter, wdLayerSocket, 0, wdFlagSniff|wdFlagRecvOnly)
 	if err != nil {
 		return 5, fmt.Errorf("WinDivertOpen(SOCKET) failed: %s", describeOpenError(err))
 	}
 	defer wd.Close(sockHandle)
 
-	filter := fmt.Sprintf("!impostor and ((outbound and !loopback and (tcp or udp)) or (loopback and ((tcp and tcp.SrcPort == %d) or (udp and udp.SrcPort == %d))))",
-		rel.tcpPort, rel.udpPort)
+	filter := networkFilter(rel.tcpPort, rel.udpPort)
 	netHandle, err := wd.Open(filter, wdLayerNetwork, 0, 0)
 	if err != nil {
 		return 5, fmt.Errorf("WinDivertOpen(NETWORK) failed: %s", describeOpenError(err))
