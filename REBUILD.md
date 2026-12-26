@@ -1051,3 +1051,40 @@ Recv/Send signatures — no other defects found.
   screenshot. Real-Windows confirmation pending: Discord
   TCP-only voice direct, game UDP-only, with System Proxy
   and VPN on.
+
+## 26. mod20: Downgrade version hyperlink + all-releases picker
+
+- UI: `label_downgrade` QLabel hyperlink in `ui/mainwindow.ui`,
+  in a vertical layout with `toolButton_update` so it sits
+  exactly below Update app (8pt underlined, centered);
+  `fixTopBarButtonSizes` reserves its full text size so QSS
+  themes never clip it. Click -> `MainWindow::DowngradeVersion`
+  (ui/app_update.cpp).
+- Fetch: `RepoApiReleasesUrl(page)` (per_page=100) following
+  the Link header `rel="next"` (`NextPageUrl`, GitHub hosts
+  only) until exhausted; same NAM/proxy/TLS policy as Update
+  app, 30 s timeout per page, cancellable progress dialog.
+  Partial list is shown if a later page fails; total failure
+  warns and changes nothing.
+- Parse/marking (main/AppUpdate.hpp, harness-tested):
+  `ParseReleaseListJson` (drafts/tagless skipped, order kept,
+  rate-limit object -> error), `IsCurrentVersion`,
+  `IsPerfectBuild` (mod18), `IsBugVersion` (mod10-mod16),
+  `FormatReleaseRow` (tag + markers + date + ZIP MB / no-ZIP).
+  Picker dialog: list + detail (notes, BUG/current warnings),
+  double-click or Download & install, Open release page,
+  Cancel; preselects PERFECT BUILD when not current. Confirm
+  step states direction (downgrade/newer/reinstall current)
+  and BUG warning; declining returns to the list.
+- Install: shared `downloadAndInstallRelease(info, title)`
+  extracted from CheckUpdate — same MB/downloaded/remaining/
+  speed/ETA dialog, SHA256SUMS.txt verification when present,
+  staging + completeness gate, apply-update.bat swap
+  preserving `config/` and `proxifyre/`, relaunch. Update app
+  behavior unchanged.
+- Tests: test/mod20_harness.cpp 40/40 (list parse/order/
+  draft skip, marking, row format, asset+sums selection,
+  pagination Link parsing incl. evil-host rejection,
+  rate-limit/garbage/empty errors). GUI cross-compile +
+  Wine screenshot of the hyperlink. Real-Windows picker/
+  downgrade install confirmation pending.

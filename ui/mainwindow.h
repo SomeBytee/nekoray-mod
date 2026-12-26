@@ -30,6 +30,9 @@
 namespace NekoRay::sys {
     class CoreProcess;
 }
+namespace NekoRay::appupdate {
+    struct ReleaseInfo;
+}
 
 QT_BEGIN_NAMESPACE
 namespace Ui {
@@ -272,6 +275,14 @@ private:
     static void stop_core_daemon();
 
     void CheckUpdate();
+
+    // mod20: "Downgrade version" hyperlink under Update app —
+    // pick any GitHub release and install it (ui/app_update.cpp).
+    void DowngradeVersion();
+    // Shared verified download+install for a chosen release;
+    // caller confirmed and set the busy flag.
+    void downloadAndInstallRelease(const NekoRay::appupdate::ReleaseInfo &info,
+                                   const QString &dialogTitle);
 
     // mod15: Program menu "Install update from ZIP..." — same
     // staging/validation/apply machinery as CheckUpdate, from a

@@ -14,6 +14,12 @@
 #include <QApplication>
 #include <QCryptographicHash>
 #include <QDesktopServices>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QListWidget>
+#include <QVBoxLayout>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -224,256 +230,547 @@ void MainWindow::CheckUpdate() {
             return;
         }
 
-        // ---- download (checksum file first, then the ZIP) ----
-        const QString appDir = QApplication::applicationDirPath();
-        const QString updateDir = appDir + "/.update";
-        QDir().mkpath(updateDir);
-        const QString zipPath = updateDir + "/" + asset.name;
-        const QString partPath = zipPath + ".part";
+        downloadAndInstallRelease(info, tr("Update app"));
+    });
+}
 
-        auto *dlNam = MakeNam(this);
-        auto *dialog = new QProgressDialog(this);
-        dialog->setWindowTitle(tr("Update app"));
-        dialog->setRange(0, 100);
-        dialog->setMinimumDuration(0);
-        dialog->setWindowModality(Qt::ApplicationModal);
-        dialog->setAutoClose(false);
-        dialog->show();
+// mod20: shared download+install for a chosen GitHub release
+// (Update app's latest, or any version picked in Downgrade
+// version). Caller has already confirmed and set updateBusy;
+// this owns clearing it. Download dialog shows total MB /
+// downloaded / remaining / speed / ETA, SHA-256 is verified
+// against the release SHA256SUMS.txt when present, then the
+// staged bundle replaces the install preserving config/ and
+// proxifyre/ (robocopy without /PURGE) and relaunches.
+void MainWindow::downloadAndInstallRelease(const ReleaseInfo &info,
+                                           const QString &dialogTitle) {
+    auto finishBusy = [] { updateBusy = false; };
+    auto asset = SelectZipAsset(info);
+    if (asset.name.isEmpty()) {
+        finishBusy();
+        MessageBoxWarning(dialogTitle,
+                          tr("Release %1 has no windows64 ZIP asset yet "
+                             "(build may still be running). Try again "
+                             "in a few minutes.")
+                              .arg(info.tag));
+        return;
+    }
+    auto sumsAsset = SelectChecksumAsset(info);
+    // ---- download (checksum file first, then the ZIP) ----
+    const QString appDir = QApplication::applicationDirPath();
+    const QString updateDir = appDir + "/.update";
+    QDir().mkpath(updateDir);
+    const QString zipPath = updateDir + "/" + asset.name;
+    const QString partPath = zipPath + ".part";
 
-        struct DlState {
-            QString expectedSha;
-            std::atomic<bool> cancelled{false};
-            QNetworkReply *reply = nullptr;
-            QFile *file = nullptr;
-            // mod15: smoothed speed + label throttling (~4x/sec)
-            DownloadSpeedMeter meter;
-            QElapsedTimer timer;
-            qint64 lastLabelMs = -1000;
-            bool rangeKnown = true;
-        };
-        auto st = QSharedPointer<DlState>(new DlState);
+    auto *dlNam = MakeNam(this);
+    auto *dialog = new QProgressDialog(this);
+    dialog->setWindowTitle(dialogTitle);
+    dialog->setRange(0, 100);
+    dialog->setMinimumDuration(0);
+    dialog->setWindowModality(Qt::ApplicationModal);
+    dialog->setAutoClose(false);
+    dialog->show();
 
-        auto cleanup = [=](const QString &error) {
-            finishBusy();
-            dialog->close();
-            dialog->deleteLater();
-            dlNam->deleteLater();
-            if (st->file) {
-                st->file->close();
-                delete st->file;
-                st->file = nullptr;
-            }
-            QFile::remove(partPath);
-            if (!error.isEmpty()) {
-                show_log_impl(tr("[Update] %1").arg(error));
-                MessageBoxWarning(tr("Update app"), error);
-            }
-        };
+    struct DlState {
+        QString expectedSha;
+        std::atomic<bool> cancelled{false};
+        QNetworkReply *reply = nullptr;
+        QFile *file = nullptr;
+        // mod15: smoothed speed + label throttling (~4x/sec)
+        DownloadSpeedMeter meter;
+        QElapsedTimer timer;
+        qint64 lastLabelMs = -1000;
+        bool rangeKnown = true;
+    };
+    auto st = QSharedPointer<DlState>(new DlState);
 
-        connect(dialog, &QProgressDialog::canceled, this, [=] {
-            st->cancelled.store(true);
-            if (st->reply) st->reply->abort();
+    auto cleanup = [=](const QString &error) {
+        finishBusy();
+        dialog->close();
+        dialog->deleteLater();
+        dlNam->deleteLater();
+        if (st->file) {
+            st->file->close();
+            delete st->file;
+            st->file = nullptr;
+        }
+        QFile::remove(partPath);
+        if (!error.isEmpty()) {
+            show_log_impl(tr("[Update] %1").arg(error));
+            MessageBoxWarning(dialogTitle, error);
+        }
+    };
+
+    connect(dialog, &QProgressDialog::canceled, this, [=] {
+        st->cancelled.store(true);
+        if (st->reply) st->reply->abort();
+    });
+
+    auto startZipDownload = QSharedPointer<std::function<void()>>(
+        new std::function<void()>());
+    *startZipDownload = [=] {
+        st->timer.start();
+        dialog->setLabelText(tr("Downloading %1 ...\n%2")
+                                 .arg(asset.name,
+                                      FormatDownloadProgress(0, asset.size, 0)));
+        st->file = new QFile(partPath);
+        if (!st->file->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            cleanup(tr("Cannot write to %1").arg(partPath));
+            return;
+        }
+        auto *dl = dlNam->get(MakeRequest(QUrl(asset.downloadUrl)));
+        st->reply = dl;
+        connect(dl, &QNetworkReply::readyRead, this, [=] {
+            st->file->write(dl->readAll());
         });
-
-        auto startZipDownload = QSharedPointer<std::function<void()>>(
-            new std::function<void()>());
-        *startZipDownload = [=] {
-            st->timer.start();
-            dialog->setLabelText(tr("Downloading %1 ...\n%2")
-                                     .arg(asset.name,
-                                          FormatDownloadProgress(0, asset.size, 0)));
-            st->file = new QFile(partPath);
-            if (!st->file->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-                cleanup(tr("Cannot write to %1").arg(partPath));
+        connect(dl, &QNetworkReply::downloadProgress, this,
+                [=](qint64 received, qint64 total) {
+                    // mod15: total/downloaded/remaining MB,
+                    // smoothed speed and ETA; label + bar
+                    // updated at most ~4x/sec so the dialog
+                    // stays smooth instead of repainting per
+                    // network chunk.
+                    const qint64 knownTotal = total > 0 ? total : asset.size;
+                    st->meter.AddSample(received, st->timer.elapsed());
+                    const bool last = knownTotal > 0 && received >= knownTotal;
+                    if (!last && st->timer.elapsed() - st->lastLabelMs < 250) return;
+                    st->lastLabelMs = st->timer.elapsed();
+                    if (knownTotal > 0) {
+                        if (!st->rangeKnown) {
+                            dialog->setRange(0, 100);
+                            st->rangeKnown = true;
+                        }
+                        dialog->setValue((int) qMin<qint64>(100, received * 100 / knownTotal));
+                    } else if (st->rangeKnown) {
+                        dialog->setRange(0, 0); // indeterminate
+                        st->rangeKnown = false;
+                    }
+                    dialog->setLabelText(
+                        tr("Downloading %1 ...\n%2")
+                            .arg(asset.name,
+                                 FormatDownloadProgress(received, knownTotal,
+                                                        st->meter.SpeedBps())));
+                });
+        connect(dl, &QNetworkReply::finished, this, [=] {
+            st->file->write(dl->readAll());
+            st->file->close();
+            delete st->file;
+            st->file = nullptr;
+            st->reply = nullptr;
+            auto dlErr = dl->error();
+            auto dlErrStr = dl->errorString();
+            dl->deleteLater();
+            if (st->cancelled.load()) {
+                cleanup(tr("Download cancelled."));
                 return;
             }
-            auto *dl = dlNam->get(MakeRequest(QUrl(asset.downloadUrl)));
-            st->reply = dl;
-            connect(dl, &QNetworkReply::readyRead, this, [=] {
-                st->file->write(dl->readAll());
-            });
-            connect(dl, &QNetworkReply::downloadProgress, this,
-                    [=](qint64 received, qint64 total) {
-                        // mod15: total/downloaded/remaining MB,
-                        // smoothed speed and ETA; label + bar
-                        // updated at most ~4x/sec so the dialog
-                        // stays smooth instead of repainting per
-                        // network chunk.
-                        const qint64 knownTotal = total > 0 ? total : asset.size;
-                        st->meter.AddSample(received, st->timer.elapsed());
-                        const bool last = knownTotal > 0 && received >= knownTotal;
-                        if (!last && st->timer.elapsed() - st->lastLabelMs < 250) return;
-                        st->lastLabelMs = st->timer.elapsed();
-                        if (knownTotal > 0) {
-                            if (!st->rangeKnown) {
-                                dialog->setRange(0, 100);
-                                st->rangeKnown = true;
-                            }
-                            dialog->setValue((int) qMin<qint64>(100, received * 100 / knownTotal));
-                        } else if (st->rangeKnown) {
-                            dialog->setRange(0, 0); // indeterminate
-                            st->rangeKnown = false;
-                        }
-                        dialog->setLabelText(
-                            tr("Downloading %1 ...\n%2")
-                                .arg(asset.name,
-                                     FormatDownloadProgress(received, knownTotal,
-                                                            st->meter.SpeedBps())));
+            if (dlErr != QNetworkReply::NoError) {
+                cleanup(tr("Download failed: %1").arg(dlErrStr));
+                return;
+            }
+            QFile::remove(zipPath);
+            if (!QFile::rename(partPath, zipPath)) {
+                cleanup(tr("Cannot save downloaded file to %1").arg(zipPath));
+                return;
+            }
+            // mod15: SHA-256 verify + extraction on a worker
+            // thread (both used to freeze the GUI for seconds);
+            // validation/confirm/apply continue on the UI
+            // thread with the shared staged-update machinery.
+            const QString staging = updateDir + "/staging";
+            QPointer<QProgressDialog> dialogPtr(dialog);
+            runOnNewThread([=] {
+                QString shaActual;
+                bool shaOk = true;
+                if (!st->expectedSha.isEmpty()) {
+                    runOnUiThread([dialogPtr] {
+                        if (dialogPtr) dialogPtr->setLabelText(tr("Verifying SHA-256..."));
                     });
-            connect(dl, &QNetworkReply::finished, this, [=] {
-                st->file->write(dl->readAll());
-                st->file->close();
-                delete st->file;
-                st->file = nullptr;
-                st->reply = nullptr;
-                auto dlErr = dl->error();
-                auto dlErrStr = dl->errorString();
-                dl->deleteLater();
-                if (st->cancelled.load()) {
-                    cleanup(tr("Download cancelled."));
-                    return;
+                    shaActual = Sha256OfFile(zipPath);
+                    shaOk = shaActual.compare(st->expectedSha, Qt::CaseInsensitive) == 0;
                 }
-                if (dlErr != QNetworkReply::NoError) {
-                    cleanup(tr("Download failed: %1").arg(dlErrStr));
-                    return;
-                }
-                QFile::remove(zipPath);
-                if (!QFile::rename(partPath, zipPath)) {
-                    cleanup(tr("Cannot save downloaded file to %1").arg(zipPath));
-                    return;
-                }
-                // mod15: SHA-256 verify + extraction on a worker
-                // thread (both used to freeze the GUI for seconds);
-                // validation/confirm/apply continue on the UI
-                // thread with the shared staged-update machinery.
-                const QString staging = updateDir + "/staging";
-                QPointer<QProgressDialog> dialogPtr(dialog);
-                runOnNewThread([=] {
-                    QString shaActual;
-                    bool shaOk = true;
-                    if (!st->expectedSha.isEmpty()) {
-                        runOnUiThread([dialogPtr] {
-                            if (dialogPtr) dialogPtr->setLabelText(tr("Verifying SHA-256..."));
-                        });
-                        shaActual = Sha256OfFile(zipPath);
-                        shaOk = shaActual.compare(st->expectedSha, Qt::CaseInsensitive) == 0;
-                    }
-                    bool extracted = false;
-                    if (shaOk && !st->cancelled.load()) {
-                        runOnUiThread([dialogPtr] {
-                            if (dialogPtr) {
-                                dialogPtr->setRange(0, 0);
-                                dialogPtr->setLabelText(tr("Extracting..."));
-                            }
-                        });
-                        extracted = ExtractZipToStaging(zipPath, staging);
-                    }
-                    runOnUiThread([=] {
-                        if (st->cancelled.load()) {
-                            cleanup(tr("Download cancelled."));
-                            return;
+                bool extracted = false;
+                if (shaOk && !st->cancelled.load()) {
+                    runOnUiThread([dialogPtr] {
+                        if (dialogPtr) {
+                            dialogPtr->setRange(0, 0);
+                            dialogPtr->setLabelText(tr("Extracting..."));
                         }
-                        if (!shaOk) {
-                            QFile::remove(zipPath);
-                            cleanup(tr("SHA-256 mismatch, update aborted.\n"
-                                       "Expected: %1\nActual: %2")
-                                        .arg(st->expectedSha, shaActual));
-                            return;
-                        }
-                        if (!shaActual.isEmpty())
-                            show_log_impl(tr("[Update] SHA-256 verified: %1").arg(shaActual));
-                        const QString sourceDir = FindStagedSourceDir(staging);
-                        if (!extracted || sourceDir.isEmpty()) {
-                            cleanup(tr("Extraction failed. The downloaded ZIP is "
-                                       "kept at:\n%1\nExtract it manually over "
-                                       "this folder (keep your config folder).")
-                                        .arg(QDir::toNativeSeparators(zipPath)));
-                            QDesktopServices::openUrl(QUrl::fromLocalFile(updateDir));
-                            return;
-                        }
-                        // mod11 completeness gate BEFORE replacing
-                        // anything (engine files may be absent from
-                        // the ZIP: proxifyre/ folder or Download engine).
-                        auto missingBundle = EssentialMissingBundleFiles(sourceDir);
-                        if (!missingBundle.isEmpty()) {
-                            show_log_impl(tr("[Update] Incomplete bundle, missing: %1 "
-                                             "— update aborted, current version untouched.")
-                                              .arg(missingBundle.join(QStringLiteral(", "))));
-                            cleanup(tr("The downloaded update is incomplete — "
-                                       "missing file(s): %1.\n\nUpdate aborted; "
-                                       "your current version was not touched. "
-                                       "Wait for a complete release, or extract a "
-                                       "full release ZIP manually (keep your "
-                                       "config folder).")
-                                        .arg(missingBundle.join(QStringLiteral(", "))));
-                            return;
-                        }
-                        if (!AppDirWritable(appDir)) {
-                            cleanup(tr("The install folder is not writable:\n%1\n\n"
-                                       "Run Nekoray as administrator and retry, or "
-                                       "extract the downloaded ZIP manually over "
-                                       "this folder (keep your config folder):\n%2")
-                                        .arg(QDir::toNativeSeparators(appDir),
-                                             QDir::toNativeSeparators(zipPath)));
-                            QDesktopServices::openUrl(QUrl::fromLocalFile(updateDir));
-                            return;
-                        }
-                        auto answer = QMessageBox::question(
-                            this, tr("Update app"),
-                            tr("Update %1 is downloaded and verified.\n\n"
-                               "Nekoray will now close, replace its files "
-                               "(your config folder, profiles and settings are "
-                               "kept), and restart as %1.\n\nContinue?")
-                                .arg(info.tag));
-                        if (answer != QMessageBox::Yes) {
-                            cleanup("");
-                            show_log_impl(tr("[Update] Install postponed; ZIP kept at %1")
-                                              .arg(zipPath));
-                            return;
-                        }
-                        dialog->close();
-                        dialog->deleteLater();
-                        dlNam->deleteLater();
-                        finishBusy();
-                        QString applyError;
-                        if (!applyStagedUpdate(sourceDir, info.tag, &applyError))
-                            MessageBoxWarning(tr("Update app"), applyError);
                     });
+                    extracted = ExtractZipToStaging(zipPath, staging);
+                }
+                runOnUiThread([=] {
+                    if (st->cancelled.load()) {
+                        cleanup(tr("Download cancelled."));
+                        return;
+                    }
+                    if (!shaOk) {
+                        QFile::remove(zipPath);
+                        cleanup(tr("SHA-256 mismatch, update aborted.\n"
+                                   "Expected: %1\nActual: %2")
+                                    .arg(st->expectedSha, shaActual));
+                        return;
+                    }
+                    if (!shaActual.isEmpty())
+                        show_log_impl(tr("[Update] SHA-256 verified: %1").arg(shaActual));
+                    const QString sourceDir = FindStagedSourceDir(staging);
+                    if (!extracted || sourceDir.isEmpty()) {
+                        cleanup(tr("Extraction failed. The downloaded ZIP is "
+                                   "kept at:\n%1\nExtract it manually over "
+                                   "this folder (keep your config folder).")
+                                    .arg(QDir::toNativeSeparators(zipPath)));
+                        QDesktopServices::openUrl(QUrl::fromLocalFile(updateDir));
+                        return;
+                    }
+                    // mod11 completeness gate BEFORE replacing
+                    // anything (engine files may be absent from
+                    // the ZIP: proxifyre/ folder or Download engine).
+                    auto missingBundle = EssentialMissingBundleFiles(sourceDir);
+                    if (!missingBundle.isEmpty()) {
+                        show_log_impl(tr("[Update] Incomplete bundle, missing: %1 "
+                                         "— update aborted, current version untouched.")
+                                          .arg(missingBundle.join(QStringLiteral(", "))));
+                        cleanup(tr("The downloaded update is incomplete — "
+                                   "missing file(s): %1.\n\nUpdate aborted; "
+                                   "your current version was not touched. "
+                                   "Wait for a complete release, or extract a "
+                                   "full release ZIP manually (keep your "
+                                   "config folder).")
+                                    .arg(missingBundle.join(QStringLiteral(", "))));
+                        return;
+                    }
+                    if (!AppDirWritable(appDir)) {
+                        cleanup(tr("The install folder is not writable:\n%1\n\n"
+                                   "Run Nekoray as administrator and retry, or "
+                                   "extract the downloaded ZIP manually over "
+                                   "this folder (keep your config folder):\n%2")
+                                    .arg(QDir::toNativeSeparators(appDir),
+                                         QDir::toNativeSeparators(zipPath)));
+                        QDesktopServices::openUrl(QUrl::fromLocalFile(updateDir));
+                        return;
+                    }
+                    auto answer = QMessageBox::question(
+                        this, dialogTitle,
+                        tr("%1 is downloaded and verified.\n\n"
+                           "Nekoray will now close, replace its files "
+                           "(your config folder, profiles and settings are "
+                           "kept), and restart as %1.\n\nContinue?")
+                            .arg(info.tag));
+                    if (answer != QMessageBox::Yes) {
+                        cleanup("");
+                        show_log_impl(tr("[Update] Install postponed; ZIP kept at %1")
+                                          .arg(zipPath));
+                        return;
+                    }
+                    dialog->close();
+                    dialog->deleteLater();
+                    dlNam->deleteLater();
+                    finishBusy();
+                    QString applyError;
+                    if (!applyStagedUpdate(sourceDir, info.tag, &applyError))
+                        MessageBoxWarning(dialogTitle, applyError);
                 });
             });
-        };
+        });
+    };
 
-        if (!sumsAsset.name.isEmpty()) {
-            dialog->setLabelText(tr("Downloading SHA256SUMS.txt..."));
-            auto *sumsReply = dlNam->get(MakeRequest(QUrl(sumsAsset.downloadUrl)));
-            st->reply = sumsReply;
-            connect(sumsReply, &QNetworkReply::finished, this, [=] {
-                auto text = QString::fromUtf8(sumsReply->readAll());
-                auto sumsErr = sumsReply->error();
-                sumsReply->deleteLater();
-                st->reply = nullptr;
-                if (st->cancelled.load()) {
-                    cleanup(tr("Download cancelled."));
+    if (!sumsAsset.name.isEmpty()) {
+        dialog->setLabelText(tr("Downloading SHA256SUMS.txt..."));
+        auto *sumsReply = dlNam->get(MakeRequest(QUrl(sumsAsset.downloadUrl)));
+        st->reply = sumsReply;
+        connect(sumsReply, &QNetworkReply::finished, this, [=] {
+            auto text = QString::fromUtf8(sumsReply->readAll());
+            auto sumsErr = sumsReply->error();
+            sumsReply->deleteLater();
+            st->reply = nullptr;
+            if (st->cancelled.load()) {
+                cleanup(tr("Download cancelled."));
+                return;
+            }
+            if (sumsErr == QNetworkReply::NoError) {
+                st->expectedSha = Sha256FromSums(text, asset.name);
+                if (st->expectedSha.isEmpty()) {
+                    show_log_impl(tr("[Update] %1 not listed in "
+                                     "SHA256SUMS.txt; continuing "
+                                     "without checksum")
+                                      .arg(asset.name));
+                }
+            } else {
+                show_log_impl(tr("[Update] SHA256SUMS.txt download "
+                                 "failed; continuing without checksum"));
+            }
+            (*startZipDownload)();
+        });
+    } else {
+        (*startZipDownload)();
+    }
+}
+
+
+// mod20: "Downgrade version" hyperlink under Update app. Lists
+// every release in the repo (paginated), newest first, marking
+// the current version, mod18 PERFECT BUILD and BUG mod10-16;
+// the picked version (older or newer) downloads and installs
+// through the same verified path as Update app.
+void MainWindow::DowngradeVersion() {
+    if (updateBusy) {
+        show_log_impl(tr("[Update] Already checking/downloading..."));
+        return;
+    }
+    updateBusy = true;
+    const QString title = tr("Downgrade version");
+    show_log_impl(tr("[Update] Loading available versions..."));
+
+    auto *nam = MakeNam(this);
+    auto *dialog = new QProgressDialog(this);
+    dialog->setWindowTitle(title);
+    dialog->setLabelText(tr("Loading available versions from GitHub..."));
+    dialog->setRange(0, 0);
+    dialog->setMinimumDuration(0);
+    dialog->setWindowModality(Qt::ApplicationModal);
+    dialog->setAutoClose(false);
+    dialog->show();
+
+    struct ListState {
+        QVector<ReleaseInfo> releases;
+        QNetworkReply *reply = nullptr;
+        bool cancelled = false;
+        bool done = false;
+    };
+    auto st = QSharedPointer<ListState>(new ListState);
+
+    auto cleanupFetch = [=] {
+        dialog->close();
+        dialog->deleteLater();
+        nam->deleteLater();
+    };
+    connect(dialog, &QProgressDialog::canceled, this, [=] {
+        st->cancelled = true;
+        if (st->reply) st->reply->abort();
+    });
+
+    auto showPicker = QSharedPointer<std::function<void()>>(new std::function<void()>());
+    *showPicker = [=] {
+        cleanupFetch();
+        if (st->releases.isEmpty()) {
+            updateBusy = false;
+            MessageBoxWarning(title, tr("No releases were found in the repository."));
+            return;
+        }
+        const QString current = NKR_VERSION;
+        QDialog picker(this);
+        picker.setWindowTitle(title);
+        picker.resize(580, 480);
+        auto *layout = new QVBoxLayout(&picker);
+        auto *head = new QLabel(
+            tr("You have %1. Pick any version below to download and "
+               "install it instead (older or newer). Your config "
+               "folder, profiles and settings are kept.")
+                .arg(current),
+            &picker);
+        head->setWordWrap(true);
+        layout->addWidget(head);
+        auto *list = new QListWidget(&picker);
+        for (int i = 0; i < st->releases.size(); i++) {
+            const auto &info = st->releases[i];
+            auto *item = new QListWidgetItem(FormatReleaseRow(info, current), list);
+            item->setData(Qt::UserRole, i);
+            if (SelectZipAsset(info).name.isEmpty()) {
+                item->setFlags(item->flags() & ~Qt::ItemIsEnabled & ~Qt::ItemIsSelectable);
+            }
+            if (IsCurrentVersion(info.tag, current) || IsPerfectBuild(info.tag)) {
+                auto f = item->font();
+                f.setBold(true);
+                item->setFont(f);
+            }
+            if (IsBugVersion(info.tag)) {
+                item->setForeground(QColor(0xc0, 0x39, 0x2b));
+            }
+        }
+        layout->addWidget(list, 1);
+        auto *detail = new QLabel(&picker);
+        detail->setWordWrap(true);
+        layout->addWidget(detail);
+        auto *buttons = new QDialogButtonBox(&picker);
+        auto *btnInstall = buttons->addButton(tr("Download && install"),
+                                              QDialogButtonBox::AcceptRole);
+        auto *btnPage = buttons->addButton(tr("Open release page"),
+                                           QDialogButtonBox::ActionRole);
+        buttons->addButton(QDialogButtonBox::Cancel);
+        layout->addWidget(buttons);
+        auto selectedInfo = [=]() -> const ReleaseInfo * {
+            auto *item = list->currentItem();
+            if (item == nullptr) return nullptr;
+            const int idx = item->data(Qt::UserRole).toInt();
+            if (idx < 0 || idx >= st->releases.size()) return nullptr;
+            return &st->releases[idx];
+        };
+        auto refreshDetail = [=] {
+            const auto *info = selectedInfo();
+            btnInstall->setEnabled(info != nullptr &&
+                                   !SelectZipAsset(*info).name.isEmpty());
+            btnPage->setEnabled(info != nullptr);
+            if (info == nullptr) {
+                detail->setText(tr("Select a version."));
+                return;
+            }
+            QString text;
+            if (IsCurrentVersion(info->tag, current))
+                text += tr("This is your current version.\n");
+            if (IsPerfectBuild(info->tag))
+                text += tr("Marked PERFECT BUILD.\n");
+            if (IsBugVersion(info->tag))
+                text += tr("BUG version: Split connection is broken in "
+                           "mod10-mod15 and mod16 is flagged by Windows "
+                           "Defender. Downloading it is not recommended.\n");
+            QString notes = info->body.trimmed();
+            if (notes.length() > 600) notes = notes.left(600) + "\n...";
+            if (!notes.isEmpty()) text += notes;
+            detail->setText(text.trimmed());
+        };
+        connect(list, &QListWidget::currentItemChanged, &picker,
+                [=](QListWidgetItem *, QListWidgetItem *) { refreshDetail(); });
+        connect(list, &QListWidget::itemDoubleClicked, &picker,
+                [&picker](QListWidgetItem *item) {
+                    if (item != nullptr && (item->flags() & Qt::ItemIsEnabled))
+                        picker.accept();
+                });
+        connect(btnInstall, &QPushButton::clicked, &picker, &QDialog::accept);
+        connect(buttons, &QDialogButtonBox::rejected, &picker, &QDialog::reject);
+        connect(btnPage, &QPushButton::clicked, &picker, [=] {
+            const auto *info = selectedInfo();
+            QDesktopServices::openUrl(QUrl(info != nullptr && !info->htmlUrl.isEmpty()
+                                               ? info->htmlUrl
+                                               : RepoReleasesUrl()));
+        });
+        // Preselect the perfect build when it is not current,
+        // else the newest release.
+        int preselect = 0;
+        for (int i = 0; i < st->releases.size(); i++) {
+            if (IsPerfectBuild(st->releases[i].tag) &&
+                !IsCurrentVersion(st->releases[i].tag, current)) {
+                preselect = i;
+                break;
+            }
+        }
+        list->setCurrentRow(preselect);
+        refreshDetail();
+
+        while (true) {
+            if (picker.exec() != QDialog::Accepted) {
+                updateBusy = false;
+                show_log_impl(tr("[Update] Downgrade cancelled; nothing changed."));
+                return;
+            }
+            const auto *infoPtr = selectedInfo();
+            if (infoPtr == nullptr) continue;
+            const ReleaseInfo info = *infoPtr;
+            auto asset = SelectZipAsset(info);
+            if (asset.name.isEmpty()) continue;
+            QString direction;
+            const int cmp = CompareVersions(info.tag, current);
+            if (cmp < 0)
+                direction = tr("Downgrade from %1 to %2?").arg(current, info.tag);
+            else if (cmp > 0)
+                direction = tr("Install %1 (newer than your %2)?").arg(info.tag, current);
+            else
+                direction = tr("%1 is already your current version. "
+                               "Download and reinstall it anyway?")
+                                .arg(info.tag);
+            QString warn;
+            if (IsBugVersion(info.tag))
+                warn = tr("\n\nWARNING: %1 is a BUG version (broken Split "
+                          "connection / Defender-flagged). Install it only "
+                          "if you know why.")
+                           .arg(info.tag);
+            auto answer = QMessageBox::question(
+                this, title,
+                tr("%1\n\nDownload: %2 (%3 MB)%4%5\n\nNekoray will close, "
+                   "replace its files (config folder, profiles and "
+                   "settings kept), and restart as %6.")
+                    .arg(direction, asset.name)
+                    .arg(asset.size / 1048576.0, 0, 'f', 1)
+                    .arg(SelectChecksumAsset(info).name.isEmpty()
+                             ? tr("\n(no SHA256SUMS.txt in this release)")
+                             : tr("\nSHA-256 will be verified."))
+                    .arg(warn, info.tag));
+            if (answer != QMessageBox::Yes) continue; // back to the list
+            show_log_impl(tr("[Update] Installing chosen version %1 (current %2)")
+                              .arg(info.tag, current));
+            downloadAndInstallRelease(info, title); // owns updateBusy
+            return;
+        }
+    };
+
+    auto fetchPage = QSharedPointer<std::function<void(const QString &)>>(
+        new std::function<void(const QString &)>());
+    *fetchPage = [=](const QString &url) {
+        auto *reply = nam->get(MakeRequest(QUrl(url)));
+        st->reply = reply;
+        auto *timeout = new QTimer(reply);
+        timeout->setSingleShot(true);
+        connect(timeout, &QTimer::timeout, reply, &QNetworkReply::abort);
+        timeout->start(30000);
+        connect(reply, &QNetworkReply::finished, this, [=] {
+            auto data = reply->readAll();
+            auto err = reply->error();
+            auto errStr = reply->errorString();
+            const QString link = QString::fromLatin1(reply->rawHeader("Link"));
+            reply->deleteLater();
+            st->reply = nullptr;
+            if (st->done) return;
+            if (st->cancelled) {
+                st->done = true;
+                cleanupFetch();
+                updateBusy = false;
+                show_log_impl(tr("[Update] Loading versions cancelled."));
+                return;
+            }
+            QString parseError;
+            auto page = ParseReleaseListJson(data, &parseError);
+            if ((err != QNetworkReply::NoError && data.isEmpty()) ||
+                (!parseError.isEmpty() && page.isEmpty())) {
+                const QString why = !parseError.isEmpty() ? parseError : errStr;
+                if (st->releases.isEmpty()) {
+                    st->done = true;
+                    cleanupFetch();
+                    updateBusy = false;
+                    show_log_impl(tr("[Update] Loading versions failed: %1").arg(why));
+                    MessageBoxWarning(
+                        title,
+                        tr("Could not load the version list:\n%1\n\n"
+                           "If GitHub is unreachable directly, start a "
+                           "profile and enable \"Use proxy for "
+                           "subscription update\" in Basic Settings, "
+                           "then try again.")
+                            .arg(why));
                     return;
                 }
-                if (sumsErr == QNetworkReply::NoError) {
-                    st->expectedSha = Sha256FromSums(text, asset.name);
-                    if (st->expectedSha.isEmpty()) {
-                        show_log_impl(tr("[Update] %1 not listed in "
-                                         "SHA256SUMS.txt; continuing "
-                                         "without checksum")
-                                          .arg(asset.name));
-                    }
-                } else {
-                    show_log_impl(tr("[Update] SHA256SUMS.txt download "
-                                     "failed; continuing without checksum"));
-                }
-                (*startZipDownload)();
-            });
-        } else {
-            (*startZipDownload)();
-        }
-    });
+                // Partial list is still useful.
+                show_log_impl(tr("[Update] Loading more versions failed (%1); "
+                                 "showing %2 loaded.")
+                                  .arg(why)
+                                  .arg(st->releases.size()));
+                st->done = true;
+                (*showPicker)();
+                return;
+            }
+            st->releases += page;
+            dialog->setLabelText(tr("Loading available versions from GitHub... "
+                                    "(%1 loaded)")
+                                     .arg(st->releases.size()));
+            const QString next = NextPageUrl(link);
+            if (!next.isEmpty() && !page.isEmpty()) {
+                (*fetchPage)(next);
+                return;
+            }
+            st->done = true;
+            show_log_impl(tr("[Update] %1 versions available.").arg(st->releases.size()));
+            (*showPicker)();
+        });
+    };
+    (*fetchPage)(RepoApiReleasesUrl(1));
 }
 
 // mod15: shared final step for both update paths (GitHub download

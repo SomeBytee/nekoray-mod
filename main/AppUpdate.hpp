@@ -29,6 +29,14 @@ namespace NekoRay::appupdate {
         static const QString url = "https://github.com/SomeBytee/nekoray-mod/releases";
         return url;
     }
+    // mod20: all releases, newest first (GitHub default order).
+    // 100/page is the API maximum; the GUI follows the Link
+    // header's rel="next" until exhausted.
+    inline QString RepoApiReleasesUrl(int page = 1) {
+        return QStringLiteral("https://api.github.com/repos/SomeBytee/"
+                              "nekoray-mod/releases?per_page=100&page=%1")
+            .arg(qMax(1, page));
+    }
 
     // "2.28-mod8" -> [2,28,8]; "v2.28-mod10" -> [2,28,10];
     // plain "2.28" -> [2,28] (older than any 2.28-modN).
@@ -76,20 +84,16 @@ namespace NekoRay::appupdate {
         QString name;
         QString body;
         QString htmlUrl;
+        QString publishedAt; // ISO 8601 UTC, may be empty
+        bool draft = false;
+        bool prerelease = false;
         QVector<ReleaseAsset> assets;
         bool ok = false;
         QString error;
     };
 
-    inline ReleaseInfo ParseReleaseJson(const QByteArray &data) {
+    inline ReleaseInfo ParseReleaseObject(const QJsonObject &obj) {
         ReleaseInfo info;
-        QJsonParseError err;
-        auto doc = QJsonDocument::fromJson(data, &err);
-        if (err.error != QJsonParseError::NoError || !doc.isObject()) {
-            info.error = "Invalid response from GitHub: " + err.errorString();
-            return info;
-        }
-        auto obj = doc.object();
         if (obj.contains("message") && !obj.contains("tag_name")) {
             // e.g. rate limit: {"message":"API rate limit exceeded ..."}
             info.error = "GitHub: " + obj["message"].toString();
@@ -99,6 +103,11 @@ namespace NekoRay::appupdate {
         info.name = obj["name"].toString();
         info.body = obj["body"].toString();
         info.htmlUrl = obj["html_url"].toString();
+        info.publishedAt = obj["published_at"].toString().trimmed();
+        if (info.publishedAt.isEmpty())
+            info.publishedAt = obj["created_at"].toString().trimmed();
+        info.draft = obj["draft"].toBool();
+        info.prerelease = obj["prerelease"].toBool();
         for (const auto &v: obj["assets"].toArray()) {
             auto a = v.toObject();
             ReleaseAsset asset;
@@ -115,6 +124,84 @@ namespace NekoRay::appupdate {
         }
         info.ok = true;
         return info;
+    }
+
+    inline ReleaseInfo ParseReleaseJson(const QByteArray &data) {
+        QJsonParseError err;
+        auto doc = QJsonDocument::fromJson(data, &err);
+        if (err.error != QJsonParseError::NoError || !doc.isObject()) {
+            ReleaseInfo info;
+            info.error = "Invalid response from GitHub: " + err.errorString();
+            return info;
+        }
+        return ParseReleaseObject(doc.object());
+    }
+
+    // mod20: parse one page of GET /releases (a JSON array).
+    // Drafts and entries without a tag are skipped; order is
+    // preserved (GitHub returns newest first). On failure the
+    // result is empty and *errorOut (if given) says why — this
+    // covers the rate-limit object shape too.
+    inline QVector<ReleaseInfo> ParseReleaseListJson(const QByteArray &data,
+                                                     QString *errorOut = nullptr) {
+        QVector<ReleaseInfo> out;
+        QJsonParseError err;
+        auto doc = QJsonDocument::fromJson(data, &err);
+        if (err.error != QJsonParseError::NoError) {
+            if (errorOut) *errorOut = "Invalid response from GitHub: " + err.errorString();
+            return out;
+        }
+        if (doc.isObject()) { // e.g. {"message":"API rate limit ..."}
+            auto info = ParseReleaseObject(doc.object());
+            if (errorOut)
+                *errorOut = info.error.isEmpty()
+                                ? QStringLiteral("Unexpected response from GitHub")
+                                : info.error;
+            return out;
+        }
+        if (!doc.isArray()) {
+            if (errorOut) *errorOut = "Unexpected response from GitHub";
+            return out;
+        }
+        for (const auto &v: doc.array()) {
+            if (!v.isObject()) continue;
+            auto info = ParseReleaseObject(v.toObject());
+            if (!info.ok || info.draft) continue;
+            out += info;
+        }
+        return out;
+    }
+
+    // mod20: extract rel="next" URL from a GitHub Link header,
+    // "" when there is no next page. Only allowed GitHub URLs
+    // are ever returned.
+    inline QString NextPageUrl(const QString &linkHeader) {
+        for (const auto &part: linkHeader.split(',')) {
+            auto m = QRegularExpression(QStringLiteral("<([^>]+)>\\s*;\\s*rel=\"next\""))
+                         .match(part.trimmed());
+            if (m.hasMatch() && IsAllowedUpdateUrl(QUrl(m.captured(1))))
+                return m.captured(1);
+        }
+        return QString();
+    }
+
+    // mod20: known-bad / known-good markers for the version
+    // picker. mod10-mod15 Split (WinDivert) never worked on
+    // Windows; mod16's exe is Defender-flagged. mod18 is the
+    // marked PERFECT BUILD.
+    inline int ModNumberOf(const QString &tag) {
+        auto m = QRegularExpression(QStringLiteral("-mod(\\d+)"),
+                                    QRegularExpression::CaseInsensitiveOption)
+                     .match(tag);
+        return m.hasMatch() ? m.captured(1).toInt() : -1;
+    }
+    inline bool IsBugVersion(const QString &tag) {
+        const int n = ModNumberOf(tag);
+        return n >= 10 && n <= 16;
+    }
+    inline bool IsPerfectBuild(const QString &tag) { return ModNumberOf(tag) == 18; }
+    inline bool IsCurrentVersion(const QString &tag, const QString &current) {
+        return CompareVersions(tag, current) == 0;
     }
 
     // Prefer the exact bundle name for the tag, then any
@@ -198,6 +285,34 @@ namespace NekoRay::appupdate {
 
     inline QString FormatMb(qint64 bytes) {
         return QString::number(BytesToMb(bytes), 'f', 1);
+    }
+
+    // mod20: one picker row, e.g.
+    // "2.28-mod18  ⭐ PERFECT BUILD — 2026-12-26 — 120.7 MB"
+    // "2.28-mod16  ⚠ BUG — do not download/test — ... "
+    // "2.28-mod20  (current version) — ..."
+    // Date is the ISO date part of publishedAt when present.
+    inline QString FormatReleaseRow(const ReleaseInfo &info, const QString &current) {
+        QString row = info.tag;
+        if (IsCurrentVersion(info.tag, current))
+            row += QStringLiteral("  (current version)");
+        if (IsPerfectBuild(info.tag))
+            row += QStringLiteral("  \u2b50 PERFECT BUILD");
+        if (IsBugVersion(info.tag))
+            row += QStringLiteral("  \u26a0 BUG \u2014 do not download/test");
+        if (info.prerelease)
+            row += QStringLiteral("  (pre-release)");
+        const QString date = info.publishedAt.left(10);
+        if (QRegularExpression(QStringLiteral("^\\d{4}-\\d{2}-\\d{2}$"))
+                .match(date)
+                .hasMatch())
+            row += QStringLiteral(" \u2014 ") + date;
+        const auto zip = SelectZipAsset(info);
+        if (!zip.name.isEmpty() && zip.size > 0)
+            row += QStringLiteral(" \u2014 %1 MB").arg(FormatMb(zip.size));
+        else
+            row += QStringLiteral(" \u2014 (no ZIP asset)");
+        return row;
     }
 
     inline QString FormatEta(qint64 seconds) {

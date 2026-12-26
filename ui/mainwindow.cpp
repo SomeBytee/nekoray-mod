@@ -156,6 +156,15 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWi
     ui->toolButton_update->setToolTip(
         tr("Check for a new Nekoray version on GitHub and update"));
     connect(ui->toolButton_update, &QToolButton::clicked, this, [=] { CheckUpdate(); });
+    // mod20: small "Downgrade version" hyperlink exactly below
+    // Update app; opens the all-releases picker.
+    ui->label_downgrade->setText(
+        QStringLiteral("<a href=\"downgrade\">%1</a>").arg(tr("Downgrade version")));
+    ui->label_downgrade->setToolTip(
+        tr("Download and install any released version from GitHub"));
+    ui->label_downgrade->setOpenExternalLinks(false);
+    connect(ui->label_downgrade, &QLabel::linkActivated, this,
+            [=](const QString &) { DowngradeVersion(); });
 
     // Setup log UI
     ui->splitter->restoreState(DecodeB64IfValid(NekoRay::dataStore->splitter_state));
@@ -2096,6 +2105,15 @@ void MainWindow::fixTopBarButtonSizes() {
         b->setMinimumWidth(qMax(b->iconSize().width(), fm.horizontalAdvance(b->text())) + 28);
         b->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Minimum);
         b->updateGeometry();
+    }
+    if (ui->label_downgrade != nullptr) {
+        // mod20: small hyperlink under Update app; reserve its
+        // full text height/width so themes never clip it.
+        auto fm = ui->label_downgrade->fontMetrics();
+        ui->label_downgrade->setMinimumHeight(fm.height() + 4);
+        ui->label_downgrade->setMinimumWidth(
+            fm.horizontalAdvance(tr("Downgrade version")) + 8);
+        ui->label_downgrade->updateGeometry();
     }
     if (updateSubButton != nullptr) {
         updateSubButton->setMinimumHeight(updateSubButton->fontMetrics().height() + 20);

@@ -139,7 +139,12 @@
        </widget>
       </item>
       <item>
-       <widget class="QToolButton" name="toolButton_update">
+       <layout class="QVBoxLayout" name="verticalLayout_update">
+        <property name="spacing">
+         <number>0</number>
+        </property>
+        <item>
+         <widget class="QToolButton" name="toolButton_update">
         <property name="text">
          <string>Update app</string>
         </property>
@@ -159,7 +164,25 @@
         <property name="toolButtonStyle">
          <enum>Qt::ToolButtonTextUnderIcon</enum>
         </property>
-       </widget>
+         </widget>
+        </item>
+        <item>
+         <widget class="QLabel" name="label_downgrade">
+          <property name="font">
+           <font>
+            <pointsize>8</pointsize>
+            <underline>true</underline>
+           </font>
+          </property>
+          <property name="text">
+           <string>&lt;a href="downgrade"&gt;Downgrade version&lt;/a&gt;</string>
+          </property>
+          <property name="alignment">
+           <set>Qt::AlignCenter</set>
+          </property>
+         </widget>
+        </item>
+       </layout>
       </item>
       <item>
        <layout class="QVBoxLayout" name="verticalLayout_4">

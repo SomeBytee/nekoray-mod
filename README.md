@@ -1,10 +1,10 @@
-# Nekoray 2.28-mod19 — Windows x64 (portable)
+# Nekoray 2.28-mod20 — Windows x64 (portable)
 
 > **⭐ PERFECT BUILD (2026-12-26): mod18 is marked the perfect
 > build for now** — Split connection (ProxiFyre) + System Proxy
-> conflict fixed and confirmed. mod19 builds on it with the
-> per-app Proxy-style option below; mod18 remains the marked
-> perfect build until mod19 is confirmed on Windows.
+> conflict fixed and confirmed. mod19/mod20 build on it;
+> mod18 remains the marked perfect build until a newer build
+> is confirmed on Windows.
 
 Our modded build of Nekoray 2.28, kept exactly as the original
 looks and works, with modern protocol support and UI/routing
@@ -12,10 +12,24 @@ improvements added on top. Existing profiles and saved settings
 are preserved. Unsigned exe; SmartScreen may warn.
 
 **Download:** see the [Releases](../../releases) page for the
-Windows ZIP (`nekoray-2.28-mod19-windows64.zip`, tag `2.28-mod19`).
+Windows ZIP (`nekoray-2.28-mod20-windows64.zip`, tag `2.28-mod20`).
 Extract fresh and copy your old `config` folder over. Verify the
 ZIP against the release's `SHA256SUMS.txt` (the CI-built ZIP hash
 is published there; it differs from any locally built copy).
+
+New in mod20:
+- **Downgrade version**: small hyperlink exactly below the
+  **Update app** button. Click it to list **all releases** from
+  the GitHub repo (version, date, size; current version
+  marked, mod18 marked ⭐ PERFECT BUILD, BUG mod10–mod16
+  warned in red) and pick any of them — older or newer. The
+  chosen ZIP downloads with the same total/downloaded/
+  remaining MB + speed/ETA dialog as Update app, SHA-256 is
+  verified against the release SHA256SUMS.txt when present,
+  then it replaces the current version preserving `config/`
+  and `proxifyre/` and relaunches. Picking the current
+  version or a BUG version asks for explicit confirmation.
+  No network / API errors are reported, nothing is changed.
 
 New in mod19:
 - Per-app Split protocol choice: each app/folder row in Split
