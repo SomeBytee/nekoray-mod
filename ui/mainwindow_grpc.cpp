@@ -418,25 +418,28 @@ void MainWindow::stop_core_daemon() {
 #endif
 }
 
-void MainWindow::neko_start(int _id) {
+bool MainWindow::neko_start(int _id) {
     auto ents = get_now_selected();
     auto ent = (_id < 0 && !ents.isEmpty()) ? ents.first() : NekoRay::profileManager->GetProfile(_id);
-    if (ent == nullptr) return;
+    if (ent == nullptr) return false;
 
     if (select_mode) {
         emit profile_selected(ent->id);
         select_mode = false;
         refresh_status();
-        return;
+        return true;
     }
 
     auto group = NekoRay::profileManager->GetGroup(ent->gid);
-    if (group == nullptr || group->archive) return;
+    if (group == nullptr || group->archive) return false;
 
+    // Config is built BEFORE the old profile is stopped, so a
+    // build failure leaves the previous profile running
+    // (mod21 VPN-toggle rollback relies on this).
     auto result = NekoRay::BuildConfig(ent, false, false);
     if (!result->error.isEmpty()) {
         MessageBoxWarning("BuildConfig return error", result->error);
-        return;
+        return false;
     }
 
     if (NekoRay::dataStore->started_id >= 0) neko_stop();
@@ -455,7 +458,7 @@ void MainWindow::neko_start(int _id) {
     QString error = defaultClient->Start(&rpcOK, req);
     if (rpcOK && !error.isEmpty()) {
         MessageBoxWarning("LoadConfig return error", error);
-        return;
+        return false;
     }
     //
     NekoRay::traffic::trafficLooper->proxy = result->outboundStat.get();
@@ -473,6 +476,7 @@ void MainWindow::neko_start(int _id) {
     running = ent;
     refresh_status();
     refresh_proxy_list(ent->id);
+    return true;
 }
 
 void MainWindow::neko_stop(bool crash) {

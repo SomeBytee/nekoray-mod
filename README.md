@@ -1,8 +1,8 @@
-# Nekoray 2.28-mod20 — Windows x64 (portable)
+# Nekoray 2.28-mod21 — Windows x64 (portable)
 
 > **⭐ PERFECT BUILD (2026-12-26): mod18 is marked the perfect
 > build for now** — Split connection (ProxiFyre) + System Proxy
-> conflict fixed and confirmed. mod19/mod20 build on it;
+> conflict fixed and confirmed. mod19-mod21 build on it;
 > mod18 remains the marked perfect build until a newer build
 > is confirmed on Windows.
 
@@ -12,10 +12,25 @@ improvements added on top. Existing profiles and saved settings
 are preserved. Unsigned exe; SmartScreen may warn.
 
 **Download:** see the [Releases](../../releases) page for the
-Windows ZIP (`nekoray-2.28-mod20-windows64.zip`, tag `2.28-mod20`).
+Windows ZIP (`nekoray-2.28-mod21-windows64.zip`, tag `2.28-mod21`).
 Extract fresh and copy your old `config` folder over. Verify the
 ZIP against the release's `SHA256SUMS.txt` (the CI-built ZIP hash
 is published there; it differs from any locally built copy).
+
+New in mod21:
+- **VPN Mode toggle while a profile is running just works.**
+  External-core profiles (Hysteria2, WireGuard/AmneziaWG,
+  DNSTT, Slipstream, OpenVPN, SSH, Xray, Naive) no longer
+  refuse with "Current server is incompatible with VPN.
+  Please stop the server first..." — toggling VPN Mode on or
+  off automatically restarts the current profile in the new
+  mode (loopback mapping inbound in VPN mode; Hysteria2 port
+  hopping and DNSTT DoH/DoT stay direct with the TUN sidecar
+  bypassing the external-core process). No config switching
+  dance. System Proxy and Split connection state are kept,
+  remember-profile/VPN state is saved only on success, and a
+  failed restart/sidecar rolls back to the previous mode
+  with the profile running again (see the [VPN] log lines).
 
 New in mod20:
 - **Downgrade version**: small hyperlink exactly below the

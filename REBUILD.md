@@ -1088,3 +1088,43 @@ Recv/Send signatures — no other defects found.
   rate-limit/garbage/empty errors). GUI cross-compile +
   Wine screenshot of the hyperlink. Real-Windows picker/
   downgrade install confirmation pending.
+
+## 27. mod21: VPN toggle auto-restarts running profile
+
+- Bug: Hysteria2 (and every direct-external profile,
+  NeedExternal stat 2) running without VPN set
+  need_keep_vpn_off; neko_set_spmode_vpn(true) refused with
+  "Current server is incompatible with VPN. Please stop the
+  server first, enable VPN mode, and then restart."
+- Fix (main/VpnToggle.hpp plan, ui/mainwindow.cpp
+  neko_set_spmode_vpn): enable = set spmode_vpn, restart
+  current profile (config rebuilt: stat 1 mapping inbound,
+  external core connects to loopback, main core forwards
+  direct to server), then StartVPNProcess sidecar. Disable =
+  StopVPNProcess, clear flag, restart profile direct.
+  Internal TUN (sing-box): flag + restart adds/drops TUN
+  inbound. No profile running: sidecar/flag only, as before.
+  Same-state: noop. Exit path passes restartProfile=false.
+- Direct-stays-direct cases (Hysteria2 hopPort, DNSTT
+  DoH/DoT, stat 2 even in VPN mode): WriteVPNSingBoxConfig
+  injects a process_name direct rule for all bundled
+  external cores (hysteria2/wgcore/dnstt-client/
+  slipstream-client/ovpncore/sshcore/xray/naive + .exe
+  forms), after the Split chain rules, also for user
+  vpn/sing-box-vpn.json overrides. Their server connection
+  bypasses TUN instead of looping through main SOCKS.
+- Rollback: neko_start now returns bool and builds config
+  before stopping the old profile (build failure = old
+  profile untouched, only flag restored). Restart/sidecar
+  failure restores flag, sidecar (disable path) and restarts
+  profile in previous mode; remember_spmode saved only on
+  success. [VPN] log lines state each step/rollback.
+  System Proxy untouched (ports unchanged); Split chain
+  rules regenerate in main + sidecar configs.
+- Tests: test/mod21_harness.cpp 36/36 (plan state machine
+  enable/disable x running/not x sidecar/internal TUN +
+  rollback orders, bypass names, NeedExternal switching
+  Hysteria2/WG/SSH/Slipstream/OpenVPN/DNSTT, sidecar config
+  bypass injection + Split precedence). GUI cross-compile,
+  release guard. Real-Windows Hysteria2 VPN toggle
+  confirmation pending.

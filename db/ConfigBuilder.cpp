@@ -4,6 +4,7 @@
 #include "fmt/Preset.hpp"
 #include "main/QJS.hpp"
 #include "main/SplitExclusion.hpp"
+#include "main/VpnToggle.hpp"
 
 #include <QApplication>
 #include <QFile>
@@ -1336,7 +1337,22 @@ namespace NekoRay {
             cidr_rule = "," + QJsonObject2QString(rule, false);
         }
 
-        // TODO bypass ext core process path?
+        // mod21: bypass external-core processes in the TUN
+        // sidecar, same as the main cores in the template.
+        // Direct-external profiles that stay direct in VPN
+        // mode (Hysteria2 port hopping, DNSTT DoH/DoT) would
+        // otherwise loop TUN -> sidecar -> main SOCKS ->
+        // external core. Injected here (not only in the
+        // bundled template) so user vpn/sing-box-vpn.json
+        // overrides get it too. Split chain rules above keep
+        // precedence; loopback mapping traffic never enters
+        // the TUN, so chain profiles are unaffected.
+        {
+            QJsonArray names;
+            for (const auto &n: vpntoggle::ExternalCoreProcessNames()) names << n;
+            QJsonObject rule{{"outbound", "direct"}, {"process_name", names}};
+            process_name_rule += "," + QJsonObject2QString(rule, false);
+        }
 
         // auth
         QString socks_user_pass;

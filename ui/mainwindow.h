@@ -56,13 +56,13 @@ public:
 
     void refresh_status(const QString &traffic_update = "");
 
-    void neko_start(int _id = -1);
+    bool neko_start(int _id = -1); // mod21: false = build/load failed
 
     void neko_stop(bool crash = false);
 
     void neko_set_spmode_system_proxy(bool enable, bool save = true);
 
-    void neko_set_spmode_vpn(bool enable, bool save = true);
+    void neko_set_spmode_vpn(bool enable, bool save = true, bool restartProfile = true); // mod21: exit path passes restartProfile=false
 
     void show_log_impl(const QString &log);
 

@@ -10,6 +10,7 @@
 #include "main/ProfileTools.hpp"
 #include "main/MsServices.hpp"
 #include "main/TabMenu.hpp"
+#include "main/VpnToggle.hpp"
 
 #include "ui/ThemeManager.hpp"
 #include "ui/Icon.hpp"
@@ -830,7 +831,7 @@ void MainWindow::on_menu_exit_triggered() {
         NekoRay::ms::Restore(&err);
     }
     neko_set_spmode_system_proxy(false, false);
-    neko_set_spmode_vpn(false, false);
+    neko_set_spmode_vpn(false, false, false); // exiting: do not restart profile
     if (NekoRay::dataStore->spmode_vpn) return;
     RegisterHotkey(true);
     //
@@ -915,58 +916,122 @@ void MainWindow::neko_set_spmode_system_proxy(bool enable, bool save) {
     refresh_status();
 }
 
-void MainWindow::neko_set_spmode_vpn(bool enable, bool save) {
-    if (enable != NekoRay::dataStore->spmode_vpn) {
-        if (enable) {
-            if (IS_NEKO_BOX_INTERNAL_TUN) {
-                bool requestPermission = false;
+void MainWindow::neko_set_spmode_vpn(bool enable, bool save, bool restartProfileAllowed) {
+    // mod21: toggling VPN Mode while a profile is running
+    // restarts that profile automatically in the new mode.
+    // External-core profiles (Hysteria2/WG/AWG/DNSTT/
+    // Slipstream/OpenVPN/SSH/Xray/...) used to be refused
+    // here ("Current server is incompatible with VPN...")
+    // because they were started direct (NeedExternal stat 2).
+    // Rebuilding their config with spmode_vpn set switches
+    // them to the loopback mapping inbound (stat 1), and the
+    // TUN sidecar config bypasses external-core processes
+    // for the cases that stay direct (Hysteria2 port hopping,
+    // DNSTT DoH/DoT) -- see main/VpnToggle.hpp for the plan
+    // and rollback order. System Proxy and Split connection
+    // state are untouched: ports do not change, and the
+    // rebuilt main config / sidecar config carry the Split
+    // chain rules again.
+    const bool wasEnabled = NekoRay::dataStore->spmode_vpn;
+    const int runningId = NekoRay::dataStore->started_id;
+    const bool profileRunning = restartProfileAllowed && runningId >= 0 && !running.isNull();
+    const auto plan = NekoRay::vpntoggle::MakePlan(enable, wasEnabled, profileRunning,
+                                                   IS_NEKO_BOX_INTERNAL_TUN);
+    if (plan.noop) {
+        refresh_status();
+        return;
+    }
+
+    if (enable && IS_NEKO_BOX_INTERNAL_TUN) {
+        bool requestPermission = false;
 #ifdef Q_OS_WIN
-                if (!Windows_IsInAdmin()) {
-                    requestPermission = true;
-                }
+        if (!Windows_IsInAdmin()) {
+            requestPermission = true;
+        }
 #else
-                requestPermission = !NekoRay::isAdmin();
+        requestPermission = !NekoRay::isAdmin();
 #endif
-                if (requestPermission) {
-                    auto n = QMessageBox::warning(GetMessageBoxParent(), software_name, tr("Please run NekoBox as admin"), QMessageBox::Yes | QMessageBox::No);
-                    if (n == QMessageBox::Yes) {
-                        this->exit_reason = 3;
-                        on_menu_exit_triggered();
-                    }
-                    neko_set_spmode_FAILED
-                }
-            } else {
-                if (NekoRay::dataStore->need_keep_vpn_off) {
-                    MessageBoxWarning(software_name, tr("Current server is incompatible with VPN. Please stop the server first, enable VPN mode, and then restart."));
-                    neko_set_spmode_FAILED
-                }
-                if (!StartVPNProcess()) {
-                    neko_set_spmode_FAILED
+        if (requestPermission) {
+            auto n = QMessageBox::warning(GetMessageBoxParent(), software_name, tr("Please run NekoBox as admin"), QMessageBox::Yes | QMessageBox::No);
+            if (n == QMessageBox::Yes) {
+                this->exit_reason = 3;
+                on_menu_exit_triggered();
+            }
+            neko_set_spmode_FAILED
+        }
+    }
+
+    bool profileRestarted = false;
+    auto restartProfile = [&]() -> bool {
+        if (!profileRunning) return true;
+        show_log_impl(tr("[VPN] Restarting current profile for VPN mode %1...")
+                          .arg(enable ? tr("on") : tr("off")));
+        // neko_start builds the new config before stopping the
+        // old profile, so a build failure keeps it running.
+        profileRestarted = neko_start(runningId) &&
+                           NekoRay::dataStore->started_id == runningId;
+        return profileRestarted;
+    };
+    auto rollback = [&](const QList<NekoRay::vpntoggle::Step> &steps, const QString &why) {
+        show_log_impl(tr("[VPN] %1 Rolling back to VPN mode %2.")
+                          .arg(why, wasEnabled ? tr("on") : tr("off")));
+        for (auto step: steps) {
+            using Step = NekoRay::vpntoggle::Step;
+            if (step == Step::RollbackFlag) {
+                NekoRay::dataStore->spmode_vpn = wasEnabled;
+            } else if (step == Step::RollbackSidecar) {
+                if (wasEnabled) StartVPNProcess();
+            } else if (step == Step::RollbackRestart) {
+                // Restart in the old mode only if the toggle
+                // actually replaced/stopped the profile. A
+                // build failure leaves the old profile running
+                // with the old config: nothing to undo.
+                if (profileRunning &&
+                    (profileRestarted ||
+                     NekoRay::dataStore->started_id != runningId)) {
+                    neko_start(runningId);
                 }
             }
-        } else {
-            if (IS_NEKO_BOX_INTERNAL_TUN) {
-                // current core is sing-box
-            } else {
-                if (!StopVPNProcess()) {
-                    neko_set_spmode_FAILED
+        }
+        refresh_status();
+    };
+
+    using Step = NekoRay::vpntoggle::Step;
+    for (auto step: plan.steps) {
+        if (step == Step::SetVpnFlag) {
+            NekoRay::dataStore->spmode_vpn = enable;
+        } else if (step == Step::RestartProfile) {
+            if (!restartProfile()) {
+                rollback(plan.onRestartFail,
+                         tr("Profile restart for VPN mode failed."));
+                return;
+            }
+        } else if (step == Step::StartSidecar) {
+            if (!StartVPNProcess()) {
+                rollback(plan.onSidecarFail,
+                         tr("VPN (TUN) process failed to start."));
+                return;
+            }
+        } else if (step == Step::StopSidecar) {
+            if (!StopVPNProcess()) {
+                // Nothing changed yet; keep VPN on.
+                show_log_impl(tr("[VPN] VPN (TUN) process could not be stopped; VPN mode stays on."));
+                refresh_status();
+                return;
+            }
+        } else if (step == Step::SaveRemember) {
+            if (save) {
+                NekoRay::dataStore->remember_spmode.removeAll("vpn");
+                if (enable && NekoRay::dataStore->remember_enable) {
+                    NekoRay::dataStore->remember_spmode.append("vpn");
                 }
+                NekoRay::dataStore->Save();
             }
         }
     }
 
-    if (save) {
-        NekoRay::dataStore->remember_spmode.removeAll("vpn");
-        if (enable && NekoRay::dataStore->remember_enable) {
-            NekoRay::dataStore->remember_spmode.append("vpn");
-        }
-        NekoRay::dataStore->Save();
-    }
-
-    NekoRay::dataStore->spmode_vpn = enable;
+    show_log_impl(enable ? tr("[VPN] VPN mode on.") : tr("[VPN] VPN mode off."));
     refresh_status();
-
-    if (NekoRay::dataStore->started_id >= 0) neko_start(NekoRay::dataStore->started_id);
 }
 
 // mod6: the Update subscription button must always reflect the
