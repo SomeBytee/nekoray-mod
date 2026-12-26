@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/netip"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -269,8 +270,15 @@ type relay struct {
 	udpConns  []*net.UDPConn
 	mu        sync.Mutex
 	assocs    map[relayKey]*udpAssoc
-	done      chan struct{}
-	closeOnce sync.Once
+	// decisive-logging counters (mod13): prove relay reached / socks ok
+	tcpAccepts atomic.Int64
+	socksOK    atomic.Int64
+	socksFail  atomic.Int64
+	udpAssocOK atomic.Int64
+	udpReplies atomic.Int64
+	tcpFirstRx atomic.Int64
+	done       chan struct{}
+	closeOnce  sync.Once
 }
 
 func startRelay(cfg *config, flows *flowTable, logf func(string, ...any)) (*relay, error) {
@@ -353,6 +361,15 @@ func (r *relay) close() {
 	})
 }
 
+// resetConn closes with RST (linger 0) so a failed SOCKS connect
+// fails the app's connect() fast instead of hanging it.
+func resetConn(c net.Conn) {
+	if tc, ok := c.(*net.TCPConn); ok {
+		tc.SetLinger(0)
+	}
+	c.Close()
+}
+
 func (r *relay) acceptLoop(ln net.Listener) {
 	for {
 		c, err := ln.Accept()
@@ -379,13 +396,25 @@ func (r *relay) handleTCP(c net.Conn) {
 		time.Sleep(25 * time.Millisecond)
 	}
 	if e == nil {
-		r.logf("relay tcp: no flow for peer port %d, closing", peer.Port)
+		r.logf("relay tcp: no flow for peer port %d, closing (RST)", peer.Port)
+		resetConn(c)
 		return
 	}
-	up, err := r.socks.dialTCP(e.origDst, e.key.dstPort, 15*time.Second)
+	nAccept := r.tcpAccepts.Add(1)
+	dst := e.relayDst
+	if !dst.IsValid() {
+		dst = e.origDst
+	}
+	up, err := r.socks.dialTCP(dst, e.key.dstPort, 8*time.Second)
 	if err != nil {
-		r.logf("relay tcp: socks connect %s:%d failed: %v", e.origDst, e.key.dstPort, err)
+		r.socksFail.Add(1)
+		r.logf("relay tcp: socks connect %s:%d failed: %v (RST to app, fail fast)", dst, e.key.dstPort, err)
+		resetConn(c)
 		return
+	}
+	r.socksOK.Add(1)
+	if nAccept <= 20 || nAccept%50 == 0 {
+		r.logf("relay tcp: accepted app port %d, socks connect %s:%d OK (#%d)", peer.Port, dst, e.key.dstPort, nAccept)
 	}
 	defer up.Close()
 	done := make(chan struct{}, 2)
@@ -397,7 +426,27 @@ func (r *relay) handleTCP(c net.Conn) {
 		done <- struct{}{}
 	}
 	go pump(up, c)
-	go pump(c, up)
+	go func() {
+		buf := make([]byte, 32*1024)
+		for {
+			n, err := up.Read(buf)
+			if n > 0 {
+				if r.tcpFirstRx.Add(1) <= 20 {
+					r.logf("relay tcp: first reply bytes from %s:%d to app port %d (%d bytes)", dst, e.key.dstPort, peer.Port, n)
+				}
+				if _, werr := c.Write(buf[:n]); werr != nil {
+					break
+				}
+			}
+			if err != nil {
+				break
+			}
+		}
+		if tc, ok := c.(*net.TCPConn); ok {
+			tc.CloseWrite()
+		}
+		done <- struct{}{}
+	}()
 	<-done
 	// Give the other direction a short grace, then tear down.
 	select {
@@ -425,7 +474,11 @@ func (r *relay) udpLoop(uc *net.UDPConn) {
 			r.logf("relay udp: socks associate failed: %v", err)
 			continue
 		}
-		if _, err := assoc.udp.WriteToUDP(socksUDPEncode(e.origDst, e.key.dstPort, payload), assoc.relayDst); err != nil {
+		dst := e.relayDst
+		if !dst.IsValid() {
+			dst = e.origDst
+		}
+		if _, err := assoc.udp.WriteToUDP(socksUDPEncode(dst, e.key.dstPort, payload), assoc.relayDst); err != nil {
 			r.logf("relay udp: write to socks relay failed: %v", err)
 		}
 	}
@@ -442,6 +495,9 @@ func (r *relay) getAssoc(rk relayKey, replyConn *net.UDPConn, peer *net.UDPAddr)
 	a, err := r.socks.dialUDPAssoc(10 * time.Second)
 	if err != nil {
 		return nil, err
+	}
+	if n := r.udpAssocOK.Add(1); n <= 20 || n%50 == 0 {
+		r.logf("relay udp: socks associate OK (#%d) relay=%s", n, a.relayDst)
 	}
 	r.mu.Lock()
 	if old := r.assocs[rk]; old != nil {
@@ -471,6 +527,9 @@ func (r *relay) assocReplyLoop(rk relayKey, a *udpAssoc, replyConn *net.UDPConn,
 		r.mu.Unlock()
 		// Reply from relay port to app port; packet layer reflects
 		// the source back to the original destination.
+		if n := r.udpReplies.Add(1); n <= 20 || n%100 == 0 {
+			r.logf("relay udp: reply #%d to app port %d (%d bytes)", n, peer.Port, len(payload))
+		}
 		replyConn.WriteToUDP(payload, peer)
 	}
 }

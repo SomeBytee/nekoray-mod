@@ -1151,10 +1151,10 @@ namespace NekoRay::sub {
                 if (match != nullptr) dataStore->appmode_profile_name = match->bean->name;
                 dataStore->Save();
                 MW_show_log(match != nullptr
-                                ? QObject::tr("[Subscription] App Mode config rematched to new entry #%1.")
+                                ? QObject::tr("[Subscription] Split connection config rematched to new entry #%1.")
                                       .arg(match->id)
-                                : QObject::tr("[Subscription] App Mode config is no longer in the "
-                                              "panel; pick another in App selection."));
+                                : QObject::tr("[Subscription] Split connection config is no longer in the "
+                                              "panel; pick another in Split connection."));
             }
 
             // Restart the running profile's fresh copy, if still present.

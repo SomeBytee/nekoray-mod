@@ -51,6 +51,110 @@ void MainWindow::setup_grpc() {
 
 inline bool speedtesting = false;
 
+#ifndef NKR_NO_GRPC
+// mod13: one profile's URL/full/TCP test, shared by the group test
+// and the Split connection panel HTTP ping. Runs on a worker thread.
+// The config is built for-test and handed to the core's Test RPC,
+// which runs it ephemerally: the running main profile is never
+// stopped, switched or reconfigured, and a running Split connection
+// (separate private core instance) is untouched. External cores
+// (WireGuard/AmneziaWG/DNSTT/Slipstream/OpenVPN/SSH/...) are started
+// just for the test and killed after, with the mod8 cold-start
+// policy: wait for the external SOCKS port, longer timeout, retries
+// while the external process stays alive.
+struct ProfileTestOutcome {
+    bool rpcOK = false;
+    int ms = 0;
+    QString error;
+    QString fullReport;
+};
+
+inline ProfileTestOutcome RunProfileTest(
+    const QSharedPointer<NekoRay::ProxyEntity> &profile, int mode,
+    const QStringList &full_test_flags) {
+    ProfileTestOutcome outcome;
+    libcore::TestReq req;
+    req.set_mode((libcore::TestMode) mode);
+    req.set_timeout(3000);
+    req.set_url(NekoRay::dataStore->test_url.toStdString());
+
+    std::list<std::pair<NekoRay::fmt::ExternalBuildResult,
+                        QSharedPointer<NekoRay::sys::ExternalProcess>>>
+        exts;
+    QString testType = profile->type; // mod8, may upgrade for chains
+
+    if (mode == libcore::TestMode::UrlTest || mode == libcore::FullTest) {
+        auto c = NekoRay::BuildConfig(profile, true, false);
+        if (!c->error.isEmpty()) {
+            outcome.rpcOK = true;
+            outcome.error = c->error;
+            return outcome;
+        }
+        for (const auto &ext: c->exts) {
+            if (NekoRay::testpolicy::IsSlowColdStartProgram(ext.first.program)) {
+                testType = "wireguard"; // slow cold-start class
+            }
+        }
+        req.set_timeout(NekoRay::testpolicy::UrlTestTimeoutMs(testType, !c->exts.empty()));
+        if (!c->exts.empty()) {
+            exts = c->exts;
+            for (const auto &ext: exts) {
+                ext.second->Start();
+            }
+            // wait until each external SOCKS port accepts (max ~5 s),
+            // instead of fixed 500 ms
+            for (const auto &ext: exts) {
+                if (ext.first.socks_port <= 0) continue;
+                QElapsedTimer waitTimer;
+                waitTimer.start();
+                while (waitTimer.elapsed() < 5000) {
+                    QTcpSocket probe;
+                    probe.connectToHost("127.0.0.1", (quint16) ext.first.socks_port);
+                    if (probe.waitForConnected(200)) {
+                        probe.disconnectFromHost();
+                        break;
+                    }
+                    QThread::msleep(100);
+                }
+            }
+        }
+        auto config = new libcore::LoadConfigReq;
+        config->set_core_config(QJsonObject2QString(c->coreConfig, true).toStdString());
+        req.set_allocated_config(config);
+        req.set_in_address(profile->bean->serverAddress.toStdString());
+
+        req.set_full_latency(full_test_flags.contains("1"));
+        req.set_full_speed(full_test_flags.contains("2"));
+        req.set_full_in_out(full_test_flags.contains("3"));
+        req.set_full_udp_latency(full_test_flags.contains("4"));
+    } else if (mode == libcore::TcpPing) {
+        req.set_address(profile->bean->DisplayAddress().toStdString());
+    }
+
+    bool rpcOK = false;
+    // mod8: retry URL tests for external profiles; the first attempt
+    // triggers the WireGuard/AmneziaWG handshake (5 s retransmit
+    // timer) + in-tunnel DNS, a later attempt measures the
+    // established tunnel.
+    int attempts = mode == libcore::TestMode::UrlTest
+                       ? NekoRay::testpolicy::UrlTestAttempts(testType, !exts.empty())
+                       : 1;
+    auto result = defaultClient->Test(&rpcOK, req);
+    for (int attempt = 2; attempt <= attempts && rpcOK && !result.error().empty(); attempt++) {
+        QThread::msleep(700);
+        result = defaultClient->Test(&rpcOK, req);
+    }
+    for (const auto &ext: exts) {
+        ext.second->Kill();
+    }
+    outcome.rpcOK = rpcOK;
+    outcome.ms = (int) result.ms();
+    outcome.error = QString::fromStdString(result.error());
+    outcome.fullReport = result.full_report().c_str();
+    return outcome;
+}
+#endif
+
 void MainWindow::speedtest_current_group(int mode) {
     auto profiles = get_selected_or_group();
     if (profiles.isEmpty()) return;
@@ -97,102 +201,20 @@ void MainWindow::speedtest_current_group(int mode) {
                     auto profile = profiles_test.takeFirst();
                     lock_write.unlock();
 
-                    //
-                    libcore::TestReq req;
-                    req.set_mode((libcore::TestMode) mode);
-                    req.set_timeout(3000);
-                    req.set_url(NekoRay::dataStore->test_url.toStdString());
+                    auto outcome = RunProfileTest(profile, mode, full_test_flags);
+                    if (!outcome.rpcOK) return;
 
-                    //
-                    std::list<std::pair<NekoRay::fmt::ExternalBuildResult, QSharedPointer<NekoRay::sys::ExternalProcess>>> exts;
-                    QString testType = profile->type; // mod8, may upgrade for chains
-
-                    if (mode == libcore::TestMode::UrlTest || mode == libcore::FullTest) {
-                        auto c = NekoRay::BuildConfig(profile, true, false);
-                        // mod8: cold-start external types (WireGuard/
-                        // AmneziaWG/DNSTT/Slipstream/OpenVPN) establish
-                        // their tunnel on first packet; a single 3 s
-                        // test from cold always failed for them while
-                        // the running profile tested fine. Wait for the
-                        // external SOCKS port, use a longer timeout,
-                        // and retry (below) while the external process
-                        // stays alive so the handshake carries over.
-                        for (const auto &ext: c->exts) {
-                            if (NekoRay::testpolicy::IsSlowColdStartProgram(ext.first.program)) {
-                                testType = "wireguard"; // slow cold-start class
-                            }
-                        }
-                        req.set_timeout(NekoRay::testpolicy::UrlTestTimeoutMs(
-                            testType, !c->exts.empty()));
-                        if (!c->exts.empty()) {
-                            exts = c->exts;
-                            for (const auto &ext: exts) {
-                                ext.second->Start();
-                            }
-                            // wait until each external SOCKS port
-                            // accepts (max ~5 s), instead of fixed 500 ms
-                            for (const auto &ext: exts) {
-                                if (ext.first.socks_port <= 0) continue;
-                                QElapsedTimer waitTimer;
-                                waitTimer.start();
-                                while (waitTimer.elapsed() < 5000) {
-                                    QTcpSocket probe;
-                                    probe.connectToHost("127.0.0.1",
-                                                        (quint16) ext.first.socks_port);
-                                    if (probe.waitForConnected(200)) {
-                                        probe.disconnectFromHost();
-                                        break;
-                                    }
-                                    QThread::msleep(100);
-                                }
-                            }
-                        }
-                        //
-                        auto config = new libcore::LoadConfigReq;
-                        config->set_core_config(QJsonObject2QString(c->coreConfig, true).toStdString());
-                        req.set_allocated_config(config);
-                        req.set_in_address(profile->bean->serverAddress.toStdString());
-
-                        req.set_full_latency(full_test_flags.contains("1"));
-                        req.set_full_speed(full_test_flags.contains("2"));
-                        req.set_full_in_out(full_test_flags.contains("3"));
-                        req.set_full_udp_latency(full_test_flags.contains("4"));
-                    } else if (mode == libcore::TcpPing) {
-                        req.set_address(profile->bean->DisplayAddress().toStdString());
-                    }
-
-                    bool rpcOK = false;
-                    // mod8: retry URL tests for external profiles; the
-                    // first attempt triggers the WireGuard/AmneziaWG
-                    // handshake (5 s retransmit timer) + in-tunnel DNS,
-                    // a later attempt measures the established tunnel.
-                    int attempts = mode == libcore::TestMode::UrlTest
-                                       ? NekoRay::testpolicy::UrlTestAttempts(
-                                             testType, !exts.empty())
-                                       : 1;
-                    auto result = defaultClient->Test(&rpcOK, req);
-                    for (int attempt = 2; attempt <= attempts && rpcOK &&
-                                          !result.error().empty();
-                         attempt++) {
-                        QThread::msleep(700);
-                        result = defaultClient->Test(&rpcOK, req);
-                    }
-                    for (const auto &ext: exts) {
-                        ext.second->Kill();
-                    }
-                    if (!rpcOK) return;
-
-                    if (result.error().empty()) {
-                        profile->latency = result.ms();
+                    if (outcome.error.isEmpty()) {
+                        profile->latency = outcome.ms;
                         if (profile->latency == 0) profile->latency = 1; // nekoray use 0 to represents not tested
                     } else {
                         profile->latency = -1;
                     }
-                    profile->full_test_report = result.full_report().c_str(); // higher priority
+                    profile->full_test_report = outcome.fullReport; // higher priority
                     profile->Save();
 
-                    if (!result.error().empty()) {
-                        MW_show_log(tr("[%1] test error: %2").arg(profile->bean->DisplayTypeAndName(), result.error().c_str()));
+                    if (!outcome.error.isEmpty()) {
+                        MW_show_log(tr("[%1] test error: %2").arg(profile->bean->DisplayTypeAndName(), outcome.error));
                     }
 
 
@@ -241,6 +263,146 @@ void MainWindow::speedtest_current() {
             }
         });
     });
+#endif
+}
+
+// mod13: HTTP ping for the Split connection config picker, so the
+// user can see which config works before starting. Reuses the same
+// URL-test machinery as the per-profile/group test (RunProfileTest:
+// for-test config + core Test RPC + mod8 external warmup/retries),
+// which never stops or switches the running main profile and never
+// touches a running Split connection's private instance. Two cases
+// avoid even a temporary second instance of a live tunnel (a second
+// WireGuard/OpenVPN/... session with the same keys could disturb
+// the live one):
+//  - selected config is the one Split connection is running:
+//    measure through its private SOCKS inbound instead;
+//  - selected config is the running main profile: core Test with
+//    no config, i.e. against the live outbound (speedtest_current).
+// Result is persisted like a normal URL test (latency field).
+// Caller is on the UI thread; done() is called back on the UI
+// thread unless *cancel was set, in which case the result is
+// dropped (not persisted) and done() is not called.
+void MainWindow::httpPingProfile(int profileId,
+                                 const QSharedPointer<std::atomic<bool>> &cancel,
+                                 const std::function<void(bool, int, const QString &)> &done) {
+    auto ent = NekoRay::profileManager->GetProfile(profileId);
+    if (ent == nullptr) {
+        done(false, 0, tr("selected config no longer exists"));
+        return;
+    }
+    if (speedtesting) {
+        done(false, 0, tr("another test is already running; try again in a moment"));
+        return;
+    }
+    if (appModeStarting) {
+        // The private instance is coming up; a temporary second
+        // instance of the same config could disturb it.
+        done(false, 0, tr("Split connection is starting; ping again once it is running"));
+        return;
+    }
+    speedtesting = true;
+
+    auto complete = [this, ent, cancel, done](bool ok, int ms, const QString &error) {
+        runOnUiThread([this, ent, cancel, done, ok, ms, error] {
+            speedtesting = false;
+            if (cancel != nullptr && cancel->load()) return; // dropped
+            if (ok) {
+                ent->latency = ms > 0 ? ms : 1; // 0 means "not tested"
+                show_log_impl(tr("[Split connection] HTTP ping %1: %2 ms")
+                                  .arg(ent->bean->DisplayTypeAndName())
+                                  .arg(ent->latency));
+            } else {
+                ent->latency = -1;
+                show_log_impl(tr("[Split connection] HTTP ping %1 failed: %2")
+                                  .arg(ent->bean->DisplayTypeAndName(), error));
+            }
+            ent->Save();
+            refresh_proxy_list(ent->id);
+            done(ok, ok ? ent->latency : 0, error);
+        });
+    };
+
+    if (appModeRunning && profileId == appModeProfileId && appModeSocksPort > 0) {
+        // Live Split tunnel: plain HTTP request through its private
+        // SOCKS inbound. Async on the UI thread, abortable on cancel.
+        auto *nam = new QNetworkAccessManager(this);
+        nam->setProxy(QNetworkProxy(QNetworkProxy::Socks5Proxy, "127.0.0.1",
+                                    (quint16) appModeSocksPort));
+        QNetworkRequest req(QUrl(NekoRay::dataStore->test_url));
+        req.setHeader(QNetworkRequest::UserAgentHeader, "Nekoray HTTP ping");
+        req.setRawHeader("Cache-Control", "no-store");
+        req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                         QNetworkRequest::NoLessSafeRedirectPolicy);
+        auto timer = QSharedPointer<QElapsedTimer>(new QElapsedTimer());
+        timer->start();
+        auto *reply = nam->get(req);
+        auto timedOut = QSharedPointer<bool>(new bool(false));
+        auto *timeout = new QTimer(reply);
+        timeout->setSingleShot(true);
+        connect(timeout, &QTimer::timeout, reply, [reply, timedOut] {
+            *timedOut = true;
+            reply->abort();
+        });
+        timeout->start(qMax(6000, NekoRay::testpolicy::UrlTestTimeoutMs(ent->type, false)));
+        auto *cancelPoll = new QTimer(reply);
+        connect(cancelPoll, &QTimer::timeout, reply, [reply, cancel] {
+            if (cancel != nullptr && cancel->load()) reply->abort();
+        });
+        cancelPoll->start(200);
+        connect(reply, &QNetworkReply::finished, this,
+                [nam, reply, timer, timedOut, complete] {
+                    auto elapsed = (int) timer->elapsed();
+                    auto err = reply->error();
+                    auto errStr = reply->errorString();
+                    auto status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute)
+                                      .toInt();
+                    reply->readAll();
+                    reply->deleteLater();
+                    nam->deleteLater();
+                    if (*timedOut) {
+                        complete(false, 0, tr("timed out"));
+                    } else if (err != QNetworkReply::NoError) {
+                        complete(false, 0, errStr);
+                    } else if (status >= 400) {
+                        complete(false, 0, tr("HTTP %1").arg(status));
+                    } else {
+                        complete(true, elapsed, QString());
+                    }
+                });
+        return;
+    }
+
+#ifndef NKR_NO_GRPC
+    bool isMainRunning = profileId == NekoRay::dataStore->started_id;
+    runOnNewThread([ent, isMainRunning, complete] {
+        if (isMainRunning) {
+            libcore::TestReq req;
+            req.set_mode(libcore::UrlTest);
+            req.set_timeout(NekoRay::testpolicy::UrlTestTimeoutMs(ent->type, false));
+            req.set_url(NekoRay::dataStore->test_url.toStdString());
+            bool rpcOK = false;
+            auto result = defaultClient->Test(&rpcOK, req);
+            if (!rpcOK) {
+                complete(false, 0, QObject::tr("core did not answer the test request"));
+            } else if (!result.error().empty()) {
+                complete(false, 0, QString::fromStdString(result.error()));
+            } else {
+                complete(true, (int) result.ms(), QString());
+            }
+            return;
+        }
+        auto outcome = RunProfileTest(ent, libcore::TestMode::UrlTest, {});
+        if (!outcome.rpcOK) {
+            complete(false, 0, QObject::tr("core did not answer the test request"));
+        } else if (!outcome.error.isEmpty()) {
+            complete(false, 0, outcome.error);
+        } else {
+            complete(true, outcome.ms, QString());
+        }
+    });
+#else
+    complete(false, 0, tr("HTTP ping needs the core connection"));
 #endif
 }
 

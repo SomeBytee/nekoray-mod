@@ -185,7 +185,7 @@ namespace NekoRay::appmode {
     // these files self-heals. Pinned SHA-256 of the embedded bytes:
     inline QString EmbeddedAppModeSha256(const QString &name) {
         if (name == QStringLiteral("appcore.exe"))
-            return QStringLiteral("ad0afedf01af5e582b9271e54bf4ef6ddfe8129eba1d6ed64542c100f2e6c602");
+            return QStringLiteral("f4beda8a7e45ef8908384d340b882c1af9ed087d61a4a9424eb18ac51ee3183a");
         if (name == QStringLiteral("WinDivert.dll"))
             return QStringLiteral("c1e060ee19444a259b2162f8af0f3fe8c4428a1c6f694dce20de194ac8d7d9a2");
         if (name == QStringLiteral("WinDivert64.sys"))
@@ -205,6 +205,14 @@ namespace NekoRay::appmode {
     // *errorOut (if given) and returns what was extracted so far.
     inline QStringList EnsureAppModeFiles(const QString &dir, QString *errorOut = nullptr) {
         QStringList extracted;
+#ifdef NKR_NO_EMBEDDED_ENGINE
+        // Standalone-engine build: files must already sit beside
+        // nekoray.exe; MissingAppModeFiles reports any absent.
+        if (errorOut && !MissingAppModeFiles(dir).isEmpty())
+            *errorOut = QStringLiteral("standalone build: appcore.exe + WinDivert.dll + "
+                                       "WinDivert64.sys must sit next to nekoray.exe");
+        return extracted;
+#endif
         for (const auto &name: EmbeddedAppModeFiles()) {
             const QString target = dir + "/" + name;
             if (QFile::exists(target)) {
@@ -245,7 +253,7 @@ namespace NekoRay::appmode {
             if (!QFile::rename(tmp, target)) {
                 QFile::remove(tmp);
                 if (errorOut)
-                    *errorOut = QStringLiteral("cannot replace %1 (stop App Mode first, "
+                    *errorOut = QStringLiteral("cannot replace %1 (stop Split connection first, "
                                                "or run Nekoray as administrator)").arg(target);
                 return extracted;
             }

@@ -3,6 +3,7 @@ package main
 import (
 	"net/netip"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -44,7 +45,8 @@ type flowEntry struct {
 	key      flowKey
 	origSrc  netip.Addr
 	origDst  netip.Addr
-	expires  time.Time // zero = no idle expiry (established TCP)
+	relayDst netip.Addr // effective SOCKS dest (DNS rewrite); reply spoof uses origDst
+	expires  time.Time  // zero = no idle expiry (established TCP)
 	lastSeen time.Time
 }
 
@@ -117,6 +119,8 @@ type processor struct {
 	// internalPort reports local ports owned by appcore itself (SOCKS
 	// UDP association sockets); replies to them must not be reflected.
 	internalPort func(proto uint8, port uint16) bool
+	redirects    atomic.Int64
+	dnsLogged    sync.Map // orig resolver string -> bool, log rewrite once each
 	now          func() time.Time
 	logf         func(format string, args ...any)
 }
@@ -218,7 +222,13 @@ func (pr *processor) process(p []byte, outbound, loopback bool) pktResult {
 		return res
 	}
 	// Redirect: register flow, checking relay-key collision.
-	e := &flowEntry{key: key, origSrc: in.src.Unmap(), origDst: in.dst.Unmap(), lastSeen: now}
+	relayDst, dnsRewritten := dnsRelayDst(in.dst, in.dstPort)
+	e := &flowEntry{key: key, origSrc: in.src.Unmap(), origDst: in.dst.Unmap(), relayDst: relayDst, lastSeen: now}
+	if dnsRewritten && pr.logf != nil {
+		if _, seen := pr.dnsLogged.LoadOrStore(in.dst.String(), true); !seen {
+			pr.logf("dns rewrite: resolver %s unreachable via tunnel, using %s:53 (replies spoofed from %s)", in.dst, relayDst, in.dst)
+		}
+	}
 	if in.proto == protoUDP {
 		e.expires = now.Add(pr.flows.udpIdle)
 	} else {
@@ -247,6 +257,7 @@ func (pr *processor) process(p []byte, outbound, loopback bool) pktResult {
 	pr.flows.byRelay[rk] = e
 	delete(pr.flows.direct, key)
 	pr.flows.mu.Unlock()
+	pr.redirects.Add(1)
 	if pr.logf != nil {
 		pr.logf("redirect %s %s:%d -> %s:%d via socks (pid %d)", protoName(in.proto),
 			in.src, in.srcPort, in.dst, in.dstPort, pid)

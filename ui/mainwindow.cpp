@@ -20,6 +20,7 @@
 #include "ui/dialog_manage_routes.h"
 #include "ui/dialog_vpn_settings.h"
 #include "ui/dialog_hotkey.h"
+#include "ui/dialog_app_mode.h"
 
 #include "3rdparty/qrcodegen.hpp"
 #include "3rdparty/VT100Parser.hpp"
@@ -387,12 +388,24 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWi
     updateSubButton->setToolTip(tr("Update the current group's subscription"));
     ui->horizontalLayout_2->insertWidget(ui->horizontalLayout_2->count() - 2, updateSubButton);
     connect(updateSubButton, &QPushButton::clicked, this, [=] { on_menu_update_subscription_triggered(); });
-    // mod10: App selection (App Mode) next to Update subscription /
+    // mod10: Split connection (App Mode, renamed mod13) next to
+    // Update subscription /
     // VPN mode / System Proxy.
-    appModeButton = new QPushButton(tr("App selection"), this);
+    appModeButton = new QPushButton(tr("Split connection"), this);
     ui->horizontalLayout_2->insertWidget(ui->horizontalLayout_2->count() - 2, appModeButton);
     connect(appModeButton, &QPushButton::clicked, this, [=] { openAppModeDialog(); });
     refreshAppModeButton();
+    // mod13: "?" help right beside Split connection.
+    appModeHelpButton = new QPushButton(QStringLiteral("?"), this);
+    appModeHelpButton->setToolTip(tr("What is Split connection?"));
+    appModeHelpButton->setAccessibleName(tr("What is Split connection?"));
+    appModeHelpButton->setMaximumWidth(
+        appModeHelpButton->fontMetrics().horizontalAdvance(QStringLiteral("?")) + 36);
+    appModeHelpButton->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
+    ui->horizontalLayout_2->insertWidget(ui->horizontalLayout_2->indexOf(appModeButton) + 1,
+                                         appModeHelpButton);
+    connect(appModeHelpButton, &QPushButton::clicked, this,
+            [=] { ShowSplitConnectionHelp(this); });
     // mod5: Microsoft Store & services sub-option, directly below
     // System Proxy; visible only while System Proxy is checked,
     // checked by default, uncheckable. Applying needs admin (UAC):
@@ -2060,6 +2073,13 @@ void MainWindow::fixTopBarButtonSizes() {
     if (appModeButton != nullptr) {
         appModeButton->setMinimumHeight(appModeButton->fontMetrics().height() + 20);
         appModeButton->updateGeometry();
+    }
+    if (appModeHelpButton != nullptr) {
+        auto fm = appModeHelpButton->fontMetrics();
+        appModeHelpButton->setMinimumHeight(fm.height() + 20);
+        appModeHelpButton->setMinimumWidth(fm.horizontalAdvance(QStringLiteral("?")) + 24);
+        appModeHelpButton->setMaximumWidth(fm.horizontalAdvance(QStringLiteral("?")) + 36);
+        appModeHelpButton->updateGeometry();
     }
     for (auto *c: {ui->checkBox_VPN, ui->checkBox_SystemProxy, checkBox_MsServices}) {
         if (c == nullptr) continue;

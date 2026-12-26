@@ -12,11 +12,16 @@
 #endif
 
 #include <QApplication>
+#include <QColor>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QIcon>
 #include <QJsonDocument>
 #include <QMessageBox>
+#include <QPainter>
+#include <QPen>
+#include <QPixmap>
 #include <QProcess>
 #include <QTcpSocket>
 #include <QThread>
@@ -53,6 +58,22 @@ namespace {
     QString AppModeLogPath() { return ConfigDir() + "/appmode.log"; }
     QString AppModeStopPath() { return ConfigDir() + "/appmode.stop"; }
     QString AppModeStatusPath() { return ConfigDir() + "/appmode.status"; }
+
+    // mod13: status dot for the "Split connection" top-bar button.
+    // QPushButton has no rich text, so the dot is a generated icon:
+    // bright fill + dark outline stays visible on the light System
+    // theme and on blacksoft. Drawn at 2x the 14px icon size so it
+    // stays crisp on HiDPI.
+    QIcon StatusDotIcon(const QColor &fill) {
+        QPixmap pixmap(28, 28);
+        pixmap.fill(Qt::transparent);
+        QPainter painter(&pixmap);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(QColor(0, 0, 0, 110), 2));
+        painter.setBrush(fill);
+        painter.drawEllipse(QRectF(4, 4, 20, 20));
+        return QIcon(pixmap);
+    }
 
     bool WaitPort(int port, int timeoutMs) {
         QElapsedTimer t;
@@ -92,11 +113,15 @@ namespace {
 
 void MainWindow::refreshAppModeButton() {
     if (appModeButton == nullptr) return;
-    appModeButton->setText(appModeRunning ? tr("App selection ●")
-                           : appModeStarting ? tr("App selection …")
-                                             : tr("App selection"));
+    // mod13: renamed from "App selection"; dot is green while
+    // running, amber while starting, red while stopped.
+    appModeButton->setText(appModeStarting ? tr("Split connection …") : tr("Split connection"));
+    appModeButton->setIconSize(QSize(14, 14));
+    appModeButton->setIcon(StatusDotIcon(appModeRunning    ? QColor(0x22, 0xc5, 0x5e)
+                                         : appModeStarting ? QColor(0xf5, 0x9e, 0x0b)
+                                                           : QColor(0xef, 0x44, 0x44)));
     appModeButton->setToolTip(appModeStatusText.isEmpty()
-                                  ? tr("App Mode: tunnel only selected apps through a chosen config")
+                                  ? tr("Split connection: tunnel only selected apps through a chosen config")
                                   : appModeStatusText);
 }
 
@@ -120,7 +145,8 @@ bool MainWindow::startAppMode(QString *errorOut) {
     auto fail = [&](const QString &msg) {
         appModeStarting = false;
         appModeRunning = false;
-        appModeStatusText = tr("App Mode failed: %1").arg(msg);
+        appModeSocksPort = 0;
+        appModeStatusText = tr("Split connection failed: %1").arg(msg);
         if (!msg.contains(QStringLiteral("appmode.log")))
             appModeStatusText += tr(" See config/appmode.log.");
         show_log_impl("[AppMode] " + appModeStatusText);
@@ -130,11 +156,11 @@ bool MainWindow::startAppMode(QString *errorOut) {
     };
     if (appModeRunning || appModeStarting) return true;
 #ifndef Q_OS_WIN
-    return fail(tr("App Mode is Windows-only (WinDivert driver)."));
+    return fail(tr("Split connection is Windows-only (WinDivert driver)."));
 #else
     auto ent = NekoRay::profileManager->GetProfile(NekoRay::dataStore->appmode_profile_id);
     if (ent == nullptr) {
-        return fail(tr("selected config no longer exists; pick another config in App selection."));
+        return fail(tr("selected config no longer exists; pick another config in Split connection."));
     }
     auto group = NekoRay::profileManager->GetGroup(ent->gid);
     if (group != nullptr && group->archive) {
@@ -157,12 +183,12 @@ bool MainWindow::startAppMode(QString *errorOut) {
     auto missing = NekoRay::appmode::MissingAppModeFiles(appDir);
     if (!missing.isEmpty()) {
         return fail(tr("missing file(s) next to nekoray.exe: %1. %2 "
-                       "App Mode was not started.")
+                       "Split connection was not started.")
                         .arg(missing.join(QStringLiteral(", ")), extractError));
     }
 
     appModeStarting = true;
-    appModeStatusText = tr("App Mode starting…");
+    appModeStatusText = tr("Split connection starting…");
     refreshAppModeButton();
     show_log_impl(tr("[AppMode] Starting: %1 app entr%2 through %3")
                       .arg(NekoRay::appmode::EnabledAppCount(apps))
@@ -217,6 +243,7 @@ bool MainWindow::startAppMode(QString *errorOut) {
         TeardownPrivateInstance();
         return fail(tr("private SOCKS inbound did not come up."));
     }
+    appModeSocksPort = socksPort; // mod13: HTTP ping target while running
 
     // 2) appcore capture engine.
     QFile::remove(AppModeStopPath());
@@ -250,6 +277,7 @@ bool MainWindow::startAppMode(QString *errorOut) {
                                           .arg(code));
                         appModeRunning = false;
                         appModeStarting = false;
+                        appModeSocksPort = 0;
                         appModeStatusText = tr("Stopped (appcore exited).");
                         TeardownPrivateInstance();
                         refreshAppModeButton();
@@ -346,6 +374,7 @@ void MainWindow::stopAppMode(bool logIt) {
     TeardownPrivateInstance();
     appModeRunning = false;
     appModeStarting = false;
+    appModeSocksPort = 0;
     appModeProfileId = -1919;
     appModeStatusText = tr("Stopped.");
     if (logIt) show_log_impl(tr("[AppMode] Stopped; selected apps follow the main connection again."));

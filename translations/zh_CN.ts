@@ -4,7 +4,7 @@
 <context>
     <name>DialogAppMode</name>
     <message>
-        <source>App selection (App Mode)</source>
+        <source>Split connection</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -80,11 +80,11 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Stop App Mode</source>
+        <source>Stop Split connection</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Start App Mode</source>
+        <source>Start Split connection</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -97,6 +97,70 @@
     </message>
     <message>
         <source>Changes to apps/config apply on next Start (Stop, then Start).</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&lt;b&gt;Split connection&lt;/b&gt; — selected apps only, through a config you pick</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>What is Split connection?</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>HTTP ping</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Test the selected config (same URL test as the profile list). Does not disturb the main connection or a running Split connection.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>No config selected.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Last HTTP ping: %1 ms</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Last HTTP ping: unavailable (test failed)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Not tested yet — press HTTP ping to check this config.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>HTTP ping cancelled.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Cancel ping</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>HTTP pinging %1 …</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>HTTP ping %1: %2 ms</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>HTTP ping %1 failed: %2</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Running processes...</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Pick from programs that are running right now</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Split connection apps</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -806,6 +870,82 @@ These settings can be changed later.</source>
     </message>
     <message>
         <source>Removed %1 entr%2.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Running processes...</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Pick from programs that are running right now</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>DialogRunningProcesses</name>
+    <message>
+        <source>Running processes</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Running processes — add to %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Tick the programs to add%1. The full exe path is added when Windows lets Nekoray read it (your own apps need no admin). Rows marked &quot;name only&quot; are elevated or system processes whose path could not be read; ticking one adds just the exe name, which matches that exe wherever it is launched from. Run Nekoray as administrator to see their paths.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source> to %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Search name, path or PID...</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Refresh</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Tick all shown</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Clear ticks</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Add selected</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>  (%1 processes)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>  PID %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>  (Nekoray itself)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>(name only — path not readable, adds &quot;%1&quot;)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>This is Nekoray itself; adding it is usually not wanted.
+%1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 shown, %2 ticked</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source> (ticks hidden by search are kept)</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -2270,31 +2410,27 @@ Continue?</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>App selection</source>
+        <source>Split connection</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>App selection ●</source>
+        <source>Split connection …</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>App selection …</source>
+        <source>Split connection: tunnel only selected apps through a chosen config</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>App Mode: tunnel only selected apps through a chosen config</source>
+        <source>Split connection failed: %1</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>App Mode failed: %1</source>
+        <source>Split connection is Windows-only (WinDivert driver).</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>App Mode is Windows-only (WinDivert driver).</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>selected config no longer exists; pick another config in App selection.</source>
+        <source>selected config no longer exists; pick another config in Split connection.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2306,7 +2442,7 @@ Continue?</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>App Mode starting…</source>
+        <source>Split connection starting…</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2396,7 +2532,47 @@ Update aborted; your current version was not touched. Wait for a complete releas
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>missing file(s) next to nekoray.exe: %1. %2 App Mode was not started.</source>
+        <source>missing file(s) next to nekoray.exe: %1. %2 Split connection was not started.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source> See config/appmode.log.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>What is Split connection?</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>selected config no longer exists</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>another test is already running; try again in a moment</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Split connection is starting; ping again once it is running</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split connection] HTTP ping %1: %2 ms</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split connection] HTTP ping %1 failed: %2</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>timed out</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>HTTP %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>HTTP ping needs the core connection</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -2575,11 +2751,31 @@ Release note:
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>[Subscription] App Mode config rematched to new entry #%1.</source>
+        <source>[Subscription] Split connection config rematched to new entry #%1.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>[Subscription] App Mode config is no longer in the panel; pick another in App selection.</source>
+        <source>[Subscription] Split connection config is no longer in the panel; pick another in Split connection.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Split connection — how it works</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&lt;p&gt;&lt;b&gt;This section is different from everywhere else in Nekoray.&lt;/b&gt; The main connection, System Proxy and VPN mode decide where &lt;i&gt;everything&lt;/i&gt; goes. Split connection is separate from all of them: here you pick &lt;b&gt;specific apps&lt;/b&gt; and send only those apps over a &lt;b&gt;specific config&lt;/b&gt; of your choice.&lt;/p&gt;&lt;p&gt;&lt;b&gt;How to use it&lt;/b&gt;&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Pick a config from your existing groups. Use &lt;b&gt;HTTP ping&lt;/b&gt; to check that it works before starting.&lt;/li&gt;&lt;li&gt;Add the apps to tunnel: an exe name (&lt;i&gt;chrome.exe&lt;/i&gt;), a full exe path, or a folder (everything launched from that folder, including subfolders). Tick/untick entries to enable or disable them.&lt;/li&gt;&lt;li&gt;Press &lt;b&gt;Start Split connection&lt;/b&gt;. The dot next to the top-bar button turns green while it runs, red while stopped.&lt;/li&gt;&lt;/ul&gt;&lt;p&gt;&lt;b&gt;What happens&lt;/b&gt;&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Only the selected apps are fully tunneled through the chosen config — TCP, UDP and DNS. Their DNS also goes through the tunnel, so name lookups do not leak outside it.&lt;/li&gt;&lt;li&gt;Everything else is unchanged: other apps keep following the main connection / System Proxy / VPN mode, exactly as before. No virtual adapter is created and no routes are changed.&lt;/li&gt;&lt;li&gt;Loopback and LAN destinations stay direct, even for the selected apps.&lt;/li&gt;&lt;li&gt;Connections an app already opened are not moved; only new connections are routed. Restart the app if it keeps using old connections.&lt;/li&gt;&lt;li&gt;Administrator approval (UAC) is needed when starting, to load the capture driver.&lt;/li&gt;&lt;li&gt;Changing the apps or config while it runs applies on the next Start (Stop, then Start).&lt;/li&gt;&lt;/ul&gt;&lt;p&gt;Example: keep your main connection on config A for everything, and put only Discord&apos;s folder here on config B — Discord uses B, the rest of the PC never notices.&lt;/p&gt;</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>core did not answer the test request</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Could not list running processes (Windows error %1).</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Listing running processes is only available on Windows.</source>
         <translation type="unfinished"></translation>
     </message>
 </context>

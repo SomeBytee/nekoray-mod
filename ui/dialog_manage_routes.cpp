@@ -1,4 +1,5 @@
 #include "dialog_manage_routes.h"
+#include "dialog_running_processes.h"
 #include "ui_dialog_manage_routes.h"
 
 #include "3rdparty/qv2ray/v2/ui/widgets/editors/w_JsonEditor.hpp"
@@ -182,9 +183,13 @@ DialogManageRoutes::DialogManageRoutes(QWidget *parent) : QDialog(parent), ui(ne
             browseRow->addWidget(browseFolder);
             grid->addLayout(browseRow, 3, col);
 
+            auto *running = new QPushButton(tr("Running processes..."), gb);
+            running->setToolTip(tr("Pick from programs that are running right now"));
+            grid->addWidget(running, 4, col);
+
             auto *removeBtn = new QPushButton(tr("Remove selected"), gb);
             removeBtn->setEnabled(false);
-            grid->addWidget(removeBtn, 4, col);
+            grid->addWidget(removeBtn, 5, col);
 
             auto addEntries = [=](const QStringList &texts) {
                 if (texts.isEmpty()) return;
@@ -222,6 +227,10 @@ DialogManageRoutes::DialogManageRoutes(QWidget *parent) : QDialog(parent), ui(ne
                 auto entry = QDir::toNativeSeparators(dir);
                 if (!entry.endsWith('\\')) entry += '\\';
                 addEntries({entry});
+            });
+            connect(running, &QPushButton::clicked, this, [=] {
+                DialogRunningProcesses dialog(this, tr(c.label));
+                if (dialog.exec() == QDialog::Accepted) addEntries(dialog.selectedEntries());
             });
             auto removeSelected = [=] {
                 auto selected = list->selectedItems();

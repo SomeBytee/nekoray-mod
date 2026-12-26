@@ -147,6 +147,32 @@ func isDirectDst(dst netip.Addr) bool {
 	return false
 }
 
+// dnsRelayDst: effective SOCKS destination for a port-53 flow.
+// LAN/ISP resolvers (192.168.0.1, fe80::..., ISP-delegated v6) are
+// unreachable from the far end of the tunnel, so DNS to them hangs
+// forever (mod12 real-Windows log). Rewrite every resolver except
+// well-known public ones to Google Public DNS; replies are still
+// spoofed from the original resolver address by the flow table.
+var publicResolvers = map[string]bool{
+	"8.8.8.8": true, "8.8.4.4": true,
+	"1.1.1.1": true, "1.0.0.1": true,
+	"9.9.9.9": true, "149.112.112.112": true,
+	"2001:4860:4860::8888": true, "2001:4860:4860::8844": true,
+	"2606:4700:4700::1111": true, "2606:4700:4700::1001": true,
+	"2620:fe::fe": true, "2620:fe::9": true,
+}
+
+func dnsRelayDst(dst netip.Addr, dstPort uint16) (netip.Addr, bool) {
+	dst = dst.Unmap()
+	if dstPort != 53 || publicResolvers[dst.String()] {
+		return dst, false
+	}
+	if dst.Is6() {
+		return netip.MustParseAddr("2001:4860:4860::8888"), true
+	}
+	return netip.AddrFrom4([4]byte{8, 8, 8, 8}), true
+}
+
 // decideRedirect is the pure policy for a NEW flow whose owner is known.
 // matched = owner exe is a selected app and not excluded.
 func decideRedirect(cfg *config, relayTcpPort, relayUdpPort uint16,

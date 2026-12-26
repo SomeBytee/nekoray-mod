@@ -1,4 +1,4 @@
-# Nekoray 2.28-mod12 — Windows x64 (portable)
+# Nekoray 2.28-mod13 — Windows x64 (portable)
 
 Our modded build of Nekoray 2.28, kept exactly as the original
 looks and works, with modern protocol support and UI/routing
@@ -6,10 +6,20 @@ improvements added on top. Existing profiles and saved settings
 are preserved. Unsigned exe; SmartScreen may warn.
 
 **Download:** see the [Releases](../../releases) page for the
-Windows ZIP (`nekoray-2.28-mod12-windows64.zip`, tag `2.28-mod12`).
+Windows ZIP (`nekoray-2.28-mod13-windows64.zip`, tag `2.28-mod13`).
 Extract fresh and copy your old `config` folder over. Verify the
 ZIP against the release's `SHA256SUMS.txt` (the CI-built ZIP hash
 is published there; it differs from any locally built copy).
+
+New in mod13:
+- Split connection (renamed from App selection) data-plane fix:
+  inbound firewall rule for reflected relay packets, DNS
+  resolver rewrite to 8.8.8.8 through the tunnel, decisive
+  logging, fast RST on SOCKS failure
+- Split connection status dot (green/red), "?" help, HTTP ping
+  of the selected config inside the panel
+- Running processes... picker in Split connection and Routing
+  Settings app lists
 
 New in mod12:
 - App Mode start fix: WinDivert SOCKET layer opened with

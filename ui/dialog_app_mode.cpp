@@ -1,4 +1,5 @@
 #include "dialog_app_mode.h"
+#include "dialog_running_processes.h"
 #include "mainwindow.h"
 
 #include "db/Database.hpp"
@@ -8,6 +9,8 @@
 #include "main/ProfileTools.hpp"
 
 #include <QComboBox>
+#include <QDialogButtonBox>
+#include <QPointer>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
@@ -17,13 +20,87 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QShortcut>
+#include <QTextBrowser>
 #include <QStyle>
 #include <QTimer>
 #include <QVBoxLayout>
 
+
+// mod13: explanation behind the "?" next to Split connection (top
+// bar and panel header). Plain inherited colours only, so it stays
+// readable on blacksoft and on the System theme; resizable and
+// scrollable via the shared dialog helper.
+void ShowSplitConnectionHelp(QWidget *parent) {
+    QDialog dialog(parent);
+    dialog.setWindowTitle(QObject::tr("Split connection — how it works"));
+    auto *vbox = new QVBoxLayout(&dialog);
+    auto *text = new QTextBrowser(&dialog);
+    text->setOpenExternalLinks(false);
+    text->setHtml(QObject::tr(
+            "<p><b>This section is different from everywhere else in Nekoray.</b> "
+            "The main connection, System Proxy and VPN mode decide where "
+            "<i>everything</i> goes. Split connection is separate from all of "
+            "them: here you pick <b>specific apps</b> and send only those apps "
+            "over a <b>specific config</b> of your choice.</p>"
+            "<p><b>How to use it</b></p>"
+            "<ul>"
+            "<li>Pick a config from your existing groups. Use <b>HTTP ping</b> "
+            "to check that it works before starting.</li>"
+            "<li>Add the apps to tunnel: an exe name (<i>chrome.exe</i>), a full "
+            "exe path, or a folder (everything launched from that folder, "
+            "including subfolders). Tick/untick entries to enable or disable "
+            "them.</li>"
+            "<li>Press <b>Start Split connection</b>. The dot next to the "
+            "top-bar button turns green while it runs, red while stopped.</li>"
+            "</ul>"
+            "<p><b>What happens</b></p>"
+            "<ul>"
+            "<li>Only the selected apps are fully tunneled through the chosen "
+            "config — TCP, UDP and DNS. Their DNS also goes through the "
+            "tunnel, so name lookups do not leak outside it.</li>"
+            "<li>Everything else is unchanged: other apps keep following the "
+            "main connection / System Proxy / VPN mode, exactly as before. "
+            "No virtual adapter is created and no routes are changed.</li>"
+            "<li>Loopback and LAN destinations stay direct, even for the "
+            "selected apps.</li>"
+            "<li>Connections an app already opened are not moved; only new "
+            "connections are routed. Restart the app if it keeps using old "
+            "connections.</li>"
+            "<li>Administrator approval (UAC) is needed when starting, to "
+            "load the capture driver.</li>"
+            "<li>Changing the apps or config while it runs applies on the "
+            "next Start (Stop, then Start).</li>"
+            "</ul>"
+            "<p>Example: keep your main connection on config A for everything, "
+            "and put only Discord's folder here on config B — Discord uses B, "
+            "the rest of the PC never notices.</p>"));
+    vbox->addWidget(text);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    vbox->addWidget(buttons);
+    MakeDialogResizableScrollable(&dialog, "split-connection-help");
+    dialog.exec();
+}
+
 DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent), mw(mw_) {
-    setWindowTitle(tr("App selection (App Mode)"));
+    setWindowTitle(tr("Split connection"));
     auto *vbox = new QVBoxLayout(this);
+
+    // mod13: header with "?" help (same dialog as the top bar).
+    auto *headerRow = new QHBoxLayout;
+    auto *header = new QLabel(tr("<b>Split connection</b> — selected apps only, "
+                                 "through a config you pick"),
+                              this);
+    header->setWordWrap(true);
+    headerRow->addWidget(header, 1);
+    auto *helpBtn = new QPushButton(QStringLiteral("?"), this);
+    helpBtn->setToolTip(tr("What is Split connection?"));
+    helpBtn->setAccessibleName(tr("What is Split connection?"));
+    helpBtn->setMaximumWidth(helpBtn->fontMetrics().horizontalAdvance(QStringLiteral("?")) + 36);
+    helpBtn->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
+    headerRow->addWidget(helpBtn);
+    vbox->addLayout(headerRow);
+    connect(helpBtn, &QPushButton::clicked, this, [this] { ShowSplitConnectionHelp(this); });
 
     auto *hint = new QLabel(tr("Only the apps listed below are fully tunneled (TCP, UDP and DNS) "
                                "through the selected config, like Netch Process Mode. Everything "
@@ -37,9 +114,20 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
     vbox->addWidget(hint);
 
     vbox->addWidget(new QLabel(tr("Config (from your existing groups):"), this));
+    auto *configRow = new QHBoxLayout;
     profileCombo = new QComboBox(this);
     profileCombo->setMinimumWidth(320);
-    vbox->addWidget(profileCombo);
+    configRow->addWidget(profileCombo, 1);
+    // mod13: check the selected config works before starting.
+    pingBtn = new QPushButton(tr("HTTP ping"), this);
+    pingBtn->setToolTip(tr("Test the selected config (same URL test as the "
+                           "profile list). Does not disturb the main connection "
+                           "or a running Split connection."));
+    configRow->addWidget(pingBtn);
+    vbox->addLayout(configRow);
+    pingLabel = new QLabel(this);
+    pingLabel->setWordWrap(true);
+    vbox->addWidget(pingLabel);
 
     vbox->addWidget(new QLabel(tr("Apps to tunnel:"), this));
     appList = new QListWidget(this);
@@ -60,10 +148,13 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
     auto *btnRow = new QHBoxLayout;
     auto *browse = new QPushButton(tr("Browse exe..."), this);
     auto *browseFolder = new QPushButton(tr("Browse folder..."), this);
+    auto *running = new QPushButton(tr("Running processes..."), this);
+    running->setToolTip(tr("Pick from programs that are running right now"));
     removeBtn = new QPushButton(tr("Remove selected"), this);
     removeBtn->setEnabled(false);
     btnRow->addWidget(browse);
     btnRow->addWidget(browseFolder);
+    btnRow->addWidget(running);
     btnRow->addWidget(removeBtn);
     btnRow->addStretch(1);
     vbox->addLayout(btnRow);
@@ -86,6 +177,7 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
     fillProfiles();
     fillApps();
     refreshStatus();
+    refreshPingLabel();
 
     auto addFromInput = [this] {
         addEntries(NekoRay::SplitAppRoutingInput(input->toPlainText()));
@@ -110,6 +202,10 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
         auto entry = QDir::toNativeSeparators(dir);
         if (!entry.endsWith('\\')) entry += '\\';
         addEntries({entry});
+    });
+    connect(running, &QPushButton::clicked, this, [this] {
+        DialogRunningProcesses dialog(this, tr("Split connection apps"));
+        if (dialog.exec() == QDialog::Accepted) addEntries(dialog.selectedEntries());
     });
     auto removeSelected = [this] {
         auto selected = appList->selectedItems();
@@ -138,8 +234,11 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
     connect(profileCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
         saveSettings();
         refreshStatus();
+        if (pingCancel == nullptr) refreshPingLabel();
     });
+    connect(pingBtn, &QPushButton::clicked, this, [this] { onPingClicked(); });
     connect(startStopBtn, &QPushButton::clicked, this, [this] {
+        if (pingCancel != nullptr) onPingClicked(); // cancel first
         saveSettings();
         if (mw->appModeRunning || mw->appModeStarting) {
             mw->stopAppMode();
@@ -248,8 +347,8 @@ void DialogAppMode::saveSettings() {
 }
 
 void DialogAppMode::refreshStatus() {
-    startStopBtn->setText(mw->appModeRunning || mw->appModeStarting ? tr("Stop App Mode")
-                                                                     : tr("Start App Mode"));
+    startStopBtn->setText(mw->appModeRunning || mw->appModeStarting ? tr("Stop Split connection")
+                                                                     : tr("Start Split connection"));
     auto entries = NekoRay::ParseAppRoutingEntries(NekoRay::dataStore->appmode_apps);
     int enabled = NekoRay::appmode::EnabledAppCount(entries);
     QString status = mw->appModeStatusText;
@@ -259,4 +358,52 @@ void DialogAppMode::refreshStatus() {
         status += " " + tr("Changes to apps/config apply on next Start (Stop, then Start).");
     }
     statusLabel->setText(status);
+}
+
+void DialogAppMode::refreshPingLabel() {
+    auto ent = profileCombo->count() > 0
+                   ? NekoRay::profileManager->GetProfile(profileCombo->currentData().toInt())
+                   : nullptr;
+    pingBtn->setEnabled(ent != nullptr);
+    if (ent == nullptr) {
+        pingLabel->setText(tr("No config selected."));
+    } else if (ent->latency > 0) {
+        pingLabel->setText(tr("Last HTTP ping: %1 ms").arg(ent->latency));
+    } else if (ent->latency < 0) {
+        pingLabel->setText(tr("Last HTTP ping: unavailable (test failed)"));
+    } else {
+        pingLabel->setText(tr("Not tested yet — press HTTP ping to check this config."));
+    }
+}
+
+void DialogAppMode::onPingClicked() {
+    if (pingCancel != nullptr) {
+        // Cancel: result is dropped by MainWindow (not persisted).
+        pingCancel->store(true);
+        pingCancel = nullptr;
+        pingBtn->setText(tr("HTTP ping"));
+        pingLabel->setText(tr("HTTP ping cancelled."));
+        return;
+    }
+    auto ent = profileCombo->count() > 0
+                   ? NekoRay::profileManager->GetProfile(profileCombo->currentData().toInt())
+                   : nullptr;
+    if (ent == nullptr) {
+        refreshPingLabel();
+        return;
+    }
+    saveSettings();
+    pingCancel = QSharedPointer<std::atomic<bool>>(new std::atomic<bool>(false));
+    auto cancel = pingCancel;
+    pingBtn->setText(tr("Cancel ping"));
+    pingLabel->setText(tr("HTTP pinging %1 …").arg(ent->bean->DisplayTypeAndName()));
+    QPointer<DialogAppMode> self(this);
+    auto name = ent->bean->DisplayTypeAndName();
+    mw->httpPingProfile(ent->id, cancel, [self, cancel, name](bool ok, int ms, const QString &error) {
+        if (self == nullptr || self->pingCancel != cancel) return; // closed/cancelled
+        self->pingCancel = nullptr;
+        self->pingBtn->setText(tr("HTTP ping"));
+        self->pingLabel->setText(ok ? tr("HTTP ping %1: %2 ms").arg(name).arg(ms)
+                                    : tr("HTTP ping %1 failed: %2").arg(name, error));
+    });
 }

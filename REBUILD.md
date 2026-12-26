@@ -803,3 +803,31 @@ Recv/Send signatures — no other defects found.
 - Regression: mod11 27, mod10 19, mod9 19, mod8 40, mod7 34,
   mod6 20, mod5 44, mod4 66, mod3 87, mod1 84.
 - Patch `git apply` verified on pristine 2.28 (`0b10200`).
+
+## 19. mod13: Split connection data plane + UI
+
+- appcore: inbound firewall allow rule for reflected relay
+  packets (netsh advfirewall, exe+relay ports+loopback only,
+  added at start, removed on exit, stale cleared first);
+  DNS port-53 destination rewrite to 8.8.8.8 /
+  2001:4860:4860::8888 except well-known public resolvers
+  (flowEntry.relayDst, reply spoof uses origDst); relay
+  accept/SOCKS OK/fail/first-reply/UDP logging + 15s stats;
+  SOCKS TCP timeout 8s, RST (linger 0) to app on failure.
+- GUI: App selection -> Split connection (red/green/amber dot
+  icon), "?" help dialog, HTTP ping selected config in panel
+  (RunProfileTest extracted in mainwindow_grpc.cpp), Running
+  processes picker (ui/dialog_running_processes.*) in Split
+  panel + Routing Settings lists.
+- Rebuild appcore (go1.23.4, windows/amd64, -trimpath
+  -ldflags "-s -w"), regenerate res/appmode/appcore.exe.b64
+  (base64 -w 76), update pinned SHA in main/AppMode.hpp
+  (mod13 appcore f4beda8a...183a), bump version, rebuild GUI
+  both variants (NKR_EMBED_APPCORE ON/OFF), strip.
+- Patch slim style as mod12.
+
+### mod13 tests
+
+- appcore go test (incl. TestDnsRelayDst), vet Linux+windows.
+- test/mod13_harness.cpp: embedded engine extraction/pin.
+- Regression harnesses mod12..mod1.

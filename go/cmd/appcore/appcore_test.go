@@ -341,3 +341,27 @@ func TestConfigValidation(t *testing.T) {
 		t.Error("no enabled apps must fail")
 	}
 }
+
+func TestDnsRelayDst(t *testing.T) {
+	cases := []struct {
+		dst     string
+		port    uint16
+		want    string
+		rewrote bool
+	}{
+		{"192.168.0.1", 53, "8.8.8.8", true},                                    // LAN router (user log)
+		{"fe80::c036:73ff:fec1:38ce", 53, "2001:4860:4860::8888", true},         // link-local (user log)
+		{"2a01:5ec0:7800:734b:1:0:6969:e11e", 53, "2001:4860:4860::8888", true}, // ISP v6 (user log)
+		{"8.8.8.8", 53, "8.8.8.8", false},
+		{"1.1.1.1", 53, "1.1.1.1", false},
+		{"2001:4860:4860::8888", 53, "2001:4860:4860::8888", false},
+		{"192.168.0.1", 443, "192.168.0.1", false}, // non-DNS untouched
+		{"142.251.110.95", 443, "142.251.110.95", false},
+	}
+	for _, c := range cases {
+		got, rw := dnsRelayDst(netip.MustParseAddr(c.dst), c.port)
+		if got.String() != c.want || rw != c.rewrote {
+			t.Errorf("dnsRelayDst(%s,%d) = %s,%v want %s,%v", c.dst, c.port, got, rw, c.want, c.rewrote)
+		}
+	}
+}

@@ -188,6 +188,8 @@ set(PROJECT_SOURCES
         ui/app_mode.cpp
         ui/dialog_app_mode.cpp
         ui/dialog_app_mode.h
+        ui/dialog_running_processes.cpp
+        ui/dialog_running_processes.h
         ui/mainwindow.cpp
         ui/mainwindow.h
         ui/mainwindow.ui

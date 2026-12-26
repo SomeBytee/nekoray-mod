@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -561,6 +562,55 @@ func describeOpenError(err error) string {
 	return err.Error()
 }
 
+// Reflected packets arrive at the relay as INBOUND connections, which
+// Windows Firewall may block (no inbound rule for appcore.exe) —
+// mod12 log: redirects logged, relay never reached, apps hang.
+// Add a scoped inbound allow rule for this exe + relay ports +
+// loopback remote only, removed on exit. Best-effort: failure is
+// logged, capture still starts.
+const fwRuleName = "Nekoray Split Connection (appcore relay)"
+
+func fwRule(args ...string) error {
+	cmd := exec.Command("netsh", append([]string{"advfirewall", "firewall"}, args...)...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func addFirewallRules(rel *relay, lg *logger) {
+	exe, err := os.Executable()
+	if err != nil {
+		lg.logf("firewall: cannot resolve exe path: %v (continuing)", err)
+		return
+	}
+	// Clear stale rules from a crashed previous run first.
+	fwRule("delete", "rule", "name="+fwRuleName)
+	for _, r := range []struct {
+		proto string
+		port  uint16
+	}{{"TCP", rel.tcpPort}, {"UDP", rel.udpPort}} {
+		err := fwRule("add", "rule", "name="+fwRuleName, "dir=in", "action=allow",
+			"program="+exe, "protocol="+r.proto,
+			fmt.Sprintf("localport=%d", r.port),
+			"remoteip=127.0.0.1,::1", "profile=any", "enable=yes")
+		if err != nil {
+			lg.logf("firewall: add %s inbound rule for relay port %d FAILED: %v (reflected packets may be blocked)", r.proto, r.port, err)
+		} else {
+			lg.logf("firewall: inbound allow rule added (%s relay port %d, loopback only)", r.proto, r.port)
+		}
+	}
+}
+
+func removeFirewallRules(lg *logger) {
+	if err := fwRule("delete", "rule", "name="+fwRuleName); err != nil {
+		lg.logf("firewall: remove rule failed: %v", err)
+	} else {
+		lg.logf("firewall: inbound allow rule removed")
+	}
+}
+
 func runEngine(cfg *config, proc *processor, rel *relay, lg *logger,
 	stop <-chan struct{}, onReady func()) (int, error) {
 	if !isAdmin() {
@@ -614,7 +664,32 @@ func runEngine(cfg *config, proc *processor, rel *relay, lg *logger,
 	wd.SetParam(netHandle, wdParamQueueTime, 4000)
 	wd.SetParam(netHandle, wdParamQueueSize, 16*1024*1024)
 	lg.logf("WinDivert handles open, filter: %s", filter)
+	addFirewallRules(rel, lg)
+	defer removeFirewallRules(lg)
 	onReady()
+	// Decisive stats: if redirects happen but relay accepts stay 0,
+	// reflected packets are being blocked before the relay.
+	go func() {
+		t := time.NewTicker(15 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-t.C:
+				redir := proc.redirects.Load()
+				if redir == 0 {
+					continue
+				}
+				lg.logf("stats: redirects=%d relayTcpAccepts=%d socksOK=%d socksFail=%d udpAssocOK=%d udpReplies=%d",
+					redir, rel.tcpAccepts.Load(), rel.socksOK.Load(), rel.socksFail.Load(),
+					rel.udpAssocOK.Load(), rel.udpReplies.Load())
+				if rel.tcpAccepts.Load() == 0 && rel.udpAssocOK.Load() == 0 {
+					lg.logf("WARNING: flows redirected but none reached the relay — reflected inbound packets likely blocked (Windows Firewall / security software). Check the firewall rule above.")
+				}
+			}
+		}
+	}()
 
 	// Socket-layer sniffing for process attribution.
 	go func() {

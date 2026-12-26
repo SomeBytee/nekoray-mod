@@ -17,6 +17,8 @@
 #include <QCheckBox>
 #include <QToolButton>
 
+#include <atomic>
+
 #include "GroupSort.hpp"
 
 #include "db/ProxyEntity.hpp"
@@ -157,14 +159,22 @@ private:
     QCheckBox *checkBox_MsServices = nullptr; // mod5
     // mod10: App Mode (per-app full tunnel)
     QPushButton *appModeButton = nullptr;
+    QPushButton *appModeHelpButton = nullptr; // mod13: "?" next to it
     bool appModeRunning = false;
     bool appModeStarting = false;
     int appModeProfileId = -1919;
+    int appModeSocksPort = 0; // mod13: private instance SOCKS, while running
     QString appModeStatusText;
     void openAppModeDialog();
     bool startAppMode(QString *errorOut = nullptr);
     void stopAppMode(bool logIt = true);
     void refreshAppModeButton();
+    // mod13: HTTP ping one profile for the Split connection panel.
+    // Async; done(ok, ms, error) runs on the UI thread. Setting
+    // *cancel suppresses the result (not persisted). Never stops or
+    // restarts the main profile or a running Split connection.
+    void httpPingProfile(int profileId, const QSharedPointer<std::atomic<bool>> &cancel,
+                         const std::function<void(bool, int, const QString &)> &done);
     friend class DialogAppMode;
     QSystemTrayIcon *tray;
     QShortcut *shortcut_ctrl_f = new QShortcut(QKeySequence("Ctrl+F"), this);
