@@ -48,15 +48,19 @@
 // nekoray.exe (plain proxifyre/ folder in the ZIP, or downloaded
 // once from the Split panel — never embedded in nekoray.exe,
 // mod17), configured by the app-config.json we
-// write there. Stop = terminate the engine, remove our config,
-// then tear the private instance down. Split conflict-avoidance:
-// when the session reaches Running, the enabled split entries are
-// excluded from the main connection's routing (runtime state in
-// dataStore, highest-precedence direct/bypass rules; see
+// write there. Stop = clear the chain + reload the main
+// connection first, then terminate the engine, remove our config
+// and tear the private instance down. Split conflict-avoidance
+// (mod18 chain): when the session reaches Running (private
+// instance already listening), split apps that still reach the
+// main connection via System Proxy/VPN TUN are chained to the
+// private instance's SOCKS (runtime state in dataStore,
+// highest-precedence process rules -> split-socks outbound; see
 // main/SplitExclusion.hpp) and the main connection + external VPN
-// TUN sidecar are reloaded if running, so System Proxy/VPN routing
-// never touches split apps while Split handles them exclusively.
-// Session end clears the exclusion and reloads again, restoring
+// TUN sidecar are reloaded if running. Direct/bypass here was
+// the mod16/17 bug: system-proxy apps (Chrome/Discord) never
+// reach the driver, so direct broke them instead of splitting.
+// Session end clears the chain and reloads again, restoring
 // routing exactly as before. Any failure leaves traffic
 // direct (fail-open): the engine simply never starts, or exits and
 // the Windows Packet Filter stops redirecting with it.
@@ -827,17 +831,22 @@ bool MainWindow::startAppMode(QString *errorOut) {
             appModeSocksPort = socksPort; // mod13: HTTP ping target
             setAppModeState(AppModeState::Running, statusText);
             show_log_impl("[AppMode] " + statusText);
-            // Exclude split apps from the main connection before
-            // reloading it, so the rebuilt config carries the
-            // exclusion. Split handles these apps exclusively.
+            // Chain split apps in the main connection to the
+            // private instance before reloading it, so the rebuilt
+            // config carries the chain. The private SOCKS is
+            // already listening (engine ready implies it), so the
+            // chain target exists before any rule points at it.
             NekoRay::dataStore->split_exclusion_entries = exclusionSnapshot;
             NekoRay::dataStore->split_exclusion_count = exclusionCount;
+            NekoRay::dataStore->split_socks_port = socksPort;
             NekoRay::dataStore->split_exclusion_active = true;
-            show_log_impl(tr("[Split] Split apps excluded from main connection (%1 entries)")
-                              .arg(exclusionCount));
+            show_log_impl(tr("[Split] Split apps chained to Split connection in main "
+                             "connection (%1 entries, 127.0.0.1:%2)")
+                              .arg(exclusionCount)
+                              .arg(socksPort));
             if (NekoRay::dataStore->spmode_system_proxy) {
                 show_log_impl(tr("[Split] System Proxy stays on for other apps; split apps "
-                                 "bypass the main connection (ProxiFyre captures them first)."));
+                                 "using it are handed to the Split config, not direct."));
             }
             reloadMainForSplitExclusion();
         });
@@ -867,9 +876,13 @@ void MainWindow::applyAppModeFinal(quint64 generation) {
     // exclusion; a failed/cancelled start never touches it.
     const bool exclusionWasActive = NekoRay::dataStore->split_exclusion_active;
     if (exclusionWasActive) {
+        // Crash/engine-exit path (a user Stop already cleared the
+        // chain before teardown, see stopAppMode): clear now so
+        // the reload below drops rules pointing at the dead port.
         NekoRay::dataStore->split_exclusion_active = false;
         NekoRay::dataStore->split_exclusion_entries = "";
         NekoRay::dataStore->split_exclusion_count = 0;
+        NekoRay::dataStore->split_socks_port = 0;
     }
     switch (kind) {
         case FinalKind::CleanStop:
@@ -917,7 +930,8 @@ void MainWindow::applyAppModeFinal(quint64 generation) {
             break;
     }
     if (exclusionWasActive) {
-        show_log_impl(tr("[Split] Split apps restored to main connection routing."));
+        show_log_impl(tr("[Split] Split chain removed; split apps follow main "
+                         "connection routing again."));
         reloadMainForSplitExclusion();
     }
 }
@@ -954,13 +968,29 @@ void MainWindow::reloadMainForSplitExclusion() {
     }
 }
 
-void MainWindow::stopAppMode(bool logIt) {
+void MainWindow::stopAppMode(bool logIt, bool reloadMainFirst) {
     if (appModeState == AppModeState::Stopped || appModeState == AppModeState::Stopping)
         return;
     auto session = currentSession;
     if (session == nullptr) {
         setAppModeState(AppModeState::Stopped, tr("Stopped."));
         return;
+    }
+    // mod18 stop order: remove the chain from the main connection
+    // and reload it BEFORE the engine/private instance go down,
+    // so no main-config rule ever points at a dead split-socks
+    // port. ProxiFyre keeps capturing split apps during the
+    // reload; system-proxy traffic briefly follows normal main
+    // routing. Skipped on exit paths (reloadMainFirst=false):
+    // the main connection is being stopped anyway.
+    if (reloadMainFirst && NekoRay::dataStore->split_exclusion_active) {
+        NekoRay::dataStore->split_exclusion_active = false;
+        NekoRay::dataStore->split_exclusion_entries = "";
+        NekoRay::dataStore->split_exclusion_count = 0;
+        NekoRay::dataStore->split_socks_port = 0;
+        show_log_impl(tr("[Split] Split chain removed; split apps follow main "
+                         "connection routing again."));
+        reloadMainForSplitExclusion();
     }
     session->logStop.store(logIt);
     session->cancel.store(true);
@@ -973,7 +1003,7 @@ void MainWindow::stopAppMode(bool logIt) {
 void MainWindow::stopAppModeSync(bool logIt, int timeoutMs) {
     if (appModeState == AppModeState::Stopped) return;
     auto session = currentSession;
-    stopAppMode(logIt);
+    stopAppMode(logIt, false);
     if (session == nullptr) return;
     // Bounded wait WITHOUT pumping events (no reentrancy on the
     // exit path). Worker waits are all bounded, so this normally

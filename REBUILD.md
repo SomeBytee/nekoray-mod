@@ -950,3 +950,60 @@ Recv/Send signatures — no other defects found.
   paste by the repo owner): add a pinned ProxiFyre download +
   proxifyre/ copy + completeness-gate entries to release.yml,
   then the CI ZIP carries the folder like the local ZIP.
+
+## 24. mod18: Split + System Proxy chain (split-socks), release guard
+
+- Bug (user-confirmed on Windows, mod17): with System Proxy on,
+  split apps that honor it (Chrome, Discord/Electron) connect to
+  127.0.0.1:<main HTTP port>; loopback/LAN bypass means ProxiFyre
+  never captures that traffic, and the mod16/17 conflict rules
+  sent it direct/bypass in the main core. Direct is not the
+  Split config, so Discord would not open (even with Discord in
+  the Direct app list) and Chrome ignored Split.
+- Fix: chain, not direct. While Split is Running, ConfigBuilder
+  emits a `split-socks` SOCKS5 outbound to the private Split
+  instance (127.0.0.1:<split_socks_port>, runtime state in
+  DataStore) and the highest-precedence process rules
+  (name/path/folder, main/SplitExclusion.hpp) point at it instead
+  of bypass/direct — V2Ray main, sing-box main (incl. tun-in),
+  and the external VPN TUN sidecar (which chains straight to the
+  private instance, bypassing the main core; outbound injected
+  via %SPLIT_SOCKS_OUTBOUND% or, for user templates without the
+  placeholder, as first outbounds entry). Rules are prepended
+  before custom/global/app/Microsoft/domain/IP/DNS rules.
+  Process ID on proxy inbounds: both patched cores resolve the
+  owner from source IP/port via the extended TCP/UDP table
+  (V2Ray attrs lookup; sing-box router FindProcessInfo), which
+  works for HTTP/SOCKS/mixed inbounds, not only TUN. UDP chains
+  via SOCKS UDP ASSOCIATE (voice/QUIC); DNS port-53 from split
+  apps matches the chain rule before dns-out and is resolved by
+  the private instance through the Split profile.
+- Lifecycle (ui/app_mode.cpp): private instance listening ->
+  engine ready -> chain state set -> main + sidecar reload.
+  User Stop: chain cleared + main reloaded first, then engine/
+  private teardown (no rule ever points at a dead port); exit
+  paths skip the reload (main is stopping anyway). Engine/core
+  crash: final handler clears + reloads. Start failure never
+  sets the chain. Profile switch while Split runs rebuilds the
+  main config with the same chain/port; Stop+Start with another
+  Split config re-chains to the new private port. Main not
+  running: nothing to reload, next start picks the chain up.
+  Loop prevention: private instance builds excludeSplit=false
+  (never chains to itself); ProxiFyre excludes nekoray.exe and
+  every core exe by name. Active-but-no-port emits no rules
+  (never a direct fallback).
+- tools/release_guard.py (user-approved): run before pushing a
+  version, e.g. `python3 tools/release_guard.py --patch
+  patches/nekoray-2.28-mod18.patch --zip
+  dist/nekoray-2.28-mod18-windows64.zip --tree .` — checks the
+  patch carries the binary flag PNGs, nekoray.exe is normal
+  size (no embedded payload), proxifyre/ present or CI
+  download-engine warning, ndisrd.sys not bundled, no linked
+  .b64 qrc. Dead res/appmode.qrc + res/appmode/*.b64 deleted
+  from the repo (WinDivert track keeps its own copies).
+- Tests: test/mod18_harness.cpp 32/32 (both cores: chain rules
+  first -> split-socks, outbound 127.0.0.1:<port>, wins over
+  Direct app list/custom/domain/VPN process list; private/
+  test/export/split-off/no-port emit nothing; sidecar chain +
+  outbound injection without placeholder). GUI cross-compile.
+  Real-Windows Split+System Proxy confirmation still pending.

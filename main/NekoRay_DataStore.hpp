@@ -60,14 +60,18 @@ namespace NekoRay {
         QStringList ignoreConnTag = {};
         // Split conflict-avoidance (runtime only, never persisted:
         // deliberately not registered in DataStore's config items).
-        // While a Split connection is Running, the enabled split
-        // entries snapshot below is excluded from the main
-        // connection's routing (direct/bypass, highest precedence;
-        // see main/SplitExclusion.hpp). Set when Split reaches
-        // Running, cleared when the session ends (ui/app_mode.cpp).
+        // While a Split connection is Running, traffic from the
+        // enabled split entries that still reaches the main
+        // connection (System Proxy / VPN TUN) is chained to the
+        // private Split instance's SOCKS inbound at
+        // 127.0.0.1:split_socks_port (highest precedence; see
+        // main/SplitExclusion.hpp). Set when Split reaches Running
+        // (private instance already up), cleared before the engine
+        // stops (ui/app_mode.cpp).
         bool split_exclusion_active = false;
         QString split_exclusion_entries = "";
         int split_exclusion_count = 0;
+        int split_socks_port = 0;
 
         Routing *routing = new Routing;
         int imported_count = 0;

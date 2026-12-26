@@ -186,7 +186,7 @@ private:
     bool startAppMode(QString *errorOut = nullptr);
     // Async stop (panel): state -> Stopping, worker tears down and
     // reports Stopped. Safe to call while Starting (cancels).
-    void stopAppMode(bool logIt = true);
+    void stopAppMode(bool logIt = true, bool reloadMainFirst = true);
     // Bounded synchronous stop for exit / self-update paths: same
     // cancellation, then waits (no event pumping) up to timeoutMs
     // for the worker to finish teardown.

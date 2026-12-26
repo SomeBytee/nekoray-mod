@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ProxyEntity.hpp"
+#include "main/SplitExclusion.hpp"
 #include "sys/ExternalProcess.hpp"
 
 namespace NekoRay {
@@ -24,9 +25,10 @@ namespace NekoRay {
         bool forExport;
         // Split conflict-avoidance: when true (and Split is
         // Running, and this is neither a test nor an export
-        // build), split apps are excluded from this config's
-        // routing. The private Split instance passes false: its
-        // traffic must go through the selected profile.
+        // build), split apps reaching this config are chained to
+        // the private Split instance (split-socks outbound). The
+        // private Split instance passes false: its traffic must go
+        // through the selected profile, never chain to itself.
         bool excludeSplit = true;
 
         // priv
@@ -46,10 +48,14 @@ namespace NekoRay {
         // config format
 
         QJsonArray routingRules;
-        // Split exclusion rules, prepended before custom/global
+        // Split chain rules, prepended before custom/global
         // and all generated rules at final assembly (highest
-        // precedence). Empty unless exclusion applies.
+        // precedence). Empty unless the chain applies.
         QJsonArray splitExclusionRules;
+        // Classified split entries, loaded once per build (the
+        // chain outbound and the chain rules both need them).
+        ProcessEntrySet splitEntrySet;
+        bool splitEntrySetLoaded = false;
         QJsonArray inbounds;
         QJsonArray outbounds;
     };

@@ -96,13 +96,17 @@ namespace NekoRay {
         return r;
     }
 
-    // Split conflict-avoidance: exclusion applies only to the main
-    // connection's config while Split is Running. Never to the
-    // private Split instance (excludeSplit=false), profile tests
-    // or exported configs.
+    // Split conflict-avoidance (mod18 chain): applies only to the
+    // main connection's config while Split is Running and the
+    // private instance's SOCKS port is known. Never to the private
+    // Split instance itself (excludeSplit=false: it must not chain
+    // to itself), profile tests or exported configs. Without a
+    // valid port there is nothing to chain to, so no rules are
+    // emitted at all (never fall back to direct: that was the
+    // mod16/17 bug).
     inline bool SplitExclusionApplies(const QSharedPointer<BuildConfigStatus> &status) {
         return status->excludeSplit && !status->forTest && !status->forExport &&
-               dataStore->split_exclusion_active;
+               dataStore->split_exclusion_active && IsValidPort(dataStore->split_socks_port);
     }
 
     inline ProcessEntrySet LoadSplitExclusionEntries() {
@@ -110,6 +114,14 @@ namespace NekoRay {
         auto set = SplitExclusionEntrySet(dataStore->split_exclusion_entries, &warnings);
         for (const auto &w: warnings) MW_show_log("[Split] " + w);
         return set;
+    }
+
+    inline const ProcessEntrySet &SplitEntries(const QSharedPointer<BuildConfigStatus> &status) {
+        if (!status->splitEntrySetLoaded) {
+            status->splitEntrySet = LoadSplitExclusionEntries();
+            status->splitEntrySetLoaded = true;
+        }
+        return status->splitEntrySet;
     }
 
     // mod6: folder rules of all actions merged and ordered for
@@ -368,6 +380,13 @@ namespace NekoRay {
             {"protocol", "blackhole"},
             {"tag", "block"},
         };
+        // mod18: chain outbound to the private Split instance.
+        // Split apps that reach this core via System Proxy/VPN are
+        // routed here (rules prepended at final assembly), so they
+        // still exit through the Split profile.
+        if (SplitExclusionApplies(status) && SplitEntries(status).any()) {
+            status->outbounds += SplitSocksOutboundV2Ray(dataStore->split_socks_port);
+        }
 
         // DNS out
         if (!status->forTest) {
@@ -466,11 +485,12 @@ namespace NekoRay {
         // user domain/IP rules (explicit app choice wins). Process
         // matching uses the mod5-patched core: attrs process_name /
         // process_path resolved from the connection's source port.
-        // Split exclusion rules are collected separately and
+        // Split chain rules are collected separately and
         // prepended before everything at final assembly, so they
-        // also win over chain/DNS/custom rules for split apps.
+        // also win over chain-mapping/DNS/custom rules (incl. a
+        // Direct app-list entry) for split apps.
         if (SplitExclusionApplies(status)) {
-            status->splitExclusionRules = SplitExclusionRulesV2Ray(LoadSplitExclusionEntries());
+            status->splitExclusionRules = SplitExclusionRulesV2Ray(SplitEntries(status));
         }
         if (!status->forTest) {
             auto appRules = LoadAppProcessRules();
@@ -970,6 +990,11 @@ namespace NekoRay {
             {"type", "block"},
             {"tag", "block"},
         };
+        // mod18: chain outbound to the private Split instance
+        // (see the V2Ray builder).
+        if (SplitExclusionApplies(status) && SplitEntries(status).any()) {
+            status->outbounds += SplitSocksOutboundSingBox(dataStore->split_socks_port);
+        }
         if (!status->forTest) {
             status->outbounds += QJsonObject{
                 {"type", "dns"},
@@ -1115,7 +1140,7 @@ namespace NekoRay {
         // mod5: app/process rules (native sing-box process_name/path,
         // case-insensitive in the mod5-patched core) + Microsoft
         // domain rules, before user domain/IP rules.
-        // Split exclusion rules are collected separately and
+        // Split chain rules are collected separately and
         // prepended before everything at final assembly (incl.
         // the DNS-hijack and VPN TUN process rules below), on the
         // same user inbounds incl. tun-in in VPN mode.
@@ -1123,7 +1148,7 @@ namespace NekoRay {
             QJsonArray userInbounds{"mixed-in", "http-in"};
             if (IS_NEKO_BOX_INTERNAL_TUN && dataStore->spmode_vpn) userInbounds += "tun-in";
             status->splitExclusionRules =
-                SplitExclusionRulesSingBox(LoadSplitExclusionEntries(), userInbounds);
+                SplitExclusionRulesSingBox(SplitEntries(status), userInbounds);
         }
         if (!status->forTest) {
             auto appRules = LoadAppProcessRules();
@@ -1276,18 +1301,25 @@ namespace NekoRay {
             process_name_rule = "," + QJsonObject2QString(rule, false);
         }
 
-        // Split conflict-avoidance in the external TUN sidecar:
-        // split apps go direct here, before the VPN process/CIDR
-        // rules, so they never enter the main SOCKS inbound (and
-        // win over a white-list VPN process rule naming them).
-        // Injected through the same placeholder so a user-supplied
-        // vpn/sing-box-vpn.json override gets it too. The sidecar
-        // is restarted on Split start/stop to pick this up
+        // Split conflict-avoidance in the external TUN sidecar
+        // (mod18 chain): split apps captured by the TUN are chained
+        // straight to the private Split instance (split-socks),
+        // before the VPN process/CIDR rules, so they never enter
+        // the main SOCKS inbound and still exit through the Split
+        // profile (win over a white-list VPN process rule naming
+        // them; direct here was the mod16/17 bug). Injected through
+        // the same placeholder so a user-supplied
+        // vpn/sing-box-vpn.json override gets the rules too; the
+        // split-socks outbound is injected below even if the
+        // override template lacks the placeholder. The sidecar is
+        // restarted on Split start/stop to pick this up
         // (ui/app_mode.cpp reloadMainForSplitExclusion).
-        if (dataStore->split_exclusion_active) {
+        const bool splitChainSidecar = dataStore->split_exclusion_active &&
+                                       IsValidPort(dataStore->split_socks_port);
+        if (splitChainSidecar) {
             QString exclusion_rules;
             for (const auto &rule: SplitExclusionRulesSingBox(LoadSplitExclusionEntries(),
-                                                              QJsonArray(), "direct")) {
+                                                              QJsonArray())) {
                 exclusion_rules += "," + QJsonObject2QString(rule.toObject(), false);
             }
             process_name_rule = exclusion_rules + process_name_rule;
@@ -1326,6 +1358,22 @@ namespace NekoRay {
                           .replace("%SNIFF%", EffectiveSniffingMode() != SniffingMode::DISABLE ? "true" : "false")
                           .replace("%SNIFF_OVERRIDE%", EffectiveSniffingMode() == SniffingMode::FOR_DESTINATION ? "true" : "false")
                           .replace("%PORT%", Int2String(dataStore->inbound_socks_port));
+        // mod18: split-socks outbound for the chain rules above.
+        // The bundled template carries %SPLIT_SOCKS_OUTBOUND%; a
+        // user override without it gets the outbound injected as
+        // the first outbounds entry instead, so the chain rules
+        // never reference a missing outbound.
+        if (config.contains("%SPLIT_SOCKS_OUTBOUND%")) {
+            config.replace("%SPLIT_SOCKS_OUTBOUND%",
+                           splitChainSidecar
+                               ? QJsonObject2QString(SplitSocksOutboundSingBox(dataStore->split_socks_port), false) + ","
+                               : QString());
+        } else if (splitChainSidecar) {
+            auto outboundJson = QJsonObject2QString(SplitSocksOutboundSingBox(dataStore->split_socks_port), false);
+            auto at = config.indexOf("\"outbounds\"");
+            auto bracket = at >= 0 ? config.indexOf('[', at) : -1;
+            if (bracket >= 0) config.insert(bracket + 1, outboundJson + ",");
+        }
         // hook.js
         auto source = qjs::ReadHookJS();
         if (!source.isEmpty()) {

@@ -24,6 +24,7 @@
         }
     ],
     "outbounds": [
+        %SPLIT_SOCKS_OUTBOUND%
         {
             "type": "socks",
             "tag": "nekoray-socks",

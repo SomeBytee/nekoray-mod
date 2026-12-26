@@ -1,4 +1,4 @@
-# Nekoray 2.28-mod17 — Windows x64 (portable)
+# Nekoray 2.28-mod18 — Windows x64 (portable)
 
 Our modded build of Nekoray 2.28, kept exactly as the original
 looks and works, with modern protocol support and UI/routing
@@ -6,10 +6,36 @@ improvements added on top. Existing profiles and saved settings
 are preserved. Unsigned exe; SmartScreen may warn.
 
 **Download:** see the [Releases](../../releases) page for the
-Windows ZIP (`nekoray-2.28-mod17-windows64.zip`, tag `2.28-mod17`).
+Windows ZIP (`nekoray-2.28-mod18-windows64.zip`, tag `2.28-mod18`).
 Extract fresh and copy your old `config` folder over. Verify the
 ZIP against the release's `SHA256SUMS.txt` (the CI-built ZIP hash
 is published there; it differs from any locally built copy).
+
+New in mod18:
+- Split connection + System Proxy conflict fixed. Apps that use
+  the Windows system proxy themselves (Chrome, Discord) connect
+  to the main connection on loopback, where the ProxiFyre driver
+  never sees them; mod16/17 then sent them direct in the main
+  core, so Discord would not open and Chrome ignored Split.
+  Now the main connection chains split apps to the private Split
+  instance (highest-precedence process rules -> split-socks
+  outbound, both cores + external VPN TUN sidecar), so they
+  still exit through the chosen Split config. Wins over app
+  Proxy/Direct/Block lists (incl. Discord in Direct), Microsoft
+  rules, domain/IP/DNS and custom rules. Start: private instance
+  first, then main reloads with the chain; Stop: chain removed
+  and main reloaded first, then the engine stops. Split off =
+  routing exactly as before. Log: "[Split] Split apps chained
+  to Split connection in main connection".
+- tools/release_guard.py added: pre-push checks (binary patch
+  with flag PNGs, normal-size exe/no embedded payload,
+  proxifyre/ folder or CI download-engine warning, ndisrd.sys
+  never bundled, no linked .b64 resources). Dead
+  res/appmode.qrc + res/appmode/*.b64 removed from the repo.
+- All mod17 features kept: normal exe (no embedded payload),
+  plain proxifyre/ folder + Download engine, Install/Uninstall
+  driver, child/DNS/LAN options, async start, update dialog
+  MB/speed, Install update from ZIP.
 
 New in mod17:
 - nekoray.exe is a normal GUI exe again: the ProxiFyre engine is

@@ -1,32 +1,55 @@
 #pragma once
 
-// Split conflict-avoidance routing.
+// Split conflict-avoidance routing (mod18: chain, not direct).
 //
 // While a Split connection (ProxiFyre) is Running, the enabled
-// split apps/folders are handled exclusively by Split. The main
-// connection (System Proxy / VPN TUN) must not touch them: if such
-// an app's traffic still reaches the main core (it explicitly uses
-// the system proxy, the TUN captures it, DNS leaks, ...), the main
-// routing sends it direct/bypass instead of applying the app
-// Proxy/Direct/Block lists, Microsoft rules, domain/IP rules or
-// even user custom rules. Exclusion rules therefore have the
-// highest precedence in the generated main config. When Split
-// stops, the exclusion is removed and routing is exactly as
-// before.
+// split apps/folders belong to Split exclusively. But ProxiFyre
+// cannot capture everything an app does: apps honoring the
+// Windows system proxy (Chrome, Discord/Electron, ...) connect to
+// 127.0.0.1:<main HTTP port> instead of the real destination, and
+// loopback/LAN bypass means the driver never sees that traffic.
+// VPN TUN mode likewise captures split apps before the driver.
+// mod16/17 sent such traffic direct/bypass in the main core,
+// which broke the apps (direct is not the Split config: Discord
+// would not open, Chrome ignored Split). mod18 instead CHAINS it:
+// highest-precedence process rules in the main config send split
+// apps to the "split-socks" outbound, a SOCKS5 client to the
+// private Split instance (127.0.0.1:<split_socks_port>), so the
+// traffic still exits through the selected Split profile exactly
+// as if ProxiFyre had captured it. The rules win over app
+// Proxy/Direct/Block lists, Microsoft rules, domain/IP/DNS rules
+// and user custom rules. When Split stops, the chain is removed
+// (main reloaded first, engine stopped after) and routing is
+// exactly as before.
+//
+// Process identification on the proxy inbounds: both patched
+// cores resolve the owning process from the connection's source
+// IP/port (V2Ray: app/router process_windows.go lookup in the
+// extended TCP/UDP table, cached in attrs; sing-box: router
+// match0 -> process.FindProcessInfo, same table). That works for
+// HTTP/SOCKS/mixed inbounds, not only TUN: a system-proxy
+// connection's source socket is owned by the app itself. UDP
+// (SOCKS associate / TUN) resolves via the UDP table.
+//
+// Loop prevention: the private Split instance builds with
+// excludeSplit=false (never chains to itself), and ProxiFyre
+// excludes nekoray.exe + every core exe by name, so the main
+// core's loopback connection to the private instance is never
+// captured by the driver.
 //
 // Runtime state lives in DataStore (split_exclusion_active /
-// split_exclusion_entries / split_exclusion_count, NOT persisted):
-// a snapshot of the enabled split entries taken when Split reaches
-// Running, cleared when the session ends. Editing the split list
-// while Running does not change the snapshot (same as the engine
-// config, which is also fixed at start).
+// split_exclusion_entries / split_exclusion_count /
+// split_socks_port, NOT persisted): a snapshot of the enabled
+// split entries + the private SOCKS port, set when Split reaches
+// Running (private instance already listening), cleared on stop
+// before teardown. Editing the split list while Running does not
+// change the snapshot (same as the engine config).
 //
 // This header is pure (no dataStore, no logging) so the
-// classification and rule emission are harness-tested
-// (test/mod16_harness.cpp). db/ConfigBuilder.cpp wires it into
-// both core builders and the external VPN (TUN sidecar) config;
-// the private Split instance build opts out (excludeSplit=false)
-// so its traffic still goes through the selected profile.
+// classification, rule emission and outbound emission are
+// harness-tested (test/mod18_harness.cpp). db/ConfigBuilder.cpp
+// wires it into both core builders and the external VPN (TUN
+// sidecar) config.
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -155,10 +178,43 @@ namespace NekoRay {
         return folders;
     }
 
-    // V2Ray exclusion rules: direct/bypass via the mod5-patched
-    // core's process_name/process_path attrs, on the user inbounds
-    // only (chain-mapping inbounds are never excluded). Caller
-    // prepends these before every other routing rule.
+    // Outbound tag of the chain to the private Split instance,
+    // in both cores and the external TUN sidecar.
+    inline QString SplitSocksTag() { return QStringLiteral("split-socks"); }
+
+    // V2Ray chain outbound: SOCKS5 client to the private Split
+    // instance. The socks outbound speaks UDP ASSOCIATE for UDP
+    // destinations, so SOCKS-associate/TUN UDP from split apps
+    // (voice, QUIC) chains too, not only TCP.
+    inline QJsonObject SplitSocksOutboundV2Ray(int port) {
+        return QJsonObject{
+            {"protocol", "socks"},
+            {"tag", SplitSocksTag()},
+            {"settings", QJsonObject{
+                             {"servers", QJsonArray{QJsonObject{
+                                             {"address", "127.0.0.1"},
+                                             {"port", port},
+                                         }}},
+                         }},
+        };
+    }
+
+    // sing-box chain outbound (main config + TUN sidecar).
+    // udp_fragment mirrors the sidecar's nekoray-socks outbound.
+    inline QJsonObject SplitSocksOutboundSingBox(int port) {
+        return QJsonObject{
+            {"type", "socks"},
+            {"tag", SplitSocksTag()},
+            {"server", "127.0.0.1"},
+            {"server_port", port},
+            {"udp_fragment", true},
+        };
+    }
+
+    // V2Ray chain rules via the mod5-patched core's
+    // process_name/process_path attrs, on the user inbounds only
+    // (chain-mapping inbounds are never chained). Caller prepends
+    // these before every other routing rule.
     inline QJsonArray SplitExclusionRulesV2Ray(const ProcessEntrySet &set) {
         QJsonArray rules;
         auto addRule = [&](const QStringList &entries, const QString &attr) {
@@ -169,7 +225,7 @@ namespace NekoRay {
                 {"type", "field"},
                 {"inboundTag", QJsonArray{"socks-in", "http-in"}},
                 {"attrs", QString("attrs.get(\"%1\",\"\") in %2").arg(attr, listJson)},
-                {"outboundTag", "bypass"},
+                {"outboundTag", SplitSocksTag()},
             };
         };
         addRule(set.paths, "process_path");
@@ -181,23 +237,23 @@ namespace NekoRay {
                 {"type", "field"},
                 {"inboundTag", QJsonArray{"socks-in", "http-in"}},
                 {"attrs", QString("attrs.get(\"process_path\",\"\").startswith(%1)").arg(folderLiteral)},
-                {"outboundTag", "bypass"},
+                {"outboundTag", SplitSocksTag()},
             };
         }
         addRule(set.names, "process_name");
         return rules;
     }
 
-    // sing-box exclusion rules (native process_name/process_path/
+    // sing-box chain rules (native process_name/process_path/
     // process_path_prefix of the patched core). inbounds restricts
     // the rules to the user inbounds (mixed/http/tun); pass an
     // empty array for the external VPN TUN sidecar, whose only
-    // inbound is the TUN. outboundTag is "bypass" in the main
-    // config and "direct" in the sidecar config (which has no
-    // bypass outbound).
+    // inbound is the TUN. Both chain to split-socks: the sidecar
+    // talks to the private instance directly, bypassing the main
+    // core entirely.
     inline QJsonArray SplitExclusionRulesSingBox(const ProcessEntrySet &set,
                                                  const QJsonArray &inbounds,
-                                                 const QString &outboundTag = QStringLiteral("bypass")) {
+                                                 const QString &outboundTag = QStringLiteral("split-socks")) {
         QJsonArray rules;
         auto addRule = [&](const QStringList &entries, const QString &field) {
             if (entries.isEmpty()) return;
