@@ -859,3 +859,35 @@ Recv/Send signatures — no other defects found.
   firewall variant args/verify/trim), vet Linux+windows.
 - test/mod14_harness.cpp: embedded engine extraction/pin.
 - Regression harnesses mod13..mod1.
+
+## 21. mod15: Split connection async start + perf, update dialog/ZIP install
+
+- GUI ui/app_mode.cpp rewritten as async state machine
+  (Stopped/Starting/Running/Stopping): session worker thread
+  owns private core/external cores/appcore, generation+cancel,
+  Stop during Starting cancels, no UI-thread waits/processEvents,
+  log lines batched ~4x/sec. stopAppModeSync bounded for exit.
+- appcore: NETWORK capture handle opens LAST (after relay,
+  SOCKS check, firewall rules), QueueTime 4000->1000ms, async
+  sampled logging (redirect/relay/udp first-N then sampled,
+  first-reply true first per flow, cap 5), lock-free throttled
+  flow touch, RWMutex direct/redirect lookup, cached clock,
+  attribution sleeps removed (forced-fresh owner table).
+- Update dialog: total/downloaded/remaining MB, speed, %, ETA;
+  verify/extract on worker thread. Program menu "Install
+  update from ZIP...": any-version ZIP, completeness gate,
+  shared applyStagedUpdate swap preserving config/.
+- README: mod10-mod14 marked BUG (Split connection broken, do
+  not download/test); mod15 no marker.
+- Rebuild appcore (go1.23.4 windows/amd64 -trimpath -s -w,
+  mod15 appcore e8071eba...22f), regen b64 + pin, bump
+  version, rebuild GUI both variants, strip. Patch slim style.
+
+### mod15 tests
+
+- appcore go test + -race, perf_test.go (sampling, async
+  logger, touch throttle, attribution), vet/build windows,
+  --selftest 5 pass 3 skip.
+- test/mod15_harness.cpp 41/41 (log batcher, progress format/
+  speed/ETA, ZIP validation/staged root/gate); regression
+  mod14 5/5, mod8 40/40, earlier harnesses per mod14.

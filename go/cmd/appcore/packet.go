@@ -107,13 +107,31 @@ func parsePacket(p []byte) (pktInfo, bool) {
 	if len(p) < in.l4Off+4 {
 		return in, false
 	}
+	// Validate the L4 segment length now: rewriteAddrs writes the
+	// checksum at a fixed offset inside the segment, so a truncated
+	// TCP/UDP header must be rejected here (passed unchanged) rather
+	// than panicking mid-rewrite and reinjecting a half-rewritten
+	// packet (mod15 audit).
+	segLen := l4Len(p, in)
 	in.srcPort = binary.BigEndian.Uint16(p[in.l4Off:])
 	in.dstPort = binary.BigEndian.Uint16(p[in.l4Off+2:])
 	if in.proto == protoTCP {
-		if len(p) < in.l4Off+14 {
+		if segLen < 20 {
+			return in, false
+		}
+		hdrLen := int(p[in.l4Off+12]>>4) * 4
+		if hdrLen < 20 || hdrLen > segLen {
 			return in, false
 		}
 		in.tcpFlags = p[in.l4Off+13]
+	} else { // UDP
+		if segLen < 8 {
+			return in, false
+		}
+		udpLen := int(binary.BigEndian.Uint16(p[in.l4Off+4:]))
+		if udpLen < 8 || udpLen > segLen {
+			return in, false
+		}
 	}
 	return in, true
 }
@@ -137,9 +155,17 @@ func isDirectDst(dst netip.Addr) bool {
 		if b[0] == 192 && b[1] == 0 && b[2] == 0 { // 192.0.0.0/24 special
 			return true
 		}
-		if b[0] == 198 && (b[1]&0xfe) == 18 { // 198.18.0.0/15 benchmarking
-			return true
-		}
+		// 198.18.0.0/15 is NOT direct: it is the FakeDNS/FakeIP pool
+		// (v2ray fakedns default, sing-box fakeip default) and
+		// Nekoray enables FakeDNS by default. The private core
+		// answers selected-app DNS with fake IPs from this pool;
+		// treating them as direct sent the app's connection to a
+		// fake address out the real interface, where it blackholes
+		// (mod14 user log: DNS replies logged, apps never worked).
+		// Redirected to the relay instead, the private core's
+		// fakedns/TLS/QUIC sniffing restores the domain. Real
+		// benchmarking-range destinations are vanishingly rare and
+		// tunneling them is harmless.
 		if b[0] == 100 && b[1]&0xc0 == 64 { // 100.64.0.0/10 CGNAT shared space
 			return true
 		}
@@ -249,7 +275,7 @@ func rewriteAddrs(p []byte, in pktInfo, newSrc netip.Addr, newSrcPort uint16,
 		ckOff = 6
 	}
 	seg[ckOff], seg[ckOff+1] = 0, 0
-	c := l4Checksum(newSrc, newDst, in.proto, seg)
+	c := l4Checksum(in.version, newSrc, newDst, in.proto, seg)
 	if in.proto == protoUDP && c == 0 {
 		c = 0xffff // 0 means "no checksum" in UDP; avoid emitting it
 	}
@@ -257,22 +283,37 @@ func rewriteAddrs(p []byte, in pktInfo, newSrc netip.Addr, newSrcPort uint16,
 }
 
 func l4Len(p []byte, in pktInfo) int {
+	var segLen int
 	if in.version == 4 {
 		total := int(binary.BigEndian.Uint16(p[2:4]))
 		if total > len(p) {
 			total = len(p)
 		}
-		return total - in.l4Off
+		segLen = total - in.l4Off
+	} else {
+		payload := int(binary.BigEndian.Uint16(p[4:6]))
+		end := 40 + payload
+		if payload == 0 || end > len(p) { // jumbogram / padding: use capture len
+			end = len(p)
+		}
+		if end < in.l4Off {
+			return 0
+		}
+		segLen = end - in.l4Off
 	}
-	payload := int(binary.BigEndian.Uint16(p[4:6]))
-	end := 40 + payload
-	if payload == 0 || end > len(p) { // jumbogram / padding: use capture len
-		end = len(p)
-	}
-	if end < in.l4Off {
+	if segLen < 0 {
 		return 0
 	}
-	return end - in.l4Off
+	// UDP: the checksum (and the receiver) cover only the UDP length,
+	// which may be shorter than the IP payload (trailing padding).
+	// Checksumming the padding too produces a segment the receiving
+	// stack drops as corrupt.
+	if in.proto == protoUDP && segLen >= 8 && len(p) >= in.l4Off+8 {
+		if udpLen := int(binary.BigEndian.Uint16(p[in.l4Off+4:])); udpLen >= 8 && udpLen < segLen {
+			segLen = udpLen
+		}
+	}
+	return segLen
 }
 
 func checksum(b []byte) uint16 {
@@ -297,9 +338,14 @@ func fold(sum uint32) uint16 {
 	return uint16(sum)
 }
 
-func l4Checksum(src, dst netip.Addr, proto uint8, seg []byte) uint16 {
+// l4Checksum: the pseudo-header family follows the PACKET version,
+// not the address form. A v6 packet carrying v4-mapped addresses
+// (::ffff:a.b.c.d) still checksums over 16-byte pseudo-header
+// addresses; using the 4-byte form there made every reflected
+// mapped-v6 segment fail checksum at the receiver (mod15 audit).
+func l4Checksum(version int, src, dst netip.Addr, proto uint8, seg []byte) uint16 {
 	var sum uint32
-	if src.Unmap().Is4() {
+	if version == 4 {
 		s := src.Unmap().As4()
 		d := dst.Unmap().As4()
 		sum = sumWords(sum, s[:])
@@ -327,5 +373,78 @@ func verifyChecksums(p []byte, in pktInfo) bool {
 	if in.proto == protoUDP && seg[6] == 0 && seg[7] == 0 {
 		return in.version == 4 // zero UDP checksum legal only for v4
 	}
-	return l4Checksum(in.src, in.dst, in.proto, seg) == 0
+	return l4Checksum(in.version, in.src, in.dst, in.proto, seg) == 0
+}
+
+// clampMSS caps the TCP MSS option of a SYN/SYN-ACK segment at
+// maxMSS, in place. Reflection NAT otherwise leaks loopback MSS
+// values across the boundary: the relay listener's SYN-ACK advertises
+// the loopback MSS (~65495), inviting the app to emit segments far
+// larger than the real interface MTU, and the app's SYN MSS (sized
+// for its egress interface, possibly a large-MTU VPN adapter) lets
+// the relay emit oversize segments that are then injected inbound on
+// the physical interface, where oversize inbound packets may be
+// dropped. Clamping both directions to a plain Ethernet MSS keeps
+// every reflected segment within any real interface MTU; the stream
+// is copied through SOCKS anyway, so nothing is lost. Caller must
+// recompute checksums after clamping (rewriteAddrs does). Returns
+// true if the option was changed. Non-SYN or malformed options are
+// left untouched.
+func clampMSS(p []byte, in pktInfo, maxMSS uint16) bool {
+	if in.proto != protoTCP || in.tcpFlags&tcpSYN == 0 {
+		return false
+	}
+	segLen := l4Len(p, in)
+	if segLen < 20 || len(p) < in.l4Off+segLen {
+		return false
+	}
+	hdrLen := int(p[in.l4Off+12]>>4) * 4
+	if hdrLen < 20 || hdrLen > segLen {
+		return false
+	}
+	opts := p[in.l4Off+20 : in.l4Off+hdrLen]
+	for len(opts) > 0 {
+		switch opts[0] {
+		case 0: // end of options
+			return false
+		case 1: // NOP
+			opts = opts[1:]
+			continue
+		}
+		if len(opts) < 2 {
+			return false
+		}
+		olen := int(opts[1])
+		if olen < 2 || olen > len(opts) {
+			return false
+		}
+		if opts[0] == 2 && olen == 4 { // MSS
+			if mss := binary.BigEndian.Uint16(opts[2:4]); mss > maxMSS {
+				binary.BigEndian.PutUint16(opts[2:4], maxMSS)
+				return true
+			}
+			return false
+		}
+		opts = opts[olen:]
+	}
+	return false
+}
+
+// maxReflectedMSS is the MSS clamp for reflected SYN segments.
+func maxReflectedMSS(version int) uint16 {
+	if version == 6 {
+		return 1440 // 1500 - 40 (v6) - 20 (TCP)
+	}
+	return 1460 // 1500 - 20 (v4) - 20 (TCP)
+}
+
+// isFakeIPDst reports whether dst is in the FakeDNS/FakeIP pool
+// (198.18.0.0/15); used for a one-time diagnostic log line.
+func isFakeIPDst(dst netip.Addr) bool {
+	dst = dst.Unmap()
+	if !dst.Is4() {
+		return false
+	}
+	b := dst.As4()
+	return b[0] == 198 && (b[1]&0xfe) == 18
 }

@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -26,18 +27,88 @@ import (
 //   8 other fatal error
 //   1 selftest failure (--selftest only)
 
-const version = "appcore 1.0.0 (nekoray 2.28-mod10 App Mode)"
+const version = "appcore 1.0.0 (nekoray 2.28-mod15 App Mode)"
 
+// logger is asynchronous (mod15): logf formats the line and does a
+// non-blocking enqueue; a single writer goroutine owns the actual
+// writes (stderr pipe + log file) in enqueue order. The packet loop
+// must never stall on a full pipe or a slow GUI log consumer — when
+// the buffer is full, lines are dropped and counted, and the count
+// is reported by the writer on close. Callers that log per-event
+// additionally sample (shouldLogSample) so they don't even format
+// suppressed lines.
 type logger struct {
-	mu sync.Mutex
-	w  io.Writer
+	mu        sync.RWMutex // guards closed; writer never takes it
+	closed    bool
+	ch        chan string
+	done      chan struct{} // writer goroutine finished (buffer drained)
+	dropped   atomic.Int64
+	closeOnce sync.Once
+	// flushTimeout bounds close()'s drain wait: if the stderr pipe
+	// consumer is wedged, exit must not hang on logging.
+	flushTimeout time.Duration
+}
+
+const logBufferLines = 1024
+
+func newLogger(w io.Writer) *logger { return newLoggerSize(w, logBufferLines) }
+
+func newLoggerSize(w io.Writer, bufLines int) *logger {
+	l := &logger{ch: make(chan string, bufLines), done: make(chan struct{}),
+		flushTimeout: 2 * time.Second}
+	go func() {
+		defer close(l.done)
+		for line := range l.ch {
+			io.WriteString(w, line)
+		}
+		if n := l.dropped.Load(); n > 0 {
+			fmt.Fprintf(w, "%s appcore: log: dropped %d line(s) (async buffer full)\n",
+				time.Now().Format("2006-01-02 15:04:05.000"), n)
+		}
+	}()
+	return l
 }
 
 func (l *logger) logf(format string, args ...any) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	fmt.Fprintf(l.w, "%s appcore: %s\n", time.Now().Format("2006-01-02 15:04:05.000"),
+	line := fmt.Sprintf("%s appcore: %s\n", time.Now().Format("2006-01-02 15:04:05.000"),
 		fmt.Sprintf(format, args...))
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	if l.closed {
+		l.dropped.Add(1)
+		return
+	}
+	select {
+	case l.ch <- line:
+	default:
+		l.dropped.Add(1)
+	}
+}
+
+// close stops accepting lines and drains the buffer (bounded by
+// flushTimeout so a wedged pipe consumer cannot hang exit; the
+// process is exiting anyway). Safe via defer on every exit path;
+// logf after close is a counted no-op (relay goroutines may outlive
+// it briefly).
+func (l *logger) close() {
+	l.closeOnce.Do(func() {
+		l.mu.Lock()
+		l.closed = true
+		close(l.ch)
+		l.mu.Unlock()
+		select {
+		case <-l.done:
+		case <-time.After(l.flushTimeout):
+		}
+	})
+}
+
+// shouldLogSample gates per-event log lines: the first `first`
+// events (n is the 1-based event count) always log, then every
+// `every`-th. Check before formatting so suppressed events cost
+// only the counter increment.
+func shouldLogSample(n, first, every int64) bool {
+	return n <= first || (every > 0 && n%every == 0)
 }
 
 func writeStatus(path, content string) {
@@ -105,7 +176,8 @@ func run(args []string) int {
 			fmt.Fprintf(os.Stderr, "appcore: cannot open logFile %s: %v (continuing, stderr only)\n", cfg.LogFile, err)
 		}
 	}
-	lg := &logger{w: logW}
+	lg := newLogger(logW)
+	defer lg.close() // registered after the log-file close: flushes first
 	lg.logf("%s starting, socks=%s apps=%d parentPid=%d", version, cfg.SocksAddr, len(cfg.Apps), cfg.ParentPid)
 	if cfg.ParentPid > 0 && !processAlive(cfg.ParentPid) {
 		lg.logf("parent pid %d already gone, exiting", cfg.ParentPid)
@@ -218,7 +290,6 @@ func run(args []string) int {
 	for _, p := range cfg.ExcludePids {
 		proc.excludePids[p] = true
 	}
-	proc.internalPort = rel.isInternalPort
 
 	code, err := runEngine(cfg, proc, rel, lg, stop, func() {
 		writeStatus(cfg.StatusFile, "ready")

@@ -125,6 +125,7 @@ func selftestChecks() []checkResult {
 		{"224.0.0.251", 5353, false}, // mDNS multicast direct
 		{"8.8.8.8", 53, true},
 		{"169.254.1.1", 80, false},
+		{"198.18.23.45", 443, true}, // FakeDNS pool: redirect, never direct
 	}
 	var derr error
 	for _, c := range decCases {
@@ -158,7 +159,7 @@ func buildTCP4(src netip.Addr, srcPort uint16, dst netip.Addr, dstPort uint16, f
 	p[32] = 5 << 4
 	p[33] = flags
 	copy(p[40:], payload)
-	binary.BigEndian.PutUint16(p[36:38], l4Checksum(src, dst, protoTCP, p[20:]))
+	binary.BigEndian.PutUint16(p[36:38], l4Checksum(4, src, dst, protoTCP, p[20:]))
 	return p
 }
 
@@ -175,7 +176,7 @@ func buildUDP6(src netip.Addr, srcPort uint16, dst netip.Addr, dstPort uint16, p
 	binary.BigEndian.PutUint16(p[42:44], dstPort)
 	binary.BigEndian.PutUint16(p[44:46], uint16(8+len(payload)))
 	copy(p[48:], payload)
-	c := l4Checksum(src, dst, protoUDP, p[40:])
+	c := l4Checksum(6, src, dst, protoUDP, p[40:])
 	if c == 0 {
 		c = 0xffff
 	}
@@ -293,8 +294,9 @@ func selftestRelaySetup(cfg *config) (*relay, *flowTable, func(), error) {
 
 func seedFlow(flows *flowTable, proto uint8, appPort uint16, dst string, dstPort uint16) {
 	key := flowKey{proto, netip.MustParseAddr("192.168.1.5"), appPort, netip.MustParseAddr(dst), dstPort}
-	e := &flowEntry{key: key, origSrc: key.src, origDst: key.dst,
-		expires: time.Now().Add(time.Hour), lastSeen: time.Now()}
+	e := &flowEntry{key: key, origSrc: key.src, origDst: key.dst}
+	e.setExpires(time.Now().Add(time.Hour))
+	e.setLastSeen(time.Now())
 	flows.mu.Lock()
 	flows.redir[key] = e
 	flows.byRelay[relayKey{proto, false, appPort}] = e

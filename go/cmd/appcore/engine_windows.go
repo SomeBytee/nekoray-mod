@@ -32,6 +32,18 @@ const (
 	invalidHandle      = ^uintptr(0)
 )
 
+// NETWORK queue sizing. Length/size stay generous so bursts don't
+// drop; QueueTime drops 4000 -> 1000 ms (mod15): it bounds how long
+// the driver holds a packet waiting for us, and 4 s of held
+// system-wide traffic is a visible hang whenever the loop stalls.
+// The loop now starts immediately after the handle opens and never
+// sleeps/blocks on logging, so 1 s is ample headroom.
+const (
+	wdQueueLength = 8192
+	wdQueueTimeMs = 1000
+	wdQueueSize   = 16 * 1024 * 1024
+)
+
 // Socket layer: RECV_ONLY is mandatory (WinDivert docs: "must be
 // opened with WINDIVERT_FLAG_RECV_ONLY"; official socketdump uses
 // SNIFF|RECV_ONLY). Without it WinDivertOpen fails with
@@ -199,9 +211,9 @@ func driverSelftest() []checkResult {
 		out = append(out, checkResult{"WinDivert NETWORK open + SetParam",
 			fmt.Errorf("WinDivertOpen(NETWORK) failed: %s", describeOpenError(err))})
 	} else {
-		wd.SetParam(h, wdParamQueueLength, 8192)
-		wd.SetParam(h, wdParamQueueTime, 4000)
-		wd.SetParam(h, wdParamQueueSize, 16*1024*1024)
+		wd.SetParam(h, wdParamQueueLength, wdQueueLength)
+		wd.SetParam(h, wdParamQueueTime, wdQueueTimeMs)
+		wd.SetParam(h, wdParamQueueSize, wdQueueSize)
 		wd.Close(h)
 		out = append(out, checkResult{"WinDivert NETWORK open + SetParam", nil})
 	}
@@ -282,7 +294,10 @@ type attributor struct {
 	sockets  map[sockKey]sockEntry
 	exeCache map[int]exeEntry
 	tables   map[tableKey]tableEntry
-	lg       *logger
+	// forced: last forced owner-table refresh per table (rate limit
+	// for the unknown-owner path, see attribute).
+	forced map[tableKey]time.Time
+	lg     *logger
 }
 type sockEntry struct {
 	pid  int
@@ -310,7 +325,7 @@ type ownerRow struct {
 func newAttributor(lg *logger) *attributor {
 	return &attributor{
 		sockets: map[sockKey]sockEntry{}, exeCache: map[int]exeEntry{},
-		tables: map[tableKey]tableEntry{}, lg: lg,
+		tables: map[tableKey]tableEntry{}, forced: map[tableKey]time.Time{}, lg: lg,
 	}
 }
 
@@ -350,18 +365,28 @@ func (a *attributor) exePath(pid int) string {
 	return p
 }
 
-// ownerPids via iphlpapi GetExtendedTcp/UdpTable (OWNER_PID), cached 200ms.
+// ownerPids via iphlpapi GetExtendedTcp/UdpTable (OWNER_PID), cached
+// 200 ms. force bypasses the cache for a fresh table — used once on
+// the unknown-owner path, where the cached table may predate the
+// connect() by up to 200 ms — but forced refreshes are rate-limited
+// to one per 10 ms per table so a burst of unknown flows cannot
+// turn the packet loop into a table-query loop.
 func (a *attributor) ownerPids(proto uint8, is6 bool, localPort uint16,
-	dst netip.Addr, dstPort uint16) []int {
-	a.mu.Lock()
+	dst netip.Addr, dstPort uint16, force bool) []int {
 	tk := tableKey{proto, is6}
+	a.mu.Lock()
 	ent, ok := a.tables[tk]
+	stale := !ok || time.Since(ent.at) > 200*time.Millisecond
+	if force && !stale && time.Since(a.forced[tk]) > 10*time.Millisecond {
+		stale = true
+	}
 	a.mu.Unlock()
-	if !ok || time.Since(ent.at) > 200*time.Millisecond {
+	if stale {
 		rows := queryOwnerTable(proto, is6)
 		ent = tableEntry{rows, time.Now()}
 		a.mu.Lock()
 		a.tables[tk] = ent
+		a.forced[tk] = ent.at
 		a.mu.Unlock()
 	}
 	var exact, any []int
@@ -462,44 +487,32 @@ func queryOwnerTable(proto uint8, is6 bool) []ownerRow {
 }
 
 // attribute implements processor.attribute. Ambiguous shared ports:
-// redirect only if every owner matches; otherwise direct (fail-open).
+// redirect only if every owner matches; otherwise direct (fail-open,
+// see decideOwners).
+//
+// mod15: NO sleeps. This runs in the packet loop, so the old
+// 5 ms x2 retry on unknown owner stalled every queued packet
+// system-wide. The socket-event table either knows the owner or it
+// doesn't; on a miss we do one forced-fresh owner-table query (the
+// cached table can predate the connect() — that, not event lag, is
+// the usual miss, and a fresh GetExtendedTcpTable already contains
+// the SYN_SENT entry). Still unknown => fail-open direct; UDP gets
+// only a 3 s direct cache (flow.go) so a later datagram retries.
 func (a *attributor) attribute(match *matcher) func(uint8, uint16, netip.Addr, uint16) (int, string, bool) {
 	return func(proto uint8, srcPort uint16, dst netip.Addr, dstPort uint16) (int, string, bool) {
-		for attempt := 0; attempt < 3; attempt++ {
-			var pids []int
-			a.mu.Lock()
-			if e, ok := a.sockets[sockKey{proto, dst.Is6(), srcPort}]; ok && time.Since(e.seen) < 180*time.Second {
-				pids = []int{e.pid}
-			}
-			a.mu.Unlock()
-			if len(pids) == 0 {
-				pids = a.ownerPids(proto, dst.Is6(), srcPort, dst, dstPort)
-			}
-			if len(pids) == 1 {
-				return pids[0], a.exePath(pids[0]), true
-			}
-			if len(pids) > 1 {
-				allMatch := true
-				var firstPath string
-				for _, pid := range pids {
-					p := a.exePath(pid)
-					if firstPath == "" {
-						firstPath = p
-					}
-					if !match.match(p) {
-						allMatch = false
-					}
-				}
-				if allMatch {
-					return pids[0], firstPath, true
-				}
-				return pids[0], "", true // known but unmatched -> direct
-			}
-			if attempt < 2 {
-				time.Sleep(5 * time.Millisecond)
-			}
+		var pids []int
+		a.mu.Lock()
+		if e, ok := a.sockets[sockKey{proto, dst.Is6(), srcPort}]; ok && time.Since(e.seen) < 180*time.Second {
+			pids = []int{e.pid}
 		}
-		return 0, "", false
+		a.mu.Unlock()
+		if len(pids) == 0 {
+			pids = a.ownerPids(proto, dst.Is6(), srcPort, dst, dstPort, false)
+		}
+		if len(pids) == 0 {
+			pids = a.ownerPids(proto, dst.Is6(), srcPort, dst, dstPort, true)
+		}
+		return decideOwners(pids, a.exePath, match)
 	}
 }
 
@@ -704,11 +717,57 @@ func runEngine(cfg *config, proc *processor, rel *relay, lg *logger,
 		origLogf(format, args...)
 	}
 
+	// Startup order is a correctness/perf issue (mod15). The moment
+	// the NETWORK handle opens, every outbound TCP/UDP packet on the
+	// system queues in the driver until our Recv loop reinjects it.
+	// mod14 opened it BEFORE addFirewallRules, whose netsh add+show
+	// x2 takes ~300 ms — a system-wide network hang on every start
+	// (user log: handles open .294, ready .581). So: everything slow
+	// first (socket sniff handle — sniff-only, queues nothing — and
+	// its goroutine, firewall rules; relay ports are already known),
+	// NETWORK handle LAST, Recv loop immediately after.
 	sockHandle, err := wd.Open(socketFilter, wdLayerSocket, 0, wdFlagSniff|wdFlagRecvOnly)
 	if err != nil {
 		return 5, fmt.Errorf("WinDivertOpen(SOCKET) failed: %s", describeOpenError(err))
 	}
 	defer wd.Close(sockHandle)
+	// Socket-layer sniffing for process attribution. Starts now so
+	// events during the firewall setup below are already recorded
+	// when capture begins.
+	go func() {
+		buf := make([]byte, 2048)
+		for {
+			var addr wdAddr
+			_, err := wd.Recv(sockHandle, buf, &addr)
+			if err != nil {
+				return
+			}
+			attr.socketEvent(addr.event(), addr.socketProto(), addr.ipv6(), addr.socketLocalPort(), addr.socketPID())
+		}
+	}()
+
+	if !addFirewallRules(rel, lg) {
+		// Do not abort: reflected app->relay traffic is outbound
+		// loopback and may work without an inbound rule.
+		lg.logf("firewall: WARNING inbound allow rule setup failed (see ERROR above); reflected traffic may be blocked — allow appcore.exe in Windows Firewall if apps hang. Continuing capture (outbound loopback may work without the rule).")
+	}
+	defer removeFirewallRules(lg)
+
+	lbIdx := loopbackIfIdx()
+	// Cached clock for the packet loop (flow.go clockNano).
+	proc.clockNano.Store(time.Now().UnixNano())
+	go func() {
+		t := time.NewTicker(200 * time.Millisecond)
+		defer t.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case now := <-t.C:
+				proc.clockNano.Store(now.UnixNano())
+			}
+		}
+	}()
 
 	filter := networkFilter(rel.tcpPort, rel.udpPort)
 	netHandle, err := wd.Open(filter, wdLayerNetwork, 0, 0)
@@ -716,17 +775,18 @@ func runEngine(cfg *config, proc *processor, rel *relay, lg *logger,
 		return 5, fmt.Errorf("WinDivertOpen(NETWORK) failed: %s", describeOpenError(err))
 	}
 	defer wd.Close(netHandle)
-	wd.SetParam(netHandle, wdParamQueueLength, 8192)
-	wd.SetParam(netHandle, wdParamQueueTime, 4000)
-	wd.SetParam(netHandle, wdParamQueueSize, 16*1024*1024)
+	wd.SetParam(netHandle, wdParamQueueLength, wdQueueLength)
+	wd.SetParam(netHandle, wdParamQueueTime, wdQueueTimeMs)
+	wd.SetParam(netHandle, wdParamQueueSize, wdQueueSize)
 	lg.logf("WinDivert handles open, filter: %s", filter)
-	if !addFirewallRules(rel, lg) {
-		// Do not abort: reflected app->relay traffic is outbound
-		// loopback and may work without an inbound rule.
-		lg.logf("firewall: WARNING inbound allow rule setup failed (see ERROR above); reflected traffic may be blocked — allow appcore.exe in Windows Firewall if apps hang. Continuing capture (outbound loopback may work without the rule).")
-	}
-	defer removeFirewallRules(lg)
-	onReady()
+	// Shutdown watcher: unblock Recv. If stop already fired during
+	// firewall setup, this shuts the handles down immediately.
+	go func() {
+		<-stop
+		wd.Shutdown(netHandle)
+		wd.Shutdown(sockHandle)
+	}()
+	onReady() // loop below starts immediately; nothing slow after this
 	// Decisive stats: if redirects happen but relay accepts stay 0,
 	// reflected packets are being blocked before the relay.
 	go func() {
@@ -741,9 +801,12 @@ func runEngine(cfg *config, proc *processor, rel *relay, lg *logger,
 				if redir == 0 {
 					continue
 				}
-				lg.logf("stats: redirects=%d relayTcpAccepts=%d socksOK=%d socksFail=%d udpAssocOK=%d udpReplies=%d",
+				lg.logf("stats: redirects=%d relayTcpAccepts=%d socksOK=%d socksFail=%d udpAssocOK=%d udpReplies=%d reflectOut=%d reflectIn=%d tcpBytesUp=%d tcpBytesDown=%d unknownOwner=%d sendErrs=%d",
 					redir, rel.tcpAccepts.Load(), rel.socksOK.Load(), rel.socksFail.Load(),
-					rel.udpAssocOK.Load(), rel.udpReplies.Load())
+					rel.udpAssocOK.Load(), rel.udpReplies.Load(),
+					proc.reflectOut.Load(), proc.reflectIn.Load(),
+					rel.tcpBytesUp.Load(), rel.tcpBytesDown.Load(),
+					proc.unknownOwner.Load(), proc.sendErrs.Load())
 				if rel.tcpAccepts.Load() == 0 && rel.udpAssocOK.Load() == 0 {
 					lg.logf("WARNING: flows redirected but none reached the relay — reflected outbound-loopback packets likely blocked before the relay (Windows Firewall / security software). Check the firewall rule above.")
 				}
@@ -751,29 +814,24 @@ func runEngine(cfg *config, proc *processor, rel *relay, lg *logger,
 		}
 	}()
 
-	// Socket-layer sniffing for process attribution.
-	go func() {
-		buf := make([]byte, 2048)
-		for {
-			var addr wdAddr
-			_, err := wd.Recv(sockHandle, buf, &addr)
-			if err != nil {
-				return
-			}
-			attr.socketEvent(addr.event(), addr.socketProto(), addr.ipv6(), addr.socketLocalPort(), addr.socketPID())
-		}
-	}()
-
-	// Shutdown watcher: unblock Recv.
-	go func() {
-		<-stop
-		wd.Shutdown(netHandle)
-		wd.Shutdown(sockHandle)
-	}()
-
-	lbIdx := loopbackIfIdx()
-	ifIdxCache := map[netip.Addr]uint32{}
+	// Interface-index cache for reflect=2 injection, with TTL: the
+	// old cache kept a 0 (not found) forever, so if the address was
+	// not enumerated at first lookup (VPN adapter still coming up,
+	// DHCP/privacy-address rotation) every reflected packet for
+	// that source was injected inbound on the loopback interface
+	// with the loopback flag cleared and silently dropped by the
+	// stack (mod15 audit). Retry failed lookups after 1 s, refresh
+	// good ones after 30 s, and warn (sampled) while unresolved.
+	type ifIdxEntry struct {
+		idx uint32
+		at  time.Time
+	}
+	ifIdxCache := map[netip.Addr]ifIdxEntry{}
+	var ifIdxMisses int64
 	buf := make([]byte, 70000)
+	// Sampled error logging (mod15): a persistent Send failure is
+	// per-packet and must not flood the log or slow the loop.
+	var recvErrs, sendErrs, panics int64
 	for {
 		var addr wdAddr
 		n, err := wd.Recv(netHandle, buf, &addr)
@@ -785,7 +843,10 @@ func runEngine(cfg *config, proc *processor, rel *relay, lg *logger,
 			}
 			// Transient recv errors: keep going (fail-open means the
 			// driver queues/drops, we must not die and strand flows).
-			lg.logf("WinDivertRecv error: %s (continuing)", describeOpenError(err))
+			recvErrs++
+			if shouldLogSample(recvErrs, 5, 500) {
+				lg.logf("WinDivertRecv error: %s (continuing, #%d)", describeOpenError(err), recvErrs)
+			}
 			time.Sleep(50 * time.Millisecond)
 			continue
 		}
@@ -793,7 +854,10 @@ func runEngine(cfg *config, proc *processor, rel *relay, lg *logger,
 		res := func() (r pktResult) {
 			defer func() {
 				if rec := recover(); rec != nil {
-					lg.logf("packet handler panic recovered: %v (packet passed unchanged)", rec)
+					panics++
+					if shouldLogSample(panics, 5, 500) {
+						lg.logf("packet handler panic recovered: %v (packet passed unchanged, #%d)", rec, panics)
+					}
 					r = pktResult{outbound: addr.outbound()}
 				}
 			}()
@@ -815,20 +879,34 @@ func runEngine(cfg *config, proc *processor, rel *relay, lg *logger,
 				}
 			case 2:
 				addr.setLoopback(false)
-				idx, ok := ifIdxCache[res.origSrc]
-				if !ok {
-					idx = ifIdxForAddr(res.origSrc)
-					ifIdxCache[res.origSrc] = idx
+				ent, ok := ifIdxCache[res.origSrc]
+				ttl := 30 * time.Second
+				if ent.idx == 0 {
+					ttl = time.Second
 				}
-				if idx != 0 {
-					addr.setIfIdx(idx)
+				if !ok || time.Since(ent.at) > ttl {
+					ent = ifIdxEntry{ifIdxForAddr(res.origSrc), time.Now()}
+					ifIdxCache[res.origSrc] = ent
+					if ent.idx == 0 {
+						ifIdxMisses++
+						if shouldLogSample(ifIdxMisses, 3, 500) {
+							lg.logf("WARNING: no interface owns %s; reflected packet injected without interface index and may be dropped by the stack (#%d)", res.origSrc, ifIdxMisses)
+						}
+					}
+				}
+				if ent.idx != 0 {
+					addr.setIfIdx(ent.idx)
 				}
 			}
 		}
 		if err := wd.Send(netHandle, pkt, &addr); err != nil {
-			// Reinject failed: packet is dropped by us. Log rate-limited
-			// by virtue of rarity; never crash the loop.
-			lg.logf("WinDivertSend error: %s", describeOpenError(err))
+			// Reinject failed: packet is dropped by us. Sampled log;
+			// never crash or stall the loop.
+			sendErrs++
+			proc.sendErrs.Store(sendErrs)
+			if shouldLogSample(sendErrs, 5, 500) {
+				lg.logf("WinDivertSend error: %s (#%d)", describeOpenError(err), sendErrs)
+			}
 		}
 	}
 }

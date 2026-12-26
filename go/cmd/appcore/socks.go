@@ -165,10 +165,11 @@ func (s *socksClient) check(timeout time.Duration) error {
 }
 
 type udpAssoc struct {
-	ctrl     net.Conn // TCP control; association dies with it
-	udp      *net.UDPConn
-	relayDst *net.UDPAddr // SOCKS UDP relay endpoint
-	lastSeen time.Time
+	ctrl      net.Conn // TCP control; association dies with it
+	udp       *net.UDPConn
+	relayDst  *net.UDPAddr // SOCKS UDP relay endpoint
+	lastSeen  time.Time
+	closeOnce sync.Once
 }
 
 func (s *socksClient) dialUDPAssoc(timeout time.Duration) (*udpAssoc, error) {
@@ -219,8 +220,10 @@ func (s *socksClient) dialUDPAssoc(timeout time.Duration) (*udpAssoc, error) {
 }
 
 func (a *udpAssoc) close() {
-	a.udp.Close()
-	a.ctrl.Close()
+	a.closeOnce.Do(func() {
+		a.udp.Close()
+		a.ctrl.Close()
+	})
 }
 
 // socksUDPEncode wraps payload in a SOCKS5 UDP header for dst.
@@ -270,12 +273,33 @@ type relay struct {
 	udpConns  []*net.UDPConn
 	mu        sync.Mutex
 	assocs    map[relayKey]*udpAssoc
+	// pending singleflights in-progress UDP association dials so a
+	// burst of datagrams for one app port dials SOCKS once, and the
+	// dial never runs on the UDP receive loop (mod15 audit: the old
+	// synchronous getAssoc blocked every other UDP flow for the
+	// whole SOCKS handshake, up to the 10 s timeout if the private
+	// core was wedged).
+	pending map[relayKey]*assocCall
+	// v6BrokenUntil (unix nano): upstream SOCKS connect to a v6
+	// destination failed recently, so new v6 TCP flows are RST
+	// immediately instead of stalling in the dial. The relay
+	// SYN-ACKs before the upstream exists, which defeats Happy
+	// Eyeballs: Chrome sees v6 "connected" and waits out the dial
+	// timeout instead of falling back to v4 (mod12 log: repeated
+	// v6 TCP attempts). Failing fast restores the fallback.
+	v6BrokenUntil  atomic.Int64
+	tcpBytesUp     atomic.Int64 // app -> upstream, copied by relay
+	tcpBytesDown   atomic.Int64 // upstream -> app, written to relay socket
+	dnsLogged      atomic.Int64 // DNS reply summaries logged so far
+	udpSlowWaiters atomic.Int64
 	// decisive-logging counters (mod13): prove relay reached / socks ok
 	tcpAccepts atomic.Int64
 	socksOK    atomic.Int64
 	socksFail  atomic.Int64
 	udpAssocOK atomic.Int64
 	udpReplies atomic.Int64
+	// tcpFirstRx counts flows that have received their first reply
+	// chunk (incremented once per flow, not per chunk).
 	tcpFirstRx atomic.Int64
 	done       chan struct{}
 	closeOnce  sync.Once
@@ -284,9 +308,10 @@ type relay struct {
 func startRelay(cfg *config, flows *flowTable, logf func(string, ...any)) (*relay, error) {
 	r := &relay{
 		cfg: cfg, flows: flows, logf: logf,
-		socks:  &socksClient{addr: cfg.SocksAddr, user: cfg.SocksUser, pass: cfg.SocksPass},
-		assocs: map[relayKey]*udpAssoc{},
-		done:   make(chan struct{}),
+		socks:   &socksClient{addr: cfg.SocksAddr, user: cfg.SocksUser, pass: cfg.SocksPass},
+		assocs:  map[relayKey]*udpAssoc{},
+		pending: map[relayKey]*assocCall{},
+		done:    make(chan struct{}),
 	}
 	ln4, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", cfg.RelayTcpPort))
 	if err != nil {
@@ -328,21 +353,6 @@ func startRelay(cfg *config, flows *flowTable, logf func(string, ...any)) (*rela
 	return r, nil
 }
 
-// isInternalPort: local UDP ports of SOCKS association sockets.
-func (r *relay) isInternalPort(proto uint8, port uint16) bool {
-	if proto != protoUDP {
-		return false
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for _, a := range r.assocs {
-		if uint16(a.udp.LocalAddr().(*net.UDPAddr).Port) == port {
-			return true
-		}
-	}
-	return false
-}
-
 func (r *relay) close() {
 	r.closeOnce.Do(func() {
 		close(r.done)
@@ -368,6 +378,12 @@ func resetConn(c net.Conn) {
 		tc.SetLinger(0)
 	}
 	c.Close()
+}
+
+// claimFirstRxLog reports whether this flow's first-reply-chunk
+// line should be logged: only the first 5 flows overall.
+func (r *relay) claimFirstRxLog() bool {
+	return r.tcpFirstRx.Add(1) <= 5
 }
 
 func (r *relay) acceptLoop(ln net.Listener) {
@@ -405,38 +421,66 @@ func (r *relay) handleTCP(c net.Conn) {
 	if !dst.IsValid() {
 		dst = e.origDst
 	}
-	up, err := r.socks.dialTCP(dst, e.key.dstPort, 8*time.Second)
+	if dst.Is6() && time.Now().UnixNano() < r.v6BrokenUntil.Load() {
+		r.socksFail.Add(1)
+		if shouldLogSample(nAccept, 5, 500) {
+			r.logf("relay tcp: upstream IPv6 broken recently; RST v6 flow to %s:%d immediately so the app falls back to IPv4", dst, e.key.dstPort)
+		}
+		resetConn(c)
+		return
+	}
+	start := time.Now()
+	up, err := r.socks.dialTCP(dst, e.key.dstPort, 5*time.Second)
 	if err != nil {
 		r.socksFail.Add(1)
+		if dst.Is6() {
+			r.v6BrokenUntil.Store(time.Now().Add(2 * time.Minute).UnixNano())
+		}
 		r.logf("relay tcp: socks connect %s:%d failed: %v (RST to app, fail fast)", dst, e.key.dstPort, err)
 		resetConn(c)
 		return
 	}
+	if dst.Is6() {
+		r.v6BrokenUntil.Store(0)
+	}
 	r.socksOK.Add(1)
-	if nAccept <= 20 || nAccept%50 == 0 {
+	if shouldLogSample(nAccept, 5, 500) {
 		r.logf("relay tcp: accepted app port %d, socks connect %s:%d OK (#%d)", peer.Port, dst, e.key.dstPort, nAccept)
 	}
 	defer up.Close()
 	done := make(chan struct{}, 2)
-	pump := func(dst, src net.Conn) {
-		io.Copy(dst, src)
-		if tc, ok := dst.(*net.TCPConn); ok {
+	var bytesUp, bytesDown atomic.Int64
+	go func() {
+		n, _ := io.Copy(up, c)
+		bytesUp.Store(n)
+		r.tcpBytesUp.Add(n)
+		if tc, ok := up.(*net.TCPConn); ok {
 			tc.CloseWrite()
 		}
 		done <- struct{}{}
-	}
-	go pump(up, c)
+	}()
 	go func() {
 		buf := make([]byte, 32*1024)
+		loggedFirstRx := false // true first chunk of THIS flow only
 		for {
 			n, err := up.Read(buf)
 			if n > 0 {
-				if r.tcpFirstRx.Add(1) <= 20 {
-					r.logf("relay tcp: first reply bytes from %s:%d to app port %d (%d bytes)", dst, e.key.dstPort, peer.Port, n)
+				// mod15: this used to log per chunk until a global
+				// count of 20 — one busy flow filled the log with
+				// "first reply bytes" lines. Now: first chunk per
+				// flow, and only for the first 5 flows overall
+				// (decisive proof replies flow; stats carry totals).
+				if !loggedFirstRx {
+					loggedFirstRx = true
+					if r.claimFirstRxLog() {
+						r.logf("relay tcp: first reply bytes from %s:%d to app port %d (%d bytes)", dst, e.key.dstPort, peer.Port, n)
+					}
 				}
 				if _, werr := c.Write(buf[:n]); werr != nil {
 					break
 				}
+				bytesDown.Add(int64(n))
+				r.tcpBytesDown.Add(int64(n))
 			}
 			if err != nil {
 				break
@@ -452,6 +496,11 @@ func (r *relay) handleTCP(c net.Conn) {
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
+	}
+	if shouldLogSample(nAccept, 5, 500) {
+		r.logf("relay tcp: flow app port %d -> %s:%d closed: up=%d down=%d bytes in %s",
+			peer.Port, dst, e.key.dstPort, bytesUp.Load(), bytesDown.Load(),
+			time.Since(start).Round(time.Millisecond))
 	}
 }
 
@@ -469,21 +518,62 @@ func (r *relay) udpLoop(uc *net.UDPConn) {
 			continue
 		}
 		rk := relayKey{protoUDP, is6, uint16(peer.Port)}
-		assoc, err := r.getAssoc(rk, uc, peer)
-		if err != nil {
-			r.logf("relay udp: socks associate failed: %v", err)
-			continue
-		}
 		dst := e.relayDst
 		if !dst.IsValid() {
 			dst = e.origDst
 		}
-		if _, err := assoc.udp.WriteToUDP(socksUDPEncode(dst, e.key.dstPort, payload), assoc.relayDst); err != nil {
-			r.logf("relay udp: write to socks relay failed: %v", err)
+		// Fast path: association already up, write inline. Slow
+		// path: dial in a goroutine (singleflight per app port) so
+		// a slow/wedged private core cannot stall every other UDP
+		// flow queued on this socket (mod15 audit).
+		if assoc := r.assocFast(rk); assoc != nil {
+			r.writeAssoc(assoc, dst, e.key.dstPort, payload)
+			continue
 		}
+		if r.udpSlowWaiters.Add(1) > 512 {
+			// Association dial wedged and datagrams piling up:
+			// drop rather than accumulate goroutines/payloads.
+			r.udpSlowWaiters.Add(-1)
+			continue
+		}
+		go func() {
+			defer r.udpSlowWaiters.Add(-1)
+			assoc, err := r.getAssoc(rk, uc, peer)
+			if err != nil {
+				r.logf("relay udp: socks associate failed: %v", err)
+				return
+			}
+			r.writeAssoc(assoc, dst, e.key.dstPort, payload)
+		}()
 	}
 }
 
+func (r *relay) writeAssoc(assoc *udpAssoc, dst netip.Addr, dstPort uint16, payload []byte) {
+	if _, err := assoc.udp.WriteToUDP(socksUDPEncode(dst, dstPort, payload), assoc.relayDst); err != nil {
+		r.logf("relay udp: write to socks relay failed: %v", err)
+	}
+}
+
+// assocFast returns the live association for rk, or nil.
+func (r *relay) assocFast(rk relayKey) *udpAssoc {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if a := r.assocs[rk]; a != nil {
+		a.lastSeen = time.Now()
+		return a
+	}
+	return nil
+}
+
+type assocCall struct {
+	done  chan struct{}
+	assoc *udpAssoc
+	err   error
+}
+
+// getAssoc returns the association for rk, dialing it if needed.
+// Concurrent callers for the same rk share one dial (singleflight);
+// callers for other ports are unaffected.
 func (r *relay) getAssoc(rk relayKey, replyConn *net.UDPConn, peer *net.UDPAddr) (*udpAssoc, error) {
 	r.mu.Lock()
 	if a := r.assocs[rk]; a != nil {
@@ -491,24 +581,58 @@ func (r *relay) getAssoc(rk relayKey, replyConn *net.UDPConn, peer *net.UDPAddr)
 		r.mu.Unlock()
 		return a, nil
 	}
-	r.mu.Unlock()
-	a, err := r.socks.dialUDPAssoc(10 * time.Second)
-	if err != nil {
-		return nil, err
+	if call := r.pending[rk]; call != nil {
+		r.mu.Unlock()
+		<-call.done
+		return call.assoc, call.err
 	}
-	if n := r.udpAssocOK.Add(1); n <= 20 || n%50 == 0 {
-		r.logf("relay udp: socks associate OK (#%d) relay=%s", n, a.relayDst)
+	call := &assocCall{done: make(chan struct{})}
+	r.pending[rk] = call
+	r.mu.Unlock()
+
+	a, err := r.socks.dialUDPAssoc(5 * time.Second)
+	if err == nil {
+		if n := r.udpAssocOK.Add(1); shouldLogSample(n, 5, 500) {
+			r.logf("relay udp: socks associate OK (#%d) relay=%s", n, a.relayDst)
+		}
 	}
 	r.mu.Lock()
-	if old := r.assocs[rk]; old != nil {
-		r.mu.Unlock()
-		a.close()
-		return old, nil
+	delete(r.pending, rk)
+	if err == nil {
+		if old := r.assocs[rk]; old != nil {
+			// Janitor/another path installed one meanwhile (cannot
+			// normally happen under singleflight); keep the old.
+			a.close()
+			a = old
+		} else {
+			r.assocs[rk] = a
+			go r.assocReplyLoop(rk, a, replyConn, peer)
+			go r.assocCtrlWatch(rk, a)
+		}
 	}
-	r.assocs[rk] = a
+	call.assoc, call.err = a, err
+	close(call.done)
 	r.mu.Unlock()
-	go r.assocReplyLoop(rk, a, replyConn, peer)
-	return a, nil
+	return a, err
+}
+
+// assocCtrlWatch drops the association as soon as its SOCKS control
+// connection dies (private core restart/crash). Without it the
+// association looked alive until the 180 s janitor pass while the
+// core silently discarded its datagrams (mod15 audit).
+func (r *relay) assocCtrlWatch(rk relayKey, a *udpAssoc) {
+	var b [1]byte
+	for {
+		if _, err := a.ctrl.Read(b[:]); err != nil {
+			break
+		}
+	}
+	r.mu.Lock()
+	if r.assocs[rk] == a {
+		delete(r.assocs, rk)
+	}
+	r.mu.Unlock()
+	a.close() // also unblocks assocReplyLoop
 }
 
 func (r *relay) assocReplyLoop(rk relayKey, a *udpAssoc, replyConn *net.UDPConn, peer *net.UDPAddr) {
@@ -525,12 +649,28 @@ func (r *relay) assocReplyLoop(rk relayKey, a *udpAssoc, replyConn *net.UDPConn,
 		r.mu.Lock()
 		a.lastSeen = time.Now()
 		r.mu.Unlock()
+		// DNS replies get a content summary for the first few
+		// (fake-IP answers / error rcodes are otherwise invisible)
+		// and TC truncation if oversize for UDP (dns.go).
+		if e := r.flows.lookupRelay(protoUDP, rk.is6, rk.srcPort); e != nil && e.key.dstPort == 53 {
+			if shouldLogSample(r.dnsLogged.Add(1), 10, 500) {
+				if sum, ok := parseDNSSummary(payload); ok {
+					r.logf("relay udp: dns reply to app port %d: %s (%d bytes)", peer.Port, sum, len(payload))
+				}
+			}
+			if trunc := truncateDNSReply(payload); trunc != nil {
+				r.logf("relay udp: dns reply to app port %d oversize (%d bytes); sent TC truncation, app should retry over TCP", peer.Port, len(payload))
+				payload = trunc
+			}
+		}
 		// Reply from relay port to app port; packet layer reflects
 		// the source back to the original destination.
-		if n := r.udpReplies.Add(1); n <= 20 || n%100 == 0 {
+		if n := r.udpReplies.Add(1); shouldLogSample(n, 5, 500) {
 			r.logf("relay udp: reply #%d to app port %d (%d bytes)", n, peer.Port, len(payload))
 		}
-		replyConn.WriteToUDP(payload, peer)
+		if _, err := replyConn.WriteToUDP(payload, peer); err != nil {
+			r.logf("relay udp: write reply to app port %d failed: %v", peer.Port, err)
+		}
 	}
 }
 

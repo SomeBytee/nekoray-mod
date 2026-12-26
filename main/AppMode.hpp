@@ -110,6 +110,31 @@ namespace NekoRay::appmode {
                                  {QStringLiteral("outboundTag"), QStringLiteral("proxy")}};
             routing[QStringLiteral("rules")] = rules;
             cfg[QStringLiteral("routing")] = routing;
+            // mod15: the private instance must not answer DNS with
+            // FakeDNS fake IPs (198.18.0.0/15, the default when
+            // FakeDNS is on). Selected apps would connect to fake
+            // addresses; appcore now redirects that pool to the
+            // relay and sniffing can restore the domain, but real
+            // answers are strictly better: the app sees the real IP,
+            // Happy Eyeballs and IP-based logic work, and non-TLS
+            // protocols do not depend on SNI sniffing. Replace the
+            // fakedns server with DoH, which the core dials through
+            // the default (proxy) outbound.
+            auto dns = cfg.value(QStringLiteral("dns")).toObject();
+            auto dnsServers = dns.value(QStringLiteral("servers")).toArray();
+            bool dnsChanged = false;
+            for (int i = 0; i < dnsServers.size(); i++) {
+                auto server = dnsServers[i].toObject();
+                if (server.value(QStringLiteral("address")).toString() == QStringLiteral("fakedns")) {
+                    server[QStringLiteral("address")] = QStringLiteral("https://dns.google/dns-query");
+                    dnsServers[i] = server;
+                    dnsChanged = true;
+                }
+            }
+            if (dnsChanged) {
+                dns[QStringLiteral("servers")] = dnsServers;
+                cfg[QStringLiteral("dns")] = dns;
+            }
             // Stats/API inbounds of the main instance must not be
             // duplicated by the private instance.
             cfg.remove(QStringLiteral("api"));
@@ -185,7 +210,7 @@ namespace NekoRay::appmode {
     // these files self-heals. Pinned SHA-256 of the embedded bytes:
     inline QString EmbeddedAppModeSha256(const QString &name) {
         if (name == QStringLiteral("appcore.exe"))
-            return QStringLiteral("5272c44a7d4cab89cef6a2c9e1a261705daa687e03a89263400e8411a1bc23bd");
+            return QStringLiteral("e8071eba95717ab88e47b22fb5754b6b871b0bb239fc5bf4e778f1590a29d22f");
         if (name == QStringLiteral("WinDivert.dll"))
             return QStringLiteral("c1e060ee19444a259b2162f8af0f3fe8c4428a1c6f694dce20de194ac8d7d9a2");
         if (name == QStringLiteral("WinDivert64.sys"))
@@ -268,5 +293,81 @@ namespace NekoRay::appmode {
             if (e.enabled) n++;
         return n;
     }
+
+    // mod15: log-line batcher for the App Mode processes (private
+    // core, appcore, external cores). Their output used to go
+    // line-by-line into the GUI log document from readyRead
+    // handlers, which saturated the UI thread under traffic (every
+    // relayed connection logs). The session worker now feeds raw
+    // chunks here and flushes the collected lines to the GUI at
+    // most ~4x/sec. Pure logic, harness-tested: partial lines are
+    // held until completed, pending lines are capped (oldest
+    // dropped, counted, and reported on the next flush), and very
+    // long lines are truncated.
+    struct LogLineBatcher {
+        static constexpr int kMaxPendingLines = 200;
+        static constexpr int kMaxLineChars = 2000;
+
+        QString partial; // incomplete trailing line, no prefix yet
+        QStringList pending;
+        int dropped = 0;
+
+        void AddChunk(const QString &prefix, const QString &chunk) {
+            if (chunk.isEmpty()) return;
+            QString text = partial + chunk;
+            partial.clear();
+            const auto lines = text.split('\n');
+            for (int i = 0; i < lines.size(); i++) {
+                QString line = lines[i];
+                if (i == lines.size() - 1) {
+                    // No trailing newline: keep for the next chunk
+                    // (unless the chunk ended exactly at a newline,
+                    // in which case this is empty).
+                    partial = line;
+                    break;
+                }
+                AddLine(prefix, line);
+            }
+            // A single unterminated flood must not grow unbounded.
+            if (partial.size() > kMaxLineChars * 4) {
+                AddLine(prefix, partial.left(kMaxLineChars));
+                partial.clear();
+            }
+        }
+
+        void AddLine(const QString &prefix, QString line) {
+            line = line.trimmed();
+            if (line.isEmpty()) return;
+            if (line.size() > kMaxLineChars) line = line.left(kMaxLineChars) + QStringLiteral("...");
+            pending << prefix + line;
+            while (pending.size() > kMaxPendingLines) {
+                pending.removeFirst();
+                dropped++;
+            }
+        }
+
+        // Flush any held partial line (process exit / teardown).
+        void FlushPartial(const QString &prefix) {
+            if (!partial.trimmed().isEmpty()) AddLine(prefix, partial);
+            partial.clear();
+        }
+
+        bool HasPending() const { return !pending.isEmpty() || dropped > 0; }
+
+        // Take everything pending as one multi-line block for a
+        // single show_log_impl call. Empty when nothing is pending.
+        QString TakeBlock() {
+            if (!HasPending()) return QString();
+            QStringList out;
+            if (dropped > 0) {
+                out << QStringLiteral("[AppMode] (%1 log line(s) dropped to keep the GUI responsive)")
+                           .arg(dropped);
+                dropped = 0;
+            }
+            out += pending;
+            pending.clear();
+            return out.join('\n');
+        }
+    };
 
 } // namespace NekoRay::appmode

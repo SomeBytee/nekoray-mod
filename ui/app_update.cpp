@@ -15,18 +15,23 @@
 #include <QCryptographicHash>
 #include <QDesktopServices>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QMessageBox>
 #include <QNetworkAccessManager>
 #include <QNetworkProxy>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QPointer>
 #include <QProcess>
 #include <QProgressDialog>
 #include <QPushButton>
 #include <QSslConfiguration>
 #include <QTimer>
+
+#include <atomic>
 
 namespace {
     using namespace NekoRay::appupdate;
@@ -77,6 +82,37 @@ namespace {
         return QString::fromLatin1(hash.result().toHex());
     }
 
+    // mod15: one update flow at a time, whether it came from the
+    // GitHub download or "Install update from ZIP...".
+    bool updateBusy = false;
+
+    // Extract a ZIP into a fresh staging dir. Worker-thread safe
+    // (QProcess created/started/waited on the calling thread);
+    // extraction of a ~50 MB bundle used to freeze the GUI.
+    // Windows 10+ ships bsdtar as tar.exe; fall back to
+    // PowerShell Expand-Archive.
+    bool ExtractZipToStaging(const QString &zipPath, const QString &staging) {
+        QDir(staging).removeRecursively();
+        QDir().mkpath(staging);
+        {
+            QProcess tar;
+            tar.start("tar", {"-xf", QDir::toNativeSeparators(zipPath),
+                              "-C", QDir::toNativeSeparators(staging)});
+            if (tar.waitForFinished(180000) &&
+                tar.exitStatus() == QProcess::NormalExit && tar.exitCode() == 0)
+                return true;
+        }
+        QProcess ps;
+        ps.start("powershell",
+                 {"-NoProfile", "-Command",
+                  QString("Expand-Archive -Force -LiteralPath '%1' "
+                          "-DestinationPath '%2'")
+                      .arg(QDir::toNativeSeparators(zipPath),
+                           QDir::toNativeSeparators(staging))});
+        return ps.waitForFinished(180000) &&
+               ps.exitStatus() == QProcess::NormalExit && ps.exitCode() == 0;
+    }
+
     bool AppDirWritable(const QString &appDir) {
         QFile probe(appDir + "/.update-write-test");
         bool ok = probe.open(QIODevice::WriteOnly | QIODevice::Truncate);
@@ -89,13 +125,12 @@ namespace {
 } // namespace
 
 void MainWindow::CheckUpdate() {
-    static bool busy = false;
-    if (busy) {
+    if (updateBusy) {
         show_log_impl(tr("[Update] Already checking/downloading..."));
         return;
     }
-    busy = true;
-    auto finishBusy = [] { busy = false; };
+    updateBusy = true;
+    auto finishBusy = [] { updateBusy = false; };
 
     show_log_impl(tr("[Update] Checking %1 ...").arg(RepoApiLatestUrl()));
     auto *nam = MakeNam(this);
@@ -207,9 +242,14 @@ void MainWindow::CheckUpdate() {
 
         struct DlState {
             QString expectedSha;
-            bool cancelled = false;
+            std::atomic<bool> cancelled{false};
             QNetworkReply *reply = nullptr;
             QFile *file = nullptr;
+            // mod15: smoothed speed + label throttling (~4x/sec)
+            DownloadSpeedMeter meter;
+            QElapsedTimer timer;
+            qint64 lastLabelMs = -1000;
+            bool rangeKnown = true;
         };
         auto st = QSharedPointer<DlState>(new DlState);
 
@@ -231,14 +271,17 @@ void MainWindow::CheckUpdate() {
         };
 
         connect(dialog, &QProgressDialog::canceled, this, [=] {
-            st->cancelled = true;
+            st->cancelled.store(true);
             if (st->reply) st->reply->abort();
         });
 
         auto startZipDownload = QSharedPointer<std::function<void()>>(
             new std::function<void()>());
         *startZipDownload = [=] {
-            dialog->setLabelText(tr("Downloading %1 ...").arg(asset.name));
+            st->timer.start();
+            dialog->setLabelText(tr("Downloading %1 ...\n%2")
+                                     .arg(asset.name,
+                                          FormatDownloadProgress(0, asset.size, 0)));
             st->file = new QFile(partPath);
             if (!st->file->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
                 cleanup(tr("Cannot write to %1").arg(partPath));
@@ -251,9 +294,31 @@ void MainWindow::CheckUpdate() {
             });
             connect(dl, &QNetworkReply::downloadProgress, this,
                     [=](qint64 received, qint64 total) {
-                        if (total > 0) {
-                            dialog->setValue((int) (received * 100 / total));
+                        // mod15: total/downloaded/remaining MB,
+                        // smoothed speed and ETA; label + bar
+                        // updated at most ~4x/sec so the dialog
+                        // stays smooth instead of repainting per
+                        // network chunk.
+                        const qint64 knownTotal = total > 0 ? total : asset.size;
+                        st->meter.AddSample(received, st->timer.elapsed());
+                        const bool last = knownTotal > 0 && received >= knownTotal;
+                        if (!last && st->timer.elapsed() - st->lastLabelMs < 250) return;
+                        st->lastLabelMs = st->timer.elapsed();
+                        if (knownTotal > 0) {
+                            if (!st->rangeKnown) {
+                                dialog->setRange(0, 100);
+                                st->rangeKnown = true;
+                            }
+                            dialog->setValue((int) qMin<qint64>(100, received * 100 / knownTotal));
+                        } else if (st->rangeKnown) {
+                            dialog->setRange(0, 0); // indeterminate
+                            st->rangeKnown = false;
                         }
+                        dialog->setLabelText(
+                            tr("Downloading %1 ...\n%2")
+                                .arg(asset.name,
+                                     FormatDownloadProgress(received, knownTotal,
+                                                            st->meter.SpeedBps())));
                     });
             connect(dl, &QNetworkReply::finished, this, [=] {
                 st->file->write(dl->readAll());
@@ -264,7 +329,7 @@ void MainWindow::CheckUpdate() {
                 auto dlErr = dl->error();
                 auto dlErrStr = dl->errorString();
                 dl->deleteLater();
-                if (st->cancelled) {
+                if (st->cancelled.load()) {
                     cleanup(tr("Download cancelled."));
                     return;
                 }
@@ -277,136 +342,104 @@ void MainWindow::CheckUpdate() {
                     cleanup(tr("Cannot save downloaded file to %1").arg(zipPath));
                     return;
                 }
-                // verify checksum when the release provides one
-                if (!st->expectedSha.isEmpty()) {
-                    dialog->setLabelText(tr("Verifying SHA-256..."));
-                    auto actual = Sha256OfFile(zipPath);
-                    if (actual.compare(st->expectedSha, Qt::CaseInsensitive) != 0) {
-                        QFile::remove(zipPath);
-                        cleanup(tr("SHA-256 mismatch, update aborted.\n"
-                                   "Expected: %1\nActual: %2")
-                                    .arg(st->expectedSha, actual));
-                        return;
-                    }
-                    show_log_impl(tr("[Update] SHA-256 verified: %1").arg(actual));
-                }
-
-                // ---- extract to staging ----
-                dialog->setLabelText(tr("Extracting..."));
-                dialog->setValue(100);
+                // mod15: SHA-256 verify + extraction on a worker
+                // thread (both used to freeze the GUI for seconds);
+                // validation/confirm/apply continue on the UI
+                // thread with the shared staged-update machinery.
                 const QString staging = updateDir + "/staging";
-                QDir(staging).removeRecursively();
-                QDir().mkpath(staging);
-                bool extracted = false;
-                // Windows 10+ ships bsdtar as tar.exe; fall back to
-                // PowerShell Expand-Archive.
-                {
-                    QProcess tar;
-                    tar.start("tar", {"-xf", QDir::toNativeSeparators(zipPath),
-                                      "-C", QDir::toNativeSeparators(staging)});
-                    extracted = tar.waitForFinished(180000) &&
-                                tar.exitStatus() == QProcess::NormalExit &&
-                                tar.exitCode() == 0;
-                }
-                if (!extracted) {
-                    QProcess ps;
-                    ps.start("powershell",
-                             {"-NoProfile", "-Command",
-                              QString("Expand-Archive -Force -LiteralPath '%1' "
-                                      "-DestinationPath '%2'")
-                                  .arg(QDir::toNativeSeparators(zipPath),
-                                       QDir::toNativeSeparators(staging))});
-                    extracted = ps.waitForFinished(180000) &&
-                                ps.exitStatus() == QProcess::NormalExit &&
-                                ps.exitCode() == 0;
-                }
-                QString sourceDir = staging;
-                if (QFile::exists(staging + "/nekoray/nekoray.exe")) {
-                    sourceDir = staging + "/nekoray";
-                }
-                if (!extracted || !QFile::exists(sourceDir + "/nekoray.exe")) {
-                    cleanup(tr("Extraction failed. The downloaded ZIP is "
-                               "kept at:\n%1\nExtract it manually over "
-                               "this folder (keep your config folder).")
-                                .arg(QDir::toNativeSeparators(zipPath)));
-                    QDesktopServices::openUrl(
-                        QUrl::fromLocalFile(updateDir));
-                    return;
-                }
-
-                // mod11: completeness gate BEFORE replacing anything.
-                // An incomplete release ZIP (missing App Mode engine
-                // files) must never overwrite a working install.
-                auto missingBundle = MissingBundleFiles(sourceDir);
-                // Engine files missing from the ZIP are OK since
-                // mod11: they are embedded in nekoray.exe and
-                // extracted on App Mode start. Only a missing
-                // nekoray.exe itself aborts.
-                missingBundle.removeAll(QStringLiteral("appcore.exe"));
-                missingBundle.removeAll(QStringLiteral("WinDivert.dll"));
-                missingBundle.removeAll(QStringLiteral("WinDivert64.sys"));
-                if (!missingBundle.isEmpty()) {
-                    show_log_impl(tr("[Update] Incomplete bundle, missing: %1 "
-                                     "— update aborted, current version untouched.")
-                                      .arg(missingBundle.join(QStringLiteral(", "))));
-                    cleanup(tr("The downloaded update is incomplete — "
-                               "missing file(s): %1.\n\nUpdate aborted; "
-                               "your current version was not touched. "
-                               "Wait for a complete release, or extract a "
-                               "full release ZIP manually (keep your "
-                               "config folder).")
-                                .arg(missingBundle.join(QStringLiteral(", "))));
-                    return;
-                }
-
-                if (!AppDirWritable(appDir)) {
-                    cleanup(tr("The install folder is not writable:\n%1\n\n"
-                               "Run Nekoray as administrator and retry, or "
-                               "extract the downloaded ZIP manually over "
-                               "this folder (keep your config folder):\n%2")
-                                .arg(QDir::toNativeSeparators(appDir),
-                                     QDir::toNativeSeparators(zipPath)));
-                    QDesktopServices::openUrl(QUrl::fromLocalFile(updateDir));
-                    return;
-                }
-
-                auto answer = QMessageBox::question(
-                    this, tr("Update app"),
-                    tr("Update %1 is downloaded and verified.\n\n"
-                       "Nekoray will now close, replace its files "
-                       "(your config folder, profiles and settings are "
-                       "kept), and restart as %1.\n\nContinue?")
-                        .arg(info.tag));
-                if (answer != QMessageBox::Yes) {
-                    cleanup("");
-                    show_log_impl(tr("[Update] Install postponed; ZIP kept at %1")
-                                      .arg(zipPath));
-                    return;
-                }
-
-                const QString batPath = updateDir + "/apply-update.bat";
-                const QString logPath = updateDir + "/update.log";
-                {
-                    QFile bat(batPath);
-                    if (!bat.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-                        cleanup(tr("Cannot write updater script %1").arg(batPath));
-                        return;
+                QPointer<QProgressDialog> dialogPtr(dialog);
+                runOnNewThread([=] {
+                    QString shaActual;
+                    bool shaOk = true;
+                    if (!st->expectedSha.isEmpty()) {
+                        runOnUiThread([dialogPtr] {
+                            if (dialogPtr) dialogPtr->setLabelText(tr("Verifying SHA-256..."));
+                        });
+                        shaActual = Sha256OfFile(zipPath);
+                        shaOk = shaActual.compare(st->expectedSha, Qt::CaseInsensitive) == 0;
                     }
-                    bat.write(BuildUpdaterBat(appDir, sourceDir, logPath).toUtf8());
-                }
-                show_log_impl(tr("[Update] Applying %1, restarting...").arg(info.tag));
-                dialog->close();
-                dialog->deleteLater();
-                dlNam->deleteLater();
-                finishBusy();
-                // launch the updater, then exit through the normal
-                // cleanup path (stops profile, system proxy, VPN,
-                // Microsoft-services state, core daemon)
-                QProcess::startDetached(
-                    "cmd", {"/c", "start", "", "/min",
-                            QDir::toNativeSeparators(batPath)});
-                exit_reason = 0;
-                on_menu_exit_triggered();
+                    bool extracted = false;
+                    if (shaOk && !st->cancelled.load()) {
+                        runOnUiThread([dialogPtr] {
+                            if (dialogPtr) {
+                                dialogPtr->setRange(0, 0);
+                                dialogPtr->setLabelText(tr("Extracting..."));
+                            }
+                        });
+                        extracted = ExtractZipToStaging(zipPath, staging);
+                    }
+                    runOnUiThread([=] {
+                        if (st->cancelled.load()) {
+                            cleanup(tr("Download cancelled."));
+                            return;
+                        }
+                        if (!shaOk) {
+                            QFile::remove(zipPath);
+                            cleanup(tr("SHA-256 mismatch, update aborted.\n"
+                                       "Expected: %1\nActual: %2")
+                                        .arg(st->expectedSha, shaActual));
+                            return;
+                        }
+                        if (!shaActual.isEmpty())
+                            show_log_impl(tr("[Update] SHA-256 verified: %1").arg(shaActual));
+                        const QString sourceDir = FindStagedSourceDir(staging);
+                        if (!extracted || sourceDir.isEmpty()) {
+                            cleanup(tr("Extraction failed. The downloaded ZIP is "
+                                       "kept at:\n%1\nExtract it manually over "
+                                       "this folder (keep your config folder).")
+                                        .arg(QDir::toNativeSeparators(zipPath)));
+                            QDesktopServices::openUrl(QUrl::fromLocalFile(updateDir));
+                            return;
+                        }
+                        // mod11 completeness gate BEFORE replacing
+                        // anything (engine files may be absent from
+                        // the ZIP: embedded, self-heal on start).
+                        auto missingBundle = EssentialMissingBundleFiles(sourceDir);
+                        if (!missingBundle.isEmpty()) {
+                            show_log_impl(tr("[Update] Incomplete bundle, missing: %1 "
+                                             "— update aborted, current version untouched.")
+                                              .arg(missingBundle.join(QStringLiteral(", "))));
+                            cleanup(tr("The downloaded update is incomplete — "
+                                       "missing file(s): %1.\n\nUpdate aborted; "
+                                       "your current version was not touched. "
+                                       "Wait for a complete release, or extract a "
+                                       "full release ZIP manually (keep your "
+                                       "config folder).")
+                                        .arg(missingBundle.join(QStringLiteral(", "))));
+                            return;
+                        }
+                        if (!AppDirWritable(appDir)) {
+                            cleanup(tr("The install folder is not writable:\n%1\n\n"
+                                       "Run Nekoray as administrator and retry, or "
+                                       "extract the downloaded ZIP manually over "
+                                       "this folder (keep your config folder):\n%2")
+                                        .arg(QDir::toNativeSeparators(appDir),
+                                             QDir::toNativeSeparators(zipPath)));
+                            QDesktopServices::openUrl(QUrl::fromLocalFile(updateDir));
+                            return;
+                        }
+                        auto answer = QMessageBox::question(
+                            this, tr("Update app"),
+                            tr("Update %1 is downloaded and verified.\n\n"
+                               "Nekoray will now close, replace its files "
+                               "(your config folder, profiles and settings are "
+                               "kept), and restart as %1.\n\nContinue?")
+                                .arg(info.tag));
+                        if (answer != QMessageBox::Yes) {
+                            cleanup("");
+                            show_log_impl(tr("[Update] Install postponed; ZIP kept at %1")
+                                              .arg(zipPath));
+                            return;
+                        }
+                        dialog->close();
+                        dialog->deleteLater();
+                        dlNam->deleteLater();
+                        finishBusy();
+                        QString applyError;
+                        if (!applyStagedUpdate(sourceDir, info.tag, &applyError))
+                            MessageBoxWarning(tr("Update app"), applyError);
+                    });
+                });
             });
         };
 
@@ -419,7 +452,7 @@ void MainWindow::CheckUpdate() {
                 auto sumsErr = sumsReply->error();
                 sumsReply->deleteLater();
                 st->reply = nullptr;
-                if (st->cancelled) {
+                if (st->cancelled.load()) {
                     cleanup(tr("Download cancelled."));
                     return;
                 }
@@ -440,5 +473,177 @@ void MainWindow::CheckUpdate() {
         } else {
             (*startZipDownload)();
         }
+    });
+}
+
+// mod15: shared final step for both update paths (GitHub download
+// and local ZIP). sourceDir is the already-validated staged bundle
+// root under .update/staging. Writes apply-update.bat, launches
+// it, and exits through the normal cleanup path (stops Split
+// connection via stopAppModeSync, profile, system proxy, VPN,
+// Microsoft-services state, core daemon). The bat waits for
+// Nekoray to exit, copies the bundle over the install WITHOUT
+// touching config/, and relaunches.
+bool MainWindow::applyStagedUpdate(const QString &sourceDir, const QString &versionLabel,
+                                   QString *errorOut) {
+    const QString appDir = QApplication::applicationDirPath();
+    const QString updateDir = appDir + "/.update";
+    QDir().mkpath(updateDir);
+    const QString batPath = updateDir + "/apply-update.bat";
+    const QString logPath = updateDir + "/update.log";
+    {
+        QFile bat(batPath);
+        if (!bat.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            if (errorOut != nullptr)
+                *errorOut = tr("Cannot write updater script %1").arg(batPath);
+            return false;
+        }
+        bat.write(BuildUpdaterBat(appDir, sourceDir, logPath).toUtf8());
+    }
+    show_log_impl(tr("[Update] Applying %1, restarting...")
+                      .arg(versionLabel.isEmpty() ? tr("update from ZIP") : versionLabel));
+    QProcess::startDetached("cmd", {"/c", "start", "", "/min",
+                                    QDir::toNativeSeparators(batPath)});
+    exit_reason = 0;
+    on_menu_exit_triggered();
+    return true;
+}
+
+// mod15: Program menu "Install update from ZIP..." — install a
+// release ZIP from disk (e.g. downloaded in a browser / download
+// manager, or copied from another PC) over the current install,
+// preserving config/. Same staging, completeness gate and
+// apply-update.bat swap/relaunch as the GitHub update path.
+void MainWindow::installUpdateFromZip() {
+    if (updateBusy) {
+        show_log_impl(tr("[Update] Already checking/downloading..."));
+        return;
+    }
+    const QString zipPath = QFileDialog::getOpenFileName(
+        this, tr("Install update from ZIP"), QString(),
+        tr("Nekoray update ZIP (*.zip);;All files (*)"));
+    if (zipPath.isEmpty()) return;
+
+    auto warn = [this](const QString &msg) {
+        show_log_impl(tr("[Update] %1").arg(msg));
+        MessageBoxWarning(tr("Install update from ZIP"), msg);
+    };
+    QFileInfo zipInfo(zipPath);
+    if (!zipInfo.isFile() || zipInfo.size() <= 0) {
+        warn(tr("That file does not exist or is empty:\n%1")
+                 .arg(QDir::toNativeSeparators(zipPath)));
+        return;
+    }
+    {
+        QFile head(zipPath);
+        if (!head.open(QIODevice::ReadOnly) || !IsZipMagic(head.read(4))) {
+            warn(tr("That is not a ZIP file:\n%1\n\nPick a Nekoray release ZIP "
+                    "(nekoray-<version>-windows64.zip).")
+                     .arg(QDir::toNativeSeparators(zipPath)));
+            return;
+        }
+    }
+
+    const QString appDir = QApplication::applicationDirPath();
+    const QString updateDir = appDir + "/.update";
+    const QString staging = updateDir + "/staging";
+    QDir().mkpath(updateDir);
+    QString versionLabel = VersionFromFileName(zipInfo.fileName());
+
+    updateBusy = true;
+    auto *dialog = new QProgressDialog(this);
+    dialog->setWindowTitle(tr("Install update from ZIP"));
+    dialog->setRange(0, 0); // indeterminate while extracting
+    dialog->setMinimumDuration(0);
+    dialog->setWindowModality(Qt::ApplicationModal);
+    dialog->setAutoClose(false);
+    dialog->setCancelButton(nullptr); // extraction is not cancellable
+    dialog->setLabelText(tr("Extracting %1 (%2 MB)...")
+                             .arg(zipInfo.fileName(), FormatMb(zipInfo.size())));
+    dialog->show();
+    show_log_impl(tr("[Update] Installing from ZIP: %1").arg(zipPath));
+
+    QPointer<QProgressDialog> dialogPtr(dialog);
+    runOnNewThread([this, zipPath, staging, updateDir, appDir, versionLabel, dialogPtr] {
+        const bool extracted = ExtractZipToStaging(zipPath, staging);
+        runOnUiThread([this, zipPath, staging, appDir, versionLabel, dialogPtr, extracted] {
+            auto finish = [dialogPtr] {
+                updateBusy = false;
+                if (dialogPtr) {
+                    dialogPtr->close();
+                    dialogPtr->deleteLater();
+                }
+            };
+            auto warn = [this](const QString &msg) {
+                show_log_impl(tr("[Update] %1").arg(msg));
+                MessageBoxWarning(tr("Install update from ZIP"), msg);
+            };
+            if (!extracted) {
+                finish();
+                warn(tr("Could not extract that ZIP (invalid or corrupt?):\n%1\n\n"
+                        "Your current version was not touched.")
+                         .arg(QDir::toNativeSeparators(zipPath)));
+                return;
+            }
+            const QString sourceDir = FindStagedSourceDir(staging);
+            if (sourceDir.isEmpty()) {
+                QStringList top = QDir(staging).entryList(QDir::AllEntries | QDir::NoDotAndDotDot);
+                if (top.size() > 12) top = top.mid(0, 12) << QStringLiteral("...");
+                finish();
+                warn(tr("That ZIP does not contain nekoray.exe, so it is not a "
+                        "Nekoray update bundle.\n\nTop level of the ZIP: %1\n\n"
+                        "Your current version was not touched.")
+                         .arg(top.isEmpty() ? tr("(empty)") : top.join(QStringLiteral(", "))));
+                return;
+            }
+            // Completeness gate: only nekoray.exe is essential in
+            // the ZIP; App Mode engine files are embedded in it
+            // and self-heal on Split connection start.
+            auto missingBundle = EssentialMissingBundleFiles(sourceDir);
+            if (!missingBundle.isEmpty()) {
+                finish();
+                warn(tr("That update bundle is incomplete — missing file(s): %1.\n\n"
+                        "Install aborted; your current version was not touched.")
+                         .arg(missingBundle.join(QStringLiteral(", "))));
+                return;
+            }
+            if (!AppDirWritable(appDir)) {
+                finish();
+                warn(tr("The install folder is not writable:\n%1\n\n"
+                        "Run Nekoray as administrator and retry, or extract the "
+                        "ZIP manually over this folder (keep your config folder).")
+                         .arg(QDir::toNativeSeparators(appDir)));
+                return;
+            }
+            QString version = versionLabel;
+            if (version.isEmpty()) version = DetectStagedVersion(sourceDir);
+            const QString current = NKR_VERSION;
+            QString versionLine = version.isEmpty()
+                                      ? tr("Version in the ZIP could not be detected "
+                                           "(you have %1).")
+                                            .arg(current)
+                                      : tr("Install version %1 from the ZIP (you have %2).")
+                                            .arg(version, current);
+            if (!version.isEmpty() && CompareVersions(version, current) <= 0) {
+                versionLine += tr("\nThis is the same as or older than your current "
+                                  "version; installing it repairs/replaces the "
+                                  "program files.");
+            }
+            auto answer = QMessageBox::question(
+                this, tr("Install update from ZIP"),
+                tr("%1\n\nNekoray will now close, replace its files with the "
+                   "contents of the ZIP (your config folder, profiles and "
+                   "settings are kept), and restart.\n\nContinue?")
+                    .arg(versionLine));
+            if (answer != QMessageBox::Yes) {
+                finish();
+                show_log_impl(tr("[Update] ZIP install cancelled; nothing changed."));
+                return;
+            }
+            finish();
+            QString applyError;
+            if (!applyStagedUpdate(sourceDir, version, &applyError))
+                MessageBoxWarning(tr("Install update from ZIP"), applyError);
+        });
     });
 }

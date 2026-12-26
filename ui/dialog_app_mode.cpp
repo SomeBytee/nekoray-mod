@@ -240,9 +240,14 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
     connect(startStopBtn, &QPushButton::clicked, this, [this] {
         if (pingCancel != nullptr) onPingClicked(); // cancel first
         saveSettings();
-        if (mw->appModeRunning || mw->appModeStarting) {
+        // mod15: both are async now — the button flips to
+        // Stop/Stopping immediately and refreshStatus (1 s timer)
+        // tracks the worker's completion. Closing the panel while
+        // starting/stopping is safe; state lives in MainWindow.
+        if (mw->appModeState == MainWindow::AppModeState::Running ||
+            mw->appModeState == MainWindow::AppModeState::Starting) {
             mw->stopAppMode();
-        } else {
+        } else if (mw->appModeState == MainWindow::AppModeState::Stopped) {
             QString err;
             mw->startAppMode(&err);
         }
@@ -347,15 +352,30 @@ void DialogAppMode::saveSettings() {
 }
 
 void DialogAppMode::refreshStatus() {
-    startStopBtn->setText(mw->appModeRunning || mw->appModeStarting ? tr("Stop Split connection")
-                                                                     : tr("Start Split connection"));
+    // mod15: reflect the authoritative MainWindow state machine.
+    const auto state = mw->appModeState;
+    startStopBtn->setText(state == MainWindow::AppModeState::Running ||
+                                  state == MainWindow::AppModeState::Starting
+                              ? tr("Stop Split connection")
+                          : state == MainWindow::AppModeState::Stopping
+                              ? tr("Stopping…")
+                              : tr("Start Split connection"));
+    startStopBtn->setEnabled(state != MainWindow::AppModeState::Stopping);
+    // HTTP ping is gated while starting/stopping (see
+    // MainWindow::httpPingProfile); mirror that on the button.
+    pingBtn->setEnabled(pingCancel != nullptr || // cancel stays clickable
+                        (profileCombo->count() > 0 &&
+                         state != MainWindow::AppModeState::Starting &&
+                         state != MainWindow::AppModeState::Stopping));
     auto entries = NekoRay::ParseAppRoutingEntries(NekoRay::dataStore->appmode_apps);
     int enabled = NekoRay::appmode::EnabledAppCount(entries);
     QString status = mw->appModeStatusText;
     if (status.isEmpty()) status = tr("Stopped.");
     status += " " + tr("%1 app entr%2 enabled.").arg(enabled).arg(enabled == 1 ? "y" : "ies");
-    if (mw->appModeRunning) {
+    if (state == MainWindow::AppModeState::Running) {
         status += " " + tr("Changes to apps/config apply on next Start (Stop, then Start).");
+    } else if (state == MainWindow::AppModeState::Starting) {
+        status += " " + tr("You can close this panel; Split connection keeps starting.");
     }
     statusLabel->setText(status);
 }

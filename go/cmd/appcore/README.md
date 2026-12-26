@@ -70,12 +70,12 @@ Written by the GUI; pass its absolute path with `-config`.
 | `apps` | selected apps; at least one `enabled:true` required. Entry syntax = GUI app routing: exe name (`game.exe`, bare `game` → `game.exe`), absolute exe path, or folder (`D:\Games\`, `folder:D:\Games`, extensionless absolute path) incl. subfolders. Case-insensitive, `/`==`\`, boundary-aware, no wildcards. Disabled entries never match. |
 | `excludeExePaths` | same entry syntax; wins over `apps`. GUI must list `nekoray.exe` + every core exe here. appcore also always excludes itself and `parentPid`. |
 | `excludePids` | extra PIDs never captured. |
-| `logFile` | optional; appended, timestamped. Always also logs to stderr. |
+| `logFile` | optional; appended, timestamped. Always also logs to stderr. Logging is asynchronous (buffered writer goroutine, drop-counted if the consumer wedges) and per-event lines are sampled, so logging never stalls capture or floods the GUI — see Performance. |
 | `parentPid` | watchdog: exit cleanly when this PID dies. `0`/omitted = none. If already dead at startup, exit 0 immediately. |
 | `dnsThroughTunnel` | default `true`. See DNS below. |
 | `ipv6` | default `true`. `false` = IPv6 app traffic goes direct (never blackholed). |
 | `stopFile` | polled every ~300 ms; if it **appears**, clean shutdown, exit 0. (For a non-elevated GUI that cannot kill the elevated appcore.) GUI must delete any stale stopFile before launching. |
-| `statusFile` | written atomically-ish (tmp+rename): `starting` at launch, `ready` once relay is listening, SOCKS answered, and both WinDivert handles are open; `error: <message>` on fatal startup failure (including config errors when the field is present); `stopped` on clean exit. GUI waits for `ready`/`error:` with a timeout. |
+| `statusFile` | written atomically-ish (tmp+rename): `starting` at launch, `ready` once relay is listening, SOCKS answered, firewall rules are in, and both WinDivert handles are open with the packet loop starting; `error: <message>` on fatal startup failure (including config errors when the field is present); `stopped` on clean exit. GUI waits for `ready`/`error:` with a timeout. |
 
 ## How it works
 
@@ -84,6 +84,12 @@ Written by the GUI; pass its absolute path with `-config`.
    IPv6 is enabled (if that bind fails, IPv6 goes direct and a warning
    is logged). SOCKS reachability is verified before capture starts —
    if SOCKS is dead, appcore exits 7 instead of blackholing apps.
+   Startup order matters: the temporary firewall rules (netsh,
+   ~300 ms) are added **before** the NETWORK handle opens — from
+   that moment every outbound packet queues in the driver until
+   the packet loop reinjects it, so the handle opens last and the
+   loop starts immediately (mod15; opening it first hung the whole
+   system's networking for the netsh duration on every start).
 2. Two WinDivert handles:
    - **SOCKET layer, sniff** — bind/connect/close events give
      `(protocol, family, localPort) → PID` for process attribution.
@@ -91,7 +97,11 @@ Written by the GUI; pass its absolute path with `-config`.
      (OWNER_PID) at decision time; PID → exe path via
      `QueryFullProcessImageName`. Unknown or ambiguous owner
      (shared UDP port owned by several processes where not all match)
-     ⇒ direct.
+     ⇒ direct (fail-open; unknown-owner UDP is cached direct for
+     only 3 s, non-sliding, so a later datagram retries attribution).
+     Attribution never sleeps in the packet loop: socket table, else
+     owner table, else one forced-fresh owner-table query, else
+     direct.
    - **NETWORK layer, divert**, filter:
      `!impostor and ((outbound and !loopback and (tcp or udp)) or (loopback and ((tcp and tcp.SrcPort == <relayTcp>) or (udp and udp.SrcPort == <relayUdp>))))`
      Reinjected packets are impostor-flagged and never recaptured.
@@ -122,7 +132,8 @@ Written by the GUI; pass its absolute path with `-config`.
    and the log says to allow `appcore.exe` in Windows Firewall.
 5. Direct destinations (never tunneled, even for selected apps):
    loopback, private RFC1918, CGNAT 100.64/10, ULA, link-local,
-   multicast, broadcast, unspecified, reserved/benchmarking ranges —
+   multicast, broadcast, unspecified, reserved ranges (but NOT the 198.18.0.0/15 FakeDNS pool,
+   which redirects so sniffing can restore the domain) —
    plus the SOCKS endpoint itself, relay ports, excluded PIDs/paths.
    **DNS exception:** with `dnsThroughTunnel:true` (default), UDP/TCP
    port 53 to a LAN/private resolver is still tunneled to that resolver
@@ -145,9 +156,15 @@ Redirected connections that are open at shutdown will drop.
 - **Performance:** the NETWORK filter captures all outbound TCP/UDP
   (redirected flows' data packets must be captured to rewrite them,
   and WinDivert filters can't enumerate dynamic flow ports). Direct
-  flows take a fast path (tuple-cache hit → reinject unchanged) in a
-  single packet-loop thread. Expect a small CPU/latency cost on very
-  high packet rates; queue is raised to 8192 packets / 4 s / 16 MB.
+  and redirected known flows take a fast path (read-lock tuple-cache
+  hit → reinject; no attribution, no logging, lock-free throttled
+  expiry refresh, cached clock) in a single packet-loop thread.
+  Expect a small CPU/latency cost on very high packet rates; queue
+  is 8192 packets / 1 s / 16 MB. Logging is async + sampled
+  (redirects: first 20 then every 100th; relay accept / UDP
+  associate / UDP reply: first 5 then every 500th; TCP first-reply:
+  first chunk per flow, first 5 flows) — the 15 s `stats:` line
+  carries the true totals.
 - **ICMP** is not captured: ping/traceroute from selected apps goes
   direct, and ICMP errors for tunneled UDP aren't delivered (apps see
   a timeout instead of port-unreachable).

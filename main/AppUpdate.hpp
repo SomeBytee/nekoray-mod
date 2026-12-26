@@ -6,7 +6,9 @@
 // generation) live here header-only so the harness can test them;
 // the GUI flow is in ui/app_update.cpp.
 
+#include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -181,6 +183,153 @@ namespace NekoRay::appupdate {
             if (!QFile::exists(dir + "/" + name)) missing << name;
         }
         return missing;
+    }
+
+    // mod15: download progress formatting + speed estimation for
+    // the update dialog. Pure logic, harness-tested. MB here is
+    // MiB (bytes / 1048576), matching the size shown in the
+    // "update found" prompt.
+    inline double BytesToMb(qint64 bytes) { return bytes / 1048576.0; }
+
+    inline QString FormatMb(qint64 bytes) {
+        return QString::number(BytesToMb(bytes), 'f', 1);
+    }
+
+    inline QString FormatEta(qint64 seconds) {
+        if (seconds < 0) return QStringLiteral("--");
+        if (seconds < 60) return QStringLiteral("%1 s").arg(seconds);
+        if (seconds < 3600)
+            return QStringLiteral("%1 min %2 s").arg(seconds / 60).arg(seconds % 60);
+        return QStringLiteral("%1 h %2 min").arg(seconds / 3600).arg((seconds % 3600) / 60);
+    }
+
+    // One label block for the progress dialog, e.g.
+    //   "12.3 MB of 45.6 MB (27%) — 33.3 MB left\n2.4 MB/s, about 14 s left"
+    // total <= 0 (server sent no length): downloaded + speed only.
+    // speedBps <= 0: speed/ETA omitted until a sample exists.
+    inline QString FormatDownloadProgress(qint64 received, qint64 total, double speedBps) {
+        QStringList lines;
+        if (total > 0) {
+            const qint64 remaining = qMax<qint64>(0, total - received);
+            const int pct = (int) qMin<qint64>(100, received * 100 / total);
+            lines << QStringLiteral("%1 MB of %2 MB (%3%) — %4 MB left")
+                         .arg(FormatMb(received), FormatMb(total))
+                         .arg(pct)
+                         .arg(FormatMb(remaining));
+        } else {
+            lines << QStringLiteral("%1 MB downloaded (total size unknown)")
+                         .arg(FormatMb(received));
+        }
+        if (speedBps > 0) {
+            QString speed = QStringLiteral("%1 MB/s")
+                                .arg(QString::number(speedBps / 1048576.0, 'f', 2));
+            if (total > received) {
+                const qint64 eta = (qint64) ((total - received) / speedBps);
+                speed += QStringLiteral(", about %1 left").arg(FormatEta(eta));
+            }
+            lines << speed;
+        }
+        return lines.join('\n');
+    }
+
+    // Exponentially smoothed download speed. Feed (bytesReceived,
+    // elapsedMs) samples; SpeedBps() is 0 until two samples at
+    // least ~200 ms apart exist, so the label does not flash a
+    // wild first number.
+    struct DownloadSpeedMeter {
+        qint64 lastBytes = -1;
+        qint64 lastMs = 0;
+        double emaBps = 0;
+
+        void AddSample(qint64 bytesReceived, qint64 elapsedMs) {
+            if (lastBytes < 0) {
+                lastBytes = bytesReceived;
+                lastMs = elapsedMs;
+                return;
+            }
+            const qint64 dtMs = elapsedMs - lastMs;
+            if (dtMs < 200) return;
+            const double instBps = (bytesReceived - lastBytes) * 1000.0 / dtMs;
+            lastBytes = bytesReceived;
+            lastMs = elapsedMs;
+            if (instBps < 0) return;
+            emaBps = emaBps <= 0 ? instBps : emaBps * 0.65 + instBps * 0.35;
+        }
+        double SpeedBps() const { return emaBps; }
+    };
+
+    // mod15: "Install update from ZIP..." helpers.
+    // ZIP local-file / empty-archive / spanned signatures.
+    inline bool IsZipMagic(const QByteArray &head) {
+        return head.size() >= 4 && head[0] == 'P' && head[1] == 'K' &&
+               ((head[2] == '\x03' && head[3] == '\x04') ||
+                (head[2] == '\x05' && head[3] == '\x06') ||
+                (head[2] == '\x07' && head[3] == '\x08'));
+    }
+
+    // "nekoray-2.28-mod15-windows64.zip" -> "2.28-mod15";
+    // "README-2.28-mod15.md" -> "2.28-mod15"; "" when no version
+    // pattern is present. Used only for display/confirmation.
+    inline QString VersionFromFileName(const QString &name) {
+        const QString base = QFileInfo(name).fileName();
+        auto m = QRegularExpression(QStringLiteral("(\\d+\\.\\d+(?:-mod\\d+)?)"),
+                                    QRegularExpression::CaseInsensitiveOption)
+                     .match(base);
+        return m.hasMatch() ? m.captured(1) : QString();
+    }
+
+    // Locate the staged bundle root: the directory that directly
+    // contains nekoray.exe. Handles the release layout
+    // (staging/nekoray/nekoray.exe), a flat ZIP
+    // (staging/nekoray.exe) and one wrapping folder of any name
+    // (staging/<folder>/nekoray.exe, optionally with a nekoray/
+    // level inside). Returns "" when no nekoray.exe is found.
+    inline QString FindStagedSourceDir(const QString &stagingDir) {
+        auto hasExe = [](const QString &dir) {
+            return QFile::exists(dir + QStringLiteral("/nekoray.exe"));
+        };
+        if (hasExe(stagingDir + QStringLiteral("/nekoray")))
+            return stagingDir + QStringLiteral("/nekoray");
+        if (hasExe(stagingDir)) return stagingDir;
+        const auto subdirs = QDir(stagingDir).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+        for (const auto &sub: subdirs) {
+            const QString dir = stagingDir + "/" + sub;
+            if (hasExe(dir)) return dir;
+            if (hasExe(dir + QStringLiteral("/nekoray")))
+                return dir + QStringLiteral("/nekoray");
+        }
+        return QString();
+    }
+
+    // Bundle files whose absence must abort an install. The App
+    // Mode engine files are NOT essential in the ZIP since mod11:
+    // they are embedded in nekoray.exe and extracted (self-heal)
+    // when Split connection starts / its panel opens.
+    inline QStringList EssentialMissingBundleFiles(const QString &dir) {
+        QStringList missing = MissingBundleFiles(dir);
+        missing.removeAll(QStringLiteral("appcore.exe"));
+        missing.removeAll(QStringLiteral("WinDivert.dll"));
+        missing.removeAll(QStringLiteral("WinDivert64.sys"));
+        return missing;
+    }
+
+    // Best-effort version of a staged bundle: a README-<version>.md
+    // or version.txt in the bundle root. "" when undetectable.
+    inline QString DetectStagedVersion(const QString &sourceDir) {
+        const auto names = QDir(sourceDir).entryList(QDir::Files);
+        for (const auto &name: names) {
+            if (name.startsWith(QStringLiteral("README-"), Qt::CaseInsensitive)) {
+                const QString v = VersionFromFileName(name);
+                if (!v.isEmpty()) return v;
+            }
+        }
+        QFile versionFile(sourceDir + QStringLiteral("/version.txt"));
+        if (versionFile.open(QIODevice::ReadOnly)) {
+            const QString text = QString::fromUtf8(versionFile.readAll()).trimmed();
+            const QString v = VersionFromFileName(text);
+            if (!v.isEmpty()) return v;
+        }
+        return QString();
     }
 
     // The apply-update .bat: waits for Nekoray + its cores to exit

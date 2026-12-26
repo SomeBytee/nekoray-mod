@@ -1,4 +1,4 @@
-# Nekoray 2.28-mod14 — Windows x64 (portable)
+# Nekoray 2.28-mod15 — Windows x64 (portable)
 
 Our modded build of Nekoray 2.28, kept exactly as the original
 looks and works, with modern protocol support and UI/routing
@@ -6,12 +6,28 @@ improvements added on top. Existing profiles and saved settings
 are preserved. Unsigned exe; SmartScreen may warn.
 
 **Download:** see the [Releases](../../releases) page for the
-Windows ZIP (`nekoray-2.28-mod14-windows64.zip`, tag `2.28-mod14`).
+Windows ZIP (`nekoray-2.28-mod15-windows64.zip`, tag `2.28-mod15`).
 Extract fresh and copy your old `config` folder over. Verify the
 ZIP against the release's `SHA256SUMS.txt` (the CI-built ZIP hash
 is published there; it differs from any locally built copy).
 
-New in mod14:
+New in mod15:
+- Split connection start no longer hangs the GUI or system:
+  async start/stop state machine (no UI-thread waits, Stop
+  during Starting cancels cleanly, panel/dot/status always
+  reflect the real state), capture opens only after relay +
+  SOCKS + firewall are ready, sampled/async logging, batched
+  GUI log lines, faster packet hot path
+- FakeDNS fake-IP blackhole fixed (apps got 198.18.x.x answers
+  sent direct); real DNS in private instance, MSS/checksum/UDP/
+  IPv6 data-plane fixes
+- Update app download dialog: total/downloaded/remaining MB,
+  speed, %, ETA; verify/extract off the GUI thread
+- Program menu "Install update from ZIP...": install any
+  Nekoray ZIP (upgrade or downgrade) over the current install,
+  config/ preserved, completeness checked first
+
+New in mod14 — BUG (Split connection broken, do not download/test):
 - Split connection reflection fix: app->relay packets reinjected
   outbound on loopback (inbound loopback injection never reached
   the relay); firewall inbound rule fallback chain with netsh
@@ -19,7 +35,7 @@ New in mod14:
 - Status text under Split connection button: "Split connection
   active" / "Splitting not active" / starting
 
-New in mod13:
+New in mod13 — BUG (Split connection broken, do not download/test):
 - Split connection (renamed from App selection) data-plane fix:
   inbound firewall rule for reflected relay packets, DNS
   resolver rewrite to 8.8.8.8 through the tunnel, decisive
@@ -29,13 +45,13 @@ New in mod13:
 - Running processes... picker in Split connection and Routing
   Settings app lists
 
-New in mod12:
+New in mod12 — BUG (Split connection broken, do not download/test):
 - App Mode start fix: WinDivert SOCKET layer opened with
   RECV_ONLY as required (mod11 failed ERROR_INVALID_PARAMETER)
 - Stale appcore.exe auto-replaced by pinned embedded build
 - appcore --selftest elevated verifies driver handles
 
-New in mod11:
+New in mod11 — BUG (Split connection broken, do not download/test):
 - New groups default to "manually column width" checked (dragged
   column widths remembered per group; existing groups unchanged)
 - App Mode engine embedded in nekoray.exe: appcore + WinDivert
@@ -43,7 +59,7 @@ New in mod11:
   the exe, so every build/ZIP is complete; Update app aborts
   before replacing anything if the update ZIP lacks nekoray.exe
 
-New in mod10:
+New in mod10 — BUG (Split connection broken, do not download/test):
 - **App selection (App Mode)**: per-app full tunnel like Netch
   Process Mode — only listed apps/folders (TCP, UDP and DNS) go
   through a chosen existing config, alongside System Proxy / VPN

@@ -295,10 +295,16 @@ void MainWindow::httpPingProfile(int profileId,
         done(false, 0, tr("another test is already running; try again in a moment"));
         return;
     }
-    if (appModeStarting) {
-        // The private instance is coming up; a temporary second
-        // instance of the same config could disturb it.
-        done(false, 0, tr("Split connection is starting; ping again once it is running"));
+    if (appModeState == AppModeState::Starting || appModeState == AppModeState::Stopping) {
+        // The private instance is coming up / going down; a
+        // temporary second instance of the same config could
+        // disturb it. (mod15: gate on the state machine, so a
+        // cancelled start no longer refuses pings as "starting"
+        // forever.)
+        done(false, 0,
+             appModeState == AppModeState::Starting
+                 ? tr("Split connection is starting; ping again once it is running")
+                 : tr("Split connection is stopping; ping again once it has stopped"));
         return;
     }
     speedtesting = true;
@@ -323,7 +329,7 @@ void MainWindow::httpPingProfile(int profileId,
         });
     };
 
-    if (appModeRunning && profileId == appModeProfileId && appModeSocksPort > 0) {
+    if (appModeState == AppModeState::Running && profileId == appModeProfileId && appModeSocksPort > 0) {
         // Live Split tunnel: plain HTTP request through its private
         // SOCKS inbound. Async on the UI thread, abortable on cancel.
         auto *nam = new QNetworkAccessManager(this);

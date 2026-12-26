@@ -311,6 +311,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWi
     ui->menu_program_preference->addActions(ui->menu_preferences->actions());
     connect(ui->menu_add_from_clipboard2, &QAction::triggered, ui->menu_add_from_clipboard, &QAction::trigger);
     connect(ui->actionRestart_Program, &QAction::triggered, this, [=] { MW_dialog_message("", "RestartProgram"); });
+    // mod15: Program menu "Install update from ZIP..." (also in tray menu)
+    connect(ui->menu_install_update_zip, &QAction::triggered, this, [=] { installUpdateFromZip(); });
     connect(ui->actionShow_window, &QAction::triggered, this, [=] { tray->activated(QSystemTrayIcon::ActivationReason::Trigger); });
     //
     connect(ui->menu_program, &QMenu::aboutToShow, this, [=]() {
@@ -774,6 +776,9 @@ void MainWindow::on_menu_hotkey_settings_triggered() {
 
 void MainWindow::on_commitDataRequest() {
     qDebug() << "Start of data save";
+    // mod15: logoff/shutdown — signal Split connection to stop
+    // (bounded; no-op when already stopped via on_menu_exit).
+    stopAppModeSync(true, 8000);
     // mod5: logoff/shutdown must not leave WinHTTP pointing at us.
     // (Normal exit also lands here after on_menu_exit; Restore is a
     // no-op when nothing is applied.)
@@ -803,7 +808,11 @@ void MainWindow::on_commitDataRequest() {
 }
 
 void MainWindow::on_menu_exit_triggered() {
-    stopAppMode(); // mod10: clean App Mode shutdown on any exit path
+    // mod10/mod15: clean App Mode shutdown on any exit path.
+    // Bounded synchronous stop (worker teardown, no event pumping)
+    // so appcore/private cores are down before we quit; the
+    // self-update paths also exit through here.
+    stopAppModeSync();
     // mod5: neko_set_spmode_system_proxy(false) also restores the
     // Microsoft WinHTTP/loopback state; call Restore directly too in
     // case system proxy was already off but state was left applied.

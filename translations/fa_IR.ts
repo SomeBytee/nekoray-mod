@@ -163,6 +163,14 @@
         <source>Split connection apps</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Stopping…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>You can close this panel; Split connection keeps starting.</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>DialogBasicSettings</name>
@@ -2271,10 +2279,6 @@ Release notes:
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Downloading %1 ...</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Cannot write to %1</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2443,59 +2447,11 @@ Continue?</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>config build error: %1</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>could not allocate local ports.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>private core instance did not start.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>private core rejected the config: %1</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>private SOCKS inbound did not come up.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>cannot write %1</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>[AppMode] appcore exited (code %1); selected apps are direct again (fail-open). See config/appmode.log.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Stopped (appcore exited).</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>appcore.exe did not start.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>[AppMode] Administrator approval (UAC) is needed to load the WinDivert capture driver…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>appcore reported an error; see config/appmode.log.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>appcore exited during startup; see config/appmode.log.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>appcore did not become ready (UAC declined, driver blocked, or Base Filtering Engine stopped?). See config/appmode.log.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Running: %1 app entr%2 through %3.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2522,10 +2478,6 @@ Update aborted; your current version was not touched. Wait for a complete releas
     </message>
     <message>
         <source>[AppMode] %1</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>missing file(s) next to nekoray.exe: %1. %2 Split connection was not started.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2574,6 +2526,136 @@ Update aborted; your current version was not touched. Wait for a complete releas
     </message>
     <message>
         <source>Splitting not active</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Install update from ZIP...</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Split connection stopping…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Split connection is stopping; try again in a moment.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[AppMode] Start cancelled; selected apps are direct.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[AppMode] appcore exited: %1; selected apps are direct again (fail-open). See config/appmode.log.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[AppMode] appcore exited; selected apps are direct again (fail-open). See config/appmode.log.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[AppMode] %1 Selected apps are direct again (fail-open). See config/appmode.log.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[AppMode] Stop did not finish within %1 s; appcore was signalled via the stop file and exits on its own (fail-open).</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Downloading %1 ...
+%2</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>update from ZIP</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Install update from ZIP</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Nekoray update ZIP (*.zip);;All files (*)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>That file does not exist or is empty:
+%1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>That is not a ZIP file:
+%1
+
+Pick a Nekoray release ZIP (nekoray-&lt;version&gt;-windows64.zip).</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Extracting %1 (%2 MB)...</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Update] Installing from ZIP: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Could not extract that ZIP (invalid or corrupt?):
+%1
+
+Your current version was not touched.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>That ZIP does not contain nekoray.exe, so it is not a Nekoray update bundle.
+
+Top level of the ZIP: %1
+
+Your current version was not touched.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>(empty)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>That update bundle is incomplete — missing file(s): %1.
+
+Install aborted; your current version was not touched.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The install folder is not writable:
+%1
+
+Run Nekoray as administrator and retry, or extract the ZIP manually over this folder (keep your config folder).</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Version in the ZIP could not be detected (you have %1).</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Install version %1 from the ZIP (you have %2).</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>
+This is the same as or older than your current version; installing it repairs/replaces the program files.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1
+
+Nekoray will now close, replace its files with the contents of the ZIP (your config folder, profiles and settings are kept), and restart.
+
+Continue?</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Update] ZIP install cancelled; nothing changed.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Split connection is stopping; ping again once it has stopped</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -2753,6 +2835,74 @@ Direct: %2</source>
     </message>
     <message>
         <source>Listing running processes is only available on Windows.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[AppMode] Extracted embedded engine file(s): %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>missing file(s) next to nekoray.exe: %1. %2 Split connection was not started.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>config build error: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>could not allocate local ports.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>private core instance did not start.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>private core rejected the config: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>private SOCKS inbound did not come up.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>cannot write %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>appcore.exe did not start.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[AppMode] Administrator approval (UAC) is needed to load the WinDivert capture driver…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>appcore reported an error; see config/appmode.log.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>appcore exited during startup; see config/appmode.log.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>private core instance exited during startup.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>appcore did not become ready (UAC declined, driver blocked, or Base Filtering Engine stopped?). See config/appmode.log.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Running: %1 app entr%2 through %3.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>private core instance exited; Split connection stopped.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>external core %1 exited; Split connection stopped.</source>
         <translation type="unfinished"></translation>
     </message>
 </context>

@@ -163,15 +163,38 @@ private:
     QPushButton *appModeHelpButton = nullptr; // mod13: "?" next to it
     QWidget *appModeContainer = nullptr;      // mod14: button row + status label
     QLabel *appModeStatusLabel = nullptr;     // mod14: text below the button
+    // mod15: authoritative Split connection state machine. The
+    // whole start/stop sequence runs on a session worker thread
+    // (ui/app_mode.cpp); the UI thread only flips this state and
+    // reacts to worker completions, so the GUI never blocks and
+    // Stop during Starting cancels cleanly instead of reentering
+    // through processEvents. appModeRunning/appModeStarting are
+    // derived mirrors kept for existing readers (starting covers
+    // Stopping too, so e.g. the HTTP ping gate stays shut).
+    enum class AppModeState { Stopped, Starting, Running, Stopping };
+    AppModeState appModeState = AppModeState::Stopped;
     bool appModeRunning = false;
     bool appModeStarting = false;
     int appModeProfileId = -1919;
     int appModeSocksPort = 0; // mod13: private instance SOCKS, while running
     QString appModeStatusText;
     void openAppModeDialog();
+    // Async: returns at once. false + *errorOut only for immediate
+    // validation failures; later failures land in appModeStatusText
+    // and the log when the worker reports them.
     bool startAppMode(QString *errorOut = nullptr);
+    // Async stop (panel): state -> Stopping, worker tears down and
+    // reports Stopped. Safe to call while Starting (cancels).
     void stopAppMode(bool logIt = true);
+    // Bounded synchronous stop for exit / self-update paths: same
+    // cancellation, then waits (no event pumping) up to timeoutMs
+    // for the worker to finish teardown.
+    void stopAppModeSync(bool logIt = true, int timeoutMs = 12000);
     void refreshAppModeButton();
+    // mod15: state transition + worker-completion application
+    // (UI thread only; defined in ui/app_mode.cpp).
+    void setAppModeState(AppModeState state, const QString &statusText);
+    void applyAppModeFinal(quint64 generation);
     // mod13: HTTP ping one profile for the Split connection panel.
     // Async; done(ok, ms, error) runs on the UI thread. Setting
     // *cancel suppresses the result (not persisted). Never stops or
@@ -236,6 +259,16 @@ private:
     static void stop_core_daemon();
 
     void CheckUpdate();
+
+    // mod15: Program menu "Install update from ZIP..." — same
+    // staging/validation/apply machinery as CheckUpdate, from a
+    // local ZIP instead of a GitHub download (ui/app_update.cpp).
+    void installUpdateFromZip();
+    // Shared final step of both update paths: write apply-update.bat
+    // for the already-validated staged bundle, launch it, and exit
+    // through on_menu_exit_triggered (config/ preserved by the bat).
+    bool applyStagedUpdate(const QString &sourceDir, const QString &versionLabel,
+                           QString *errorOut = nullptr);
 
 protected:
     bool eventFilter(QObject *obj, QEvent *event) override;

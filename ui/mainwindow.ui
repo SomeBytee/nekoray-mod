@@ -496,6 +496,7 @@
     <addaction name="menu_spmode"/>
     <addaction name="menu_program_preference"/>
     <addaction name="separator"/>
+    <addaction name="menu_install_update_zip"/>
     <addaction name="actionRestart_Program"/>
     <addaction name="menu_exit"/>
    </widget>
@@ -868,6 +869,11 @@
   <action name="actionRestart_Program">
    <property name="text">
     <string>Restart Program</string>
+   </property>
+  </action>
+  <action name="menu_install_update_zip">
+   <property name="text">
+    <string>Install update from ZIP...</string>
    </property>
   </action>
   <action name="menu_open_config_folder">
