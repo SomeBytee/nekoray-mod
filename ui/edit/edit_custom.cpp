@@ -110,7 +110,7 @@ void EditCustom::onStart(QSharedPointer<NekoRay::ProxyEntity> _ent) {
         bean->serverPort = get_edit_text_serverPort().toInt();
         if (bean->core.isEmpty()) return;
         //
-        auto result = NekoRay::BuildConfig(tmpEnt, false, false);
+        auto result = NekoRay::BuildConfig(tmpEnt, false, false, false); // preview only
         if (!result->error.isEmpty()) {
             MessageBoxInfo(software_name, result->error);
             return;

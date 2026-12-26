@@ -177,6 +177,7 @@ private:
     bool appModeStarting = false;
     int appModeProfileId = -1919;
     int appModeSocksPort = 0; // mod13: private instance SOCKS, while running
+    qint64 appModeDaemonPid = 0; // private core daemon pid, while starting/running
     QString appModeStatusText;
     void openAppModeDialog();
     // Async: returns at once. false + *errorOut only for immediate
@@ -195,6 +196,14 @@ private:
     // (UI thread only; defined in ui/app_mode.cpp).
     void setAppModeState(AppModeState state, const QString &statusText);
     void applyAppModeFinal(quint64 generation);
+    // Split conflict-avoidance: after the runtime exclusion state
+    // flips (Split reached Running / session ended), reload the
+    // main connection (and the external VPN TUN sidecar, whose
+    // config also carries the exclusion) so it applies/restores.
+    // No-op for parts that are not running; a main profile started
+    // later picks the state up in ConfigBuilder. UI thread only,
+    // defined in ui/app_mode.cpp.
+    void reloadMainForSplitExclusion();
     // mod13: HTTP ping one profile for the Split connection panel.
     // Async; done(ok, ms, error) runs on the UI thread. Setting
     // *cancel suppresses the result (not persisted). Never stops or
@@ -208,6 +217,10 @@ private:
     //
     NekoRay::sys::CoreProcess *core_process;
     qint64 vpn_pid = 0;
+    // Bumped on every external VPN (TUN sidecar) start/stop so a
+    // stopped sidecar's exit completion cannot switch VPN off
+    // after a restart (Split exclusion reload restarts it).
+    quint64 vpnProcessGeneration = 0;
     //
     bool qvLogAutoScoll = true;
     QTextDocument *qvLogDocument = new QTextDocument(this);
