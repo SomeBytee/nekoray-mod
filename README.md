@@ -1,5 +1,10 @@
-# Nekoray 2.28-mod23 — Windows x64 (portable)
+# Nekoray 2.28-mod23 — Windows x64 (portable) ⚠ BUG
 
+> **⚠ BUG — mod23: do not download/test.** Split connection
+> fails to start ("could not allocate local ports") and the
+> bottom Split speed is missing. Use mod22 (or mod18 ⭐
+> PERFECT BUILD) until mod24 fixes this.
+>
 > **⭐ PERFECT BUILD (2026-12-26): mod18 is marked the perfect
 > build for now** — Split connection (ProxiFyre) + System Proxy
 > conflict fixed and confirmed. mod19-mod23 build on it;
