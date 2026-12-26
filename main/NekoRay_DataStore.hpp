@@ -58,6 +58,16 @@ namespace NekoRay {
         bool spmode_system_proxy = false;
         bool need_keep_vpn_off = false;
         QStringList ignoreConnTag = {};
+        // Split conflict-avoidance (runtime only, never persisted:
+        // deliberately not registered in DataStore's config items).
+        // While a Split connection is Running, the enabled split
+        // entries snapshot below is excluded from the main
+        // connection's routing (direct/bypass, highest precedence;
+        // see main/SplitExclusion.hpp). Set when Split reaches
+        // Running, cleared when the session ends (ui/app_mode.cpp).
+        bool split_exclusion_active = false;
+        QString split_exclusion_entries = "";
+        int split_exclusion_count = 0;
 
         Routing *routing = new Routing;
         int imported_count = 0;
@@ -137,7 +147,8 @@ namespace NekoRay {
         // mod5: Microsoft Store & services through proxy (sub-option of
         // System Proxy, checked by default; applied state tracked so
         // WinHTTP/loopback changes can be restored exactly)
-        // mod10: App Mode (per-app full tunnel via WinDivert appcore).
+        // mod10: App Mode (per-app full tunnel; mod16 engine
+        // is ProxiFyre, replacing the WinDivert appcore).
         // Selected profile is an existing profile id (no separate
         // config storage); name kept for rematch after subscription
         // full-replace. Apps stored like routing app lists
@@ -145,6 +156,10 @@ namespace NekoRay {
         int appmode_profile_id = -1919;
         QString appmode_profile_name = "";
         QString appmode_apps = "";
+        // mod16 ProxiFyre options (all default on).
+        bool appmode_include_children = true;
+        bool appmode_dns_proxy = true;
+        bool appmode_bypass_lan = true;
         bool ms_services_proxy = true;
         bool ms_applied = false;
         QString ms_prev_winhttp_proxy = "";

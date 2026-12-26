@@ -1,0 +1,62 @@
+NOTICE — third-party components used by Split connection
+==========================================================
+
+ProxiFyre v2.12.0 (engine only; ProxiFyreUI excluded — the Nekoray-mod
+GUI drives the engine directly)
+--------------------------------------------------------------------
+ProxiFyre is a transparent TCP/UDP SOCKS5 proxifier for Windows by the
+WireSock project.
+
+  Upstream:        https://github.com/wiresock/proxifyre
+  Version:         v2.12.0 (x64 portable ZIP: ProxiFyre-v2.12.0-x64.zip)
+  ZIP SHA-256:     183487eb09737e3bf460aaa0f02d46d32c2011e97662efd263bf23d7753ecc5c
+  License:         GNU Affero General Public License v3.0 (AGPL-3.0)
+                   Full text: LICENSE-ProxiFyre-AGPL-3.0.txt in this folder
+                   (and in the Nekoray-mod repository root).
+
+Source offer (AGPL-3.0 section 6): the complete corresponding source code
+for the bundled ProxiFyre binaries is available from the upstream project
+at https://github.com/wiresock/proxifyre (release tag v2.12.0). The
+binaries here are unmodified files extracted from the official release ZIP
+above; verify them against the ZIP SHA-256. In Nekoray-mod 2.28-mod16+
+the engine payload is embedded in nekoray.exe (base64 Qt resources,
+res/proxifyre/*.b64 in the source tree, each file SHA-256 pinned in
+main/AppMode.hpp) and extracted to the proxifyre/ folder beside
+nekoray.exe on first Split panel open / Start.
+
+Bundled engine files: ProxiFyre.exe, ProxiFyre.exe.config,
+ProxiFyre.Configuration.dll, socksify.dll, Newtonsoft.Json.dll, NLog.dll,
+Topshelf.dll, NLog.config, app-config.sample.json, plus this NOTICE and
+the AGPL license text.
+(Newtonsoft.Json, NLog and Topshelf are ProxiFyre's own dependencies,
+redistributed unmodified as shipped in the official ZIP under their
+respective licenses.)
+
+Windows Packet Filter driver — NOT bundled, downloaded on install
+--------------------------------------------------------------------
+  Upstream:        https://github.com/wiresock/ndisapi (v3.6.2)
+  Installer:       Windows.Packet.Filter.3.6.2.1.x64.msi
+  MSI SHA-256:     9c388c0b7f189f7fa98720bae2caecf7d64f30910838b80b438ecf8956b8502c
+  The driver installer is not redistributed with Nekoray-mod. The
+  "Install driver" button in Split connection downloads the official
+  signed installer once from the wiresock/ndisapi GitHub release,
+  verifies the pinned SHA-256 and its Authenticode signature, and caches
+  it under config/proxifyre-driver/. The ndisapi user-mode API is
+  MIT-licensed. The WinpkFilter kernel driver (ndisrd.sys) is freeware
+  for non-commercial use, including free software packages, under its
+  own terms — see the upstream project. The driver is Microsoft-signed
+  (WHQL/attestation); ProxiFyre itself is unsigned, so Windows may show
+  "Unknown publisher" for it.
+
+Microsoft Visual C++ Redistributable — NOT bundled, downloaded if needed
+--------------------------------------------------------------------------
+  Version:         14.44.35211.0 (x64), VC_redist.x64.exe
+  Size:            25635768 bytes
+  SHA-256:         cc0ff0eb1dc3f5188ae6300faef32bf5beeba4bdd6e8e445a9184072096b713b
+  Source:          https://download.visualstudio.microsoft.com/download/pr/ced55bd0-7b56-4221-832d-ba87f2f40e8c/cc0ff0eb1dc3f5188ae6300faef32bf5beeba4bdd6e8e445a9184072096b713b/VC_redist.x64.exe
+                   (via https://aka.ms/vs/17/release/vc_redist.x64.exe)
+  (c) Microsoft Corporation. The runtime installer is not redistributed
+  with Nekoray-mod: if the runtime is missing, "Install driver"
+  downloads it once from the official Microsoft URL above, verifies the
+  pinned size, SHA-256 and Authenticode signature, and caches it under
+  config/proxifyre-driver/ before running it.

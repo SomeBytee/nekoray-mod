@@ -3,6 +3,7 @@
 #include "fmt/includes.h"
 #include "fmt/Preset.hpp"
 #include "main/QJS.hpp"
+#include "main/SplitExclusion.hpp"
 
 #include <QApplication>
 #include <QFile>
@@ -79,59 +80,12 @@ namespace NekoRay {
         }
     };
 
-    inline QString NormalizeAppFolder(QString line) {
-        line = line.toLower().replace('/', '\\');
-        while (line.length() > 1 && line.endsWith('\\') && !line.endsWith(":\\")) {
-            line.chop(1);
-        }
-        if (!line.endsWith('\\')) line += '\\';
-        return line;
-    }
-
+    // Classification lives in main/SplitExclusion.hpp (pure,
+    // harness-tested); this wrapper only adds the log prefix.
     inline void ParseAppEntries(const QString &text, QStringList &names, QStringList &paths, QStringList &folders) {
-        for (auto line: SplitLinesSkipSharp(text)) {
-            line = line.trimmed();
-            if (line.startsWith('"') && line.endsWith('"') && line.length() > 2) {
-                line = line.mid(1, line.length() - 2).trimmed();
-            }
-            if (line.isEmpty()) continue;
-            if (line.contains('*') || line.contains('?')) {
-                MW_show_log("[App routing] Wildcards are not supported for process matching, entry ignored: " + line);
-                continue;
-            }
-            bool explicitFolder = false;
-            if (line.startsWith("folder:", Qt::CaseInsensitive)) {
-                explicitFolder = true;
-                line = line.mid(7).trimmed();
-                if (line.isEmpty()) continue;
-            }
-            line = line.toLower();
-            if (line.contains('\\') || line.contains('/')) {
-                auto native = QString(line).replace('/', '\\');
-                auto lastComponent = native.section('\\', -1);
-                bool isAbsolute = (native.length() > 2 && native[1] == ':' && native[2] == '\\') ||
-                                  native.startsWith("\\\\");
-                if (!isAbsolute) {
-                    MW_show_log("[App routing] Entry is not an absolute path and will not match a running process: " + native);
-                }
-                if (explicitFolder || native.endsWith('\\') || !lastComponent.contains('.')) {
-                    folders << NormalizeAppFolder(native);
-                } else {
-                    paths << native;
-                }
-            } else if (explicitFolder) {
-                // A bare name cannot be a folder; treat as exe name.
-                MW_show_log("[App routing] Folder entry needs a full path, treated as exe name: " + line);
-                names << line;
-                if (!line.contains('.')) names << line + ".exe";
-            } else {
-                names << line;
-                if (!line.contains('.')) names << line + ".exe";
-            }
-        }
-        names.removeDuplicates();
-        paths.removeDuplicates();
-        folders.removeDuplicates();
+        QStringList warnings;
+        ClassifyProcessEntries(text, names, paths, folders, &warnings);
+        for (const auto &w: warnings) MW_show_log("[App routing] " + w);
     }
 
     inline AppProcessRules LoadAppProcessRules() {
@@ -140,6 +94,22 @@ namespace NekoRay {
         ParseAppEntries(dataStore->app_direct_process, r.directNames, r.directPaths, r.directFolders);
         ParseAppEntries(dataStore->app_proxy_process, r.proxyNames, r.proxyPaths, r.proxyFolders);
         return r;
+    }
+
+    // Split conflict-avoidance: exclusion applies only to the main
+    // connection's config while Split is Running. Never to the
+    // private Split instance (excludeSplit=false), profile tests
+    // or exported configs.
+    inline bool SplitExclusionApplies(const QSharedPointer<BuildConfigStatus> &status) {
+        return status->excludeSplit && !status->forTest && !status->forExport &&
+               dataStore->split_exclusion_active;
+    }
+
+    inline ProcessEntrySet LoadSplitExclusionEntries() {
+        QStringList warnings;
+        auto set = SplitExclusionEntrySet(dataStore->split_exclusion_entries, &warnings);
+        for (const auto &w: warnings) MW_show_log("[Split] " + w);
+        return set;
     }
 
     // mod6: folder rules of all actions merged and ordered for
@@ -210,13 +180,14 @@ namespace NekoRay {
 
     // Common
 
-    QSharedPointer<BuildConfigResult> BuildConfig(const QSharedPointer<ProxyEntity> &ent, bool forTest, bool forExport) {
+    QSharedPointer<BuildConfigResult> BuildConfig(const QSharedPointer<ProxyEntity> &ent, bool forTest, bool forExport, bool excludeSplit) {
         auto result = QSharedPointer<BuildConfigResult>(new BuildConfigResult);
         auto status = QSharedPointer<BuildConfigStatus>(new BuildConfigStatus);
         status->ent = ent;
         status->result = result;
         status->forTest = forTest;
         status->forExport = forExport;
+        status->excludeSplit = excludeSplit;
 
         if (!forTest && EffectiveSniffingMode() == SniffingMode::DISABLE) {
             MW_show_log("[Proxifier] WARNING: sniffing is disabled and Proxifier compatibility is off. "
@@ -495,6 +466,12 @@ namespace NekoRay {
         // user domain/IP rules (explicit app choice wins). Process
         // matching uses the mod5-patched core: attrs process_name /
         // process_path resolved from the connection's source port.
+        // Split exclusion rules are collected separately and
+        // prepended before everything at final assembly, so they
+        // also win over chain/DNS/custom rules for split apps.
+        if (SplitExclusionApplies(status)) {
+            status->splitExclusionRules = SplitExclusionRulesV2Ray(LoadSplitExclusionEntries());
+        }
         if (!status->forTest) {
             auto appRules = LoadAppProcessRules();
             auto addAppRuleV2Ray = [&](const QStringList &entries, const QString &attr, const QString &out) {
@@ -590,9 +567,12 @@ namespace NekoRay {
                                   {"outboundTag", dataStore->routing->def_outbound},
                               };
 
-        // final add routing rule
-        auto routingRules = QString2QJsonObject(dataStore->routing->custom)["rules"].toArray();
-        if (status->forTest) routingRules = {};
+        // final add routing rule (Split exclusion first: highest
+        // precedence, before custom/global and generated rules)
+        QJsonArray routingRules = status->splitExclusionRules;
+        auto customRules = QString2QJsonObject(dataStore->routing->custom)["rules"].toArray();
+        if (status->forTest) customRules = {};
+        QJSONARRAY_ADD(routingRules, customRules)
         if (!status->forTest) QJSONARRAY_ADD(routingRules, QString2QJsonObject(dataStore->custom_route_global)["rules"].toArray())
         QJSONARRAY_ADD(routingRules, status->routingRules)
         routing["rules"] = routingRules;
@@ -1135,6 +1115,16 @@ namespace NekoRay {
         // mod5: app/process rules (native sing-box process_name/path,
         // case-insensitive in the mod5-patched core) + Microsoft
         // domain rules, before user domain/IP rules.
+        // Split exclusion rules are collected separately and
+        // prepended before everything at final assembly (incl.
+        // the DNS-hijack and VPN TUN process rules below), on the
+        // same user inbounds incl. tun-in in VPN mode.
+        if (SplitExclusionApplies(status)) {
+            QJsonArray userInbounds{"mixed-in", "http-in"};
+            if (IS_NEKO_BOX_INTERNAL_TUN && dataStore->spmode_vpn) userInbounds += "tun-in";
+            status->splitExclusionRules =
+                SplitExclusionRulesSingBox(LoadSplitExclusionEntries(), userInbounds);
+        }
         if (!status->forTest) {
             auto appRules = LoadAppProcessRules();
             QJsonArray userInbounds{"mixed-in", "http-in"};
@@ -1227,9 +1217,12 @@ namespace NekoRay {
         if (geoip.isEmpty()) status->result->error = +"geoip.db not found";
         if (geosite.isEmpty()) status->result->error = +"geosite.db not found";
 
-        // final add routing rule
-        auto routingRules = QString2QJsonObject(dataStore->routing->custom)["rules"].toArray();
-        if (status->forTest) routingRules = {};
+        // final add routing rule (Split exclusion first: highest
+        // precedence, before custom/global and generated rules)
+        QJsonArray routingRules = status->splitExclusionRules;
+        auto customRules = QString2QJsonObject(dataStore->routing->custom)["rules"].toArray();
+        if (status->forTest) customRules = {};
+        QJSONARRAY_ADD(routingRules, customRules)
         if (!status->forTest) QJSONARRAY_ADD(routingRules, QString2QJsonObject(dataStore->custom_route_global)["rules"].toArray())
         QJSONARRAY_ADD(routingRules, status->routingRules)
         auto routeObj = QJsonObject{
@@ -1281,6 +1274,23 @@ namespace NekoRay {
             QJsonObject rule{{"outbound", match_out},
                              {"process_name", QList2QJsonArray(arr)}};
             process_name_rule = "," + QJsonObject2QString(rule, false);
+        }
+
+        // Split conflict-avoidance in the external TUN sidecar:
+        // split apps go direct here, before the VPN process/CIDR
+        // rules, so they never enter the main SOCKS inbound (and
+        // win over a white-list VPN process rule naming them).
+        // Injected through the same placeholder so a user-supplied
+        // vpn/sing-box-vpn.json override gets it too. The sidecar
+        // is restarted on Split start/stop to pick this up
+        // (ui/app_mode.cpp reloadMainForSplitExclusion).
+        if (dataStore->split_exclusion_active) {
+            QString exclusion_rules;
+            for (const auto &rule: SplitExclusionRulesSingBox(LoadSplitExclusionEntries(),
+                                                              QJsonArray(), "direct")) {
+                exclusion_rules += "," + QJsonObject2QString(rule.toObject(), false);
+            }
+            process_name_rule = exclusion_rules + process_name_rule;
         }
 
         QString cidr_rule = dataStore->vpn_rule_cidr.trimmed();

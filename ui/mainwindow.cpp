@@ -810,7 +810,7 @@ void MainWindow::on_commitDataRequest() {
 void MainWindow::on_menu_exit_triggered() {
     // mod10/mod15: clean App Mode shutdown on any exit path.
     // Bounded synchronous stop (worker teardown, no event pumping)
-    // so appcore/private cores are down before we quit; the
+    // so the engine/private cores are down before we quit; the
     // self-update paths also exit through here.
     stopAppModeSync();
     // mod5: neko_set_spmode_system_proxy(false) also restores the
@@ -1454,7 +1454,8 @@ void MainWindow::on_menu_export_config_triggered() {
     msg.setDefaultButton(QMessageBox::Ok);
     auto ret = msg.exec();
     if (ret == 0) {
-        result = NekoRay::BuildConfig(ent, false, false);
+        // Exported copy: no runtime Split exclusion baked in.
+        result = NekoRay::BuildConfig(ent, false, false, false);
         config_core = QJsonObject2QString(result->coreConfig, true);
         QApplication::clipboard()->setText(config_core);
     } else if (ret == 1) {
@@ -2329,15 +2330,23 @@ bool MainWindow::StartVPNProcess() {
     auto protectPath = QDir::currentPath() + "/protect";
     auto configPath = NekoRay::WriteVPNSingBoxConfig();
     auto scriptPath = NekoRay::WriteVPNLinuxScript(protectPath, configPath);
+    // Generation guard: a sidecar stopped for a restart (Split
+    // exclusion reload) must not switch VPN off when its exit
+    // completion lands after the new sidecar started.
+    const quint64 gen = ++vpnProcessGeneration;
     //
 #ifdef Q_OS_WIN
+    vpn_pid = 1; // TODO get pid? (set now, not in the thread, so
+                 // an immediate Stop cannot miss the process)
     runOnNewThread([=] {
-        vpn_pid = 1; // TODO get pid?
         WinCommander::runProcessElevated(QApplication::applicationDirPath() + "/nekobox_core.exe",
                                          {"--disable-color", "run", "-c", configPath}, "",
                                          NekoRay::dataStore->vpn_hide_console ? WinCommander::SW_HIDE : WinCommander::SW_SHOWMINIMIZED); // blocking
-        vpn_pid = 0;
-        runOnUiThread([=] { neko_set_spmode_vpn(false); });
+        runOnUiThread([=] {
+            if (gen != vpnProcessGeneration) return; // superseded
+            vpn_pid = 0;
+            neko_set_spmode_vpn(false);
+        });
     });
 #else
     QFile::remove(protectPath);
@@ -2349,8 +2358,9 @@ bool MainWindow::StartVPNProcess() {
     auto vpn_process = new QProcess;
     QProcess::connect(vpn_process, &QProcess::stateChanged, this, [=](QProcess::ProcessState state) {
         if (state == QProcess::NotRunning) {
-            vpn_pid = 0;
             vpn_process->deleteLater();
+            if (gen != vpnProcessGeneration) return; // superseded
+            vpn_pid = 0;
             GetMainWindow()->neko_set_spmode_vpn(false);
         }
     });
@@ -2369,13 +2379,21 @@ bool MainWindow::StartVPNProcess() {
 }
 
 bool MainWindow::StopVPNProcess(bool unconditional) {
+    // Invalidate the running sidecar's exit completion (see
+    // StartVPNProcess generation guard).
+    ++vpnProcessGeneration;
     if (unconditional || vpn_pid != 0) {
         bool ok;
         core_process->processId();
 #ifdef Q_OS_WIN
-        auto ret = WinCommander::runProcessElevated("taskkill", {"/IM", "nekobox_core.exe",
-                                                                 "/FI",
-                                                                 "PID ne " + Int2String(core_process->processId())});
+        QStringList taskkillArgs{"/IM", "nekobox_core.exe",
+                                 "/FI", "PID ne " + Int2String(core_process->processId())};
+        // Never kill the private Split instance daemon: in
+        // sing-box mode it is also nekobox_core.exe.
+        if (appModeDaemonPid > 0 && appModeDaemonPid != core_process->processId()) {
+            taskkillArgs << "/FI" << "PID ne " + Int2String(appModeDaemonPid);
+        }
+        auto ret = WinCommander::runProcessElevated("taskkill", taskkillArgs);
         ok = ret == 0;
 #else
         QProcess p;

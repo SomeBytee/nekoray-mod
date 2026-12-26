@@ -6,11 +6,16 @@
 #include <atomic>
 
 class MainWindow;
+class QCheckBox;
 class QComboBox;
+class QFile;
 class QLabel;
 class QListWidget;
+class QNetworkAccessManager;
+class QNetworkReply;
 class QPlainTextEdit;
 class QPushButton;
+class QTimer;
 class QWidget;
 
 // mod13: "?" help for Split connection, shared by the top-bar
@@ -37,6 +42,34 @@ private:
     QPushButton *pingBtn = nullptr; // mod13
     QLabel *pingLabel = nullptr;    // mod13
     QSharedPointer<std::atomic<bool>> pingCancel; // mod13, non-null while pinging
+    // mod16: engine options + driver row.
+    QCheckBox *includeChildrenCheck = nullptr;
+    QCheckBox *dnsProxyCheck = nullptr;
+    QCheckBox *bypassLanCheck = nullptr;
+    QLabel *driverLabel = nullptr;
+    QPushButton *installDriverBtn = nullptr;
+    QPushButton *uninstallDriverBtn = nullptr;
+    QTimer *installTimer = nullptr; // polls the elevated installer
+    void *installHandle = nullptr;  // Win32 HANDLE of installer
+    quint32 installPid = 0;
+    // 0 idle, 1 VC runtime, 2 driver MSI install, 3 driver MSI
+    // uninstall, 4 firewall rules add, 5 firewall rules delete.
+    int installStage = 0;
+    bool rebootPending = false; // MSI said 3010 during this flow
+    bool vcOnlyInstall = false; // driver already ok; VC stage only
+    // Installer downloads (neither bundled; each fetched once
+    // from its official source, size+hash+signature verified,
+    // cached under config/proxifyre-driver/): the Windows Packet
+    // Filter driver MSI from GitHub, and the VC++ redistributable
+    // from Microsoft when the runtime is missing.
+    // pendingDriverAction: 0 none, 2 install, 3 uninstall — run
+    // once the MSI is ready. downloadKind: 1 VC redist, 2 driver.
+    QNetworkAccessManager *downloadNam = nullptr;
+    QNetworkReply *downloadReply = nullptr; // non-null while downloading
+    QFile *downloadPartFile = nullptr;      // .part file being written
+    QTimer *downloadTimeout = nullptr;
+    int pendingDriverAction = 0;
+    int downloadKind = 0;
 
     void fillProfiles();
     void fillApps();
@@ -45,4 +78,19 @@ private:
     void addEntries(const QStringList &texts);
     void refreshPingLabel(); // mod13: last known HTTP ping of selected config
     void onPingClicked();    // mod13: start, or cancel while running
+    void refreshDriverStatus(); // proxifyre: driver row label/buttons
+    void onInstallDriverClicked();
+    void onUninstallDriverClicked();
+    void pollInstaller(); // QTimer: installer finished?
+    bool launchInstallerStage(int stage, QString *errorOut);
+    bool driverBusy() const { return installStage != 0 || downloadReply != nullptr; }
+    // Make sure the cached driver MSI exists and verifies, then
+    // run action (2 install / 3 uninstall); downloads first if
+    // needed. Failures are reported to the user directly
+    // (errorOut kept for signature symmetry, currently unused).
+    bool ensureDriverMsiThen(int action, QString *errorOut);
+    void startInstallerDownload(int kind); // 1 VC redist, 2 driver MSI
+    void onInstallerDownloadFinished();
+    void proceedDriverAction(int action); // MSI ready: VC? -> MSI stage
+    void ensureVcRedistThenInstall();     // VC cache/download -> stage 1
 };

@@ -8,10 +8,6 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Only the apps listed below are fully tunneled (TCP, UDP and DNS) through the selected config, like Netch Process Mode. Everything else keeps following the main connection / System Proxy / VPN mode. No virtual adapter is created and no routes are changed. Administrator approval is needed to load the capture driver. Connections an app already opened are not moved; new connections are routed. Loopback and LAN destinations stay direct.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Config (from your existing groups):</source>
         <translation type="unfinished"></translation>
     </message>
@@ -169,6 +165,232 @@
     </message>
     <message>
         <source>You can close this panel; Split connection keeps starting.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Only the apps listed below are fully tunneled (TCP and UDP) through the selected config, like Netch Process Mode, using the ProxiFyre engine (Windows Packet Filter driver — install it once below). Everything else keeps following the main connection / System Proxy / VPN mode. No virtual adapter is created and no routes are changed. Administrator approval (UAC) is needed to start, and may be asked again to stop. Connections an app already opened are not moved; new connections are routed.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Also route child processes started by these apps</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Programs launched by a selected app (helpers, updaters, game launchers&apos; children) use the same config, even from other folders.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Route DNS through tunnel (all apps&apos; DNS, prevents leaks)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Windows resolves names centrally, so DNS cannot be split per app: while Split connection runs, every app&apos;s DNS lookups use the selected config. Turn off only if that breaks local name resolution; selected apps&apos; lookups may then leak outside.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Keep LAN destinations direct</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Local network destinations stay direct even for selected apps.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Install driver</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Uninstall driver</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Windows Packet Filter driver: installed (%1)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Windows Packet Filter driver: incompatible (%1, need 3.6.1.0 to 3.9.x) — press Install driver to repair</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>partial install</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Visual C++ runtime</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Windows Packet Filter driver</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 installer is missing: %2</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 installer failed SHA-256 verification and was NOT run: %2</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Installing %1… (administrator approval may be asked; this can take a minute)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Installation was cancelled.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Installer exited with code %1. Nothing was changed by Nekoray; see the driver status above and try again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Driver installed. Windows asked for a restart to finish; restart, then Start Split connection.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Driver installed. You can Start Split connection now.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>.NET Framework 4.7.2 or newer is required by ProxiFyre and was not found.
+
+Install it from Microsoft (search &quot;Download .NET Framework 4.8&quot;), then press Install driver again. Windows 10 1803+ and Windows 11 already include it, so this usually means a stripped-down Windows install.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Stop Split connection first, then uninstall the driver.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Removes the Windows Packet Filter driver (using the cached official installer, downloaded again if needed) and the inbound firewall rules Install driver added.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Windows Packet Filter driver: not installed — press Install driver once (downloads the official signed installer, ~0.8 MB, from GitHub)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Cannot write firewall rule script: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>firewall rules for the engine</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>removal of the engine firewall rules</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 installer failed signature verification and was NOT run (%2). The cached copy was deleted; press the button again to re-download it.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Uninstalling %1… (administrator approval may be asked; this can take a minute)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Driver installed, but the firewall rules could not be added (%1). Split connection may still work; if Windows Firewall blocks the engine, allow proxifyre\ProxiFyre.exe inbound, or press Install driver again after uninstalling.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Driver uninstalled, but its firewall rules could not be removed (%1). You can delete the &quot;Nekoray Split Connection (ProxiFyre TCP/UDP)&quot; rules in Windows Firewall settings.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Driver installed, but adding the %1 inbound firewall rule failed (netsh exit code %2). Split connection may still work; if Windows Firewall blocks the engine, allow proxifyre\ProxiFyre.exe inbound TCP and UDP.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Driver uninstalled, but removing its firewall rules failed (netsh exit code %1). You can delete the &quot;Nekoray Split Connection (ProxiFyre TCP/UDP)&quot; rules in Windows Firewall settings.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Windows Packet Filter driver and its firewall rules were removed.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Uninstall the Windows Packet Filter driver?
+
+Split connection will stop working until it is installed again. Other programs that use this driver (for example your own ProxiFyre or WireSock) will also stop working. The inbound firewall rules for the engine are removed too.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Cancel download</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>One-time: downloads the official signed Windows Packet Filter driver installer (~0.8 MB) from GitHub (wiresock/ndisapi), verifies its hash and signature, installs it, adds inbound firewall rules for the engine, and downloads + installs the official Microsoft Visual C++ runtime (~25 MB) only if it is missing. Both installers are cached, so this needs internet only the first time. Administrator approval is asked.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source> Visual C++ runtime: missing — Install driver downloads it from Microsoft too.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Microsoft Visual C++ runtime installer</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>official signed Windows Packet Filter driver installer</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Microsoft</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>GitHub</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Cannot create the installer cache folder: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Cannot write the installer download to: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Downloading the %1 from %2… %3 KB of ~%4 KB (%5%)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Downloading the %1 from %2…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>official driver installer</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Installer download cancelled. Press Install driver to try again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Downloading the %1 timed out. Check your internet connection and press Install driver again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Could not download the %1 (%2).
+
+Check your internet connection — if it is only reachable through your main connection, connect it first — then press Install driver again. Nothing was installed.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The downloaded %1 failed SHA-256 verification and was deleted; nothing was run. Press Install driver to download it again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The downloaded %1 failed signature verification (%2) and was deleted; nothing was run.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Downloaded and verified the %1, but could not save it to the cache: %2</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Visual C++ runtime installed. You can Start Split connection now.</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -2423,10 +2645,6 @@ Continue?</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Split connection is Windows-only (WinDivert driver).</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>selected config no longer exists; pick another config in Split connection.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2440,18 +2658,6 @@ Continue?</source>
     </message>
     <message>
         <source>Split connection starting…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>[AppMode] Starting: %1 app entr%2 through %3</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>[AppMode] appcore exited (code %1); selected apps are direct again (fail-open). See config/appmode.log.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Stopped (appcore exited).</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2473,15 +2679,7 @@ Update aborted; your current version was not touched. Wait for a complete releas
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>[AppMode] Extracted embedded engine file(s): %1</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>[AppMode] %1</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source> See config/appmode.log.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2542,22 +2740,6 @@ Update aborted; your current version was not touched. Wait for a complete releas
     </message>
     <message>
         <source>[AppMode] Start cancelled; selected apps are direct.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>[AppMode] appcore exited: %1; selected apps are direct again (fail-open). See config/appmode.log.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>[AppMode] appcore exited; selected apps are direct again (fail-open). See config/appmode.log.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>[AppMode] %1 Selected apps are direct again (fail-open). See config/appmode.log.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>[AppMode] Stop did not finish within %1 s; appcore was signalled via the stop file and exits on its own (fail-open).</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2656,6 +2838,78 @@ Continue?</source>
     </message>
     <message>
         <source>Split connection is stopping; ping again once it has stopped</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source> See proxifyre/logs.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Split connection is Windows-only (ProxiFyre / Windows Packet Filter).</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[AppMode] Starting: %1 app entr%2 through %3 (ProxiFyre engine)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[AppMode] ProxiFyre engine exited; selected apps are direct again (fail-open). See proxifyre/logs.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Stopped (ProxiFyre exited).</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Stopped, but ProxiFyre may still be running; check Task Manager for ProxiFyre.exe.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[AppMode] WARNING: ProxiFyre engine could not be stopped; selected apps may fail to connect until it exits. End ProxiFyre.exe in Task Manager (as administrator).</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[AppMode] Extracted embedded ProxiFyre engine file(s): %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[AppMode] ProxiFyre engine exited (code %1); selected apps are direct again (fail-open). See proxifyre/logs.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[AppMode] %1 Selected apps are direct again (fail-open). See proxifyre/logs.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[AppMode] Stop did not finish within %1 s; the ProxiFyre engine may still be running — check Task Manager for ProxiFyre.exe.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split] Split apps excluded from main connection (%1 entries)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split] System Proxy stays on for other apps; split apps bypass the main connection (ProxiFyre captures them first).</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split] Split apps restored to main connection routing.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split] Reloading main connection so the routing change applies (existing main connections will drop).</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split] Restarting VPN (TUN) process so the routing change applies.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split] WARNING: VPN (TUN) process did not restart; toggle VPN mode off/on to restore it.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split] WARNING: VPN (TUN) process could not be restarted; the routing change applies to it after the next VPN restart.</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -2822,10 +3076,6 @@ Direct: %2</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>&lt;p&gt;&lt;b&gt;This section is different from everywhere else in Nekoray.&lt;/b&gt; The main connection, System Proxy and VPN mode decide where &lt;i&gt;everything&lt;/i&gt; goes. Split connection is separate from all of them: here you pick &lt;b&gt;specific apps&lt;/b&gt; and send only those apps over a &lt;b&gt;specific config&lt;/b&gt; of your choice.&lt;/p&gt;&lt;p&gt;&lt;b&gt;How to use it&lt;/b&gt;&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Pick a config from your existing groups. Use &lt;b&gt;HTTP ping&lt;/b&gt; to check that it works before starting.&lt;/li&gt;&lt;li&gt;Add the apps to tunnel: an exe name (&lt;i&gt;chrome.exe&lt;/i&gt;), a full exe path, or a folder (everything launched from that folder, including subfolders). Tick/untick entries to enable or disable them.&lt;/li&gt;&lt;li&gt;Press &lt;b&gt;Start Split connection&lt;/b&gt;. The dot next to the top-bar button turns green while it runs, red while stopped.&lt;/li&gt;&lt;/ul&gt;&lt;p&gt;&lt;b&gt;What happens&lt;/b&gt;&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Only the selected apps are fully tunneled through the chosen config — TCP, UDP and DNS. Their DNS also goes through the tunnel, so name lookups do not leak outside it.&lt;/li&gt;&lt;li&gt;Everything else is unchanged: other apps keep following the main connection / System Proxy / VPN mode, exactly as before. No virtual adapter is created and no routes are changed.&lt;/li&gt;&lt;li&gt;Loopback and LAN destinations stay direct, even for the selected apps.&lt;/li&gt;&lt;li&gt;Connections an app already opened are not moved; only new connections are routed. Restart the app if it keeps using old connections.&lt;/li&gt;&lt;li&gt;Administrator approval (UAC) is needed when starting, to load the capture driver.&lt;/li&gt;&lt;li&gt;Changing the apps or config while it runs applies on the next Start (Stop, then Start).&lt;/li&gt;&lt;/ul&gt;&lt;p&gt;Example: keep your main connection on config A for everything, and put only Discord&apos;s folder here on config B — Discord uses B, the rest of the PC never notices.&lt;/p&gt;</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>core did not answer the test request</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2835,14 +3085,6 @@ Direct: %2</source>
     </message>
     <message>
         <source>Listing running processes is only available on Windows.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>[AppMode] Extracted embedded engine file(s): %1</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>missing file(s) next to nekoray.exe: %1. %2 Split connection was not started.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2866,31 +3108,7 @@ Direct: %2</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>cannot write %1</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>appcore.exe did not start.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>[AppMode] Administrator approval (UAC) is needed to load the WinDivert capture driver…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>appcore reported an error; see config/appmode.log.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>appcore exited during startup; see config/appmode.log.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>private core instance exited during startup.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>appcore did not become ready (UAC declined, driver blocked, or Base Filtering Engine stopped?). See config/appmode.log.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2903,6 +3121,70 @@ Direct: %2</source>
     </message>
     <message>
         <source>external core %1 exited; Split connection stopped.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[AppMode] Administrator approval (UAC) is needed to stop the ProxiFyre engine…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&lt;p&gt;&lt;b&gt;This section is different from everywhere else in Nekoray.&lt;/b&gt; The main connection, System Proxy and VPN mode decide where &lt;i&gt;everything&lt;/i&gt; goes. Split connection is separate from all of them: here you pick &lt;b&gt;specific apps&lt;/b&gt; and send only those apps over a &lt;b&gt;specific config&lt;/b&gt; of your choice.&lt;/p&gt;&lt;p&gt;&lt;b&gt;How to use it&lt;/b&gt;&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Pick a config from your existing groups. Use &lt;b&gt;HTTP ping&lt;/b&gt; to check that it works before starting.&lt;/li&gt;&lt;li&gt;Add the apps to tunnel: an exe name (&lt;i&gt;chrome.exe&lt;/i&gt;), a full exe path, or a folder (everything launched from that folder, including subfolders). Tick/untick entries to enable or disable them.&lt;/li&gt;&lt;li&gt;Press &lt;b&gt;Start Split connection&lt;/b&gt;. The dot next to the top-bar button turns green while it runs, red while stopped.&lt;/li&gt;&lt;/ul&gt;&lt;p&gt;&lt;b&gt;What happens&lt;/b&gt;&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Only the selected apps are fully tunneled through the chosen config — TCP and UDP, including programs they start if &lt;b&gt;child processes&lt;/b&gt; is ticked. With &lt;b&gt;Route DNS through tunnel&lt;/b&gt; on (default), DNS lookups also go through the tunnel so they do not leak; Windows resolves names centrally, so that one switch covers every app&apos;s DNS, not only the selected ones.&lt;/li&gt;&lt;li&gt;Everything else is unchanged: other apps keep following the main connection / System Proxy / VPN mode, exactly as before. No virtual adapter is created and no routes are changed.&lt;/li&gt;&lt;li&gt;Loopback stays direct. LAN destinations stay direct too while &lt;b&gt;Keep LAN destinations direct&lt;/b&gt; is ticked (default).&lt;/li&gt;&lt;li&gt;Connections an app already opened are not moved; only new connections are routed. Restart the app if it keeps using old connections.&lt;/li&gt;&lt;li&gt;The engine is ProxiFyre (Windows Packet Filter driver), embedded in Nekoray and extracted to the &lt;i&gt;proxifyre&lt;/i&gt; folder beside it automatically. Install the driver once with the &lt;b&gt;Install driver&lt;/b&gt; button in the panel: the official signed driver installer (~0.8 MB) is downloaded once from GitHub (wiresock/ndisapi), verified, and cached — it is not bundled in the ZIP. The Microsoft Visual C++ runtime is likewise downloaded from Microsoft only if it is missing. Installing also adds two inbound Windows Firewall allow rules for the engine (&lt;i&gt;Nekoray Split Connection (ProxiFyre TCP/UDP)&lt;/i&gt;); &lt;b&gt;Uninstall driver&lt;/b&gt; removes the driver and those rules. Administrator approval (UAC) is needed when starting, and may be asked again when stopping.&lt;/li&gt;&lt;li&gt;Known limit: fragmented IPv6 UDP traffic is not redirected by the driver and passes direct, outside the tunnel. Ordinary IPv6 TCP/UDP is tunneled.&lt;/li&gt;&lt;li&gt;Changing the apps or config while it runs applies on the next Start (Stop, then Start).&lt;/li&gt;&lt;/ul&gt;&lt;p&gt;Example: keep your main connection on config A for everything, and put only Discord&apos;s folder here on config B — Discord uses B, the rest of the PC never notices.&lt;/p&gt;</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[AppMode] Extracted embedded ProxiFyre engine file(s): %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>missing ProxiFyre file(s) in proxifyre folder next to nekoray.exe: %1. %2 Split connection was not started.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Windows Packet Filter driver is not installed. Open Split connection and press &quot;Install driver&quot; once, then Start again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Windows Packet Filter driver %1 is incompatible (need 3.6.1.0 to 3.9.x). Open Split connection and press &quot;Install driver&quot; to repair/upgrade it, then Start again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>(unknown version)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>the ProxiFyreService Windows service is already running. Stop it first (services.msc), so two engines do not fight over the same driver, then Start again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>.NET Framework 4.7.2 or newer is required by ProxiFyre and was not found. Install it from Microsoft, then Start again. (Windows 10 1803+ and Windows 11 include it.)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Microsoft Visual C++ runtime (x64) is missing. Open Split connection and press &quot;Install driver&quot; once (it installs the runtime too), then Start again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>cannot write proxifyre/app-config.json: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>ProxiFyre.exe did not start.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[AppMode] Administrator approval (UAC) is needed to run the ProxiFyre engine…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>. Split connection was not started.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>ProxiFyre exited during startup (code %1). See proxifyre/logs for the cause (driver not running?).</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>ProxiFyre did not report running within 30 seconds; stopped it again. See proxifyre/logs.</source>
         <translation type="unfinished"></translation>
     </message>
 </context>

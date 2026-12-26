@@ -1,0 +1,23 @@
+<RCC>
+    <!-- mod16: ProxiFyre v2.12.0 Split connection engine payload
+         embedded in nekoray.exe (base64 text so it travels with the
+         source and every build is complete). Extracted to proxifyre/
+         beside nekoray.exe on first Split panel open / Start;
+         SHA-256 pinned per file in main/AppMode.hpp. The Windows
+         Packet Filter driver MSI and the VC++ redistributable are
+         deliberately NOT here: both are downloaded on install from
+         their official sources and verified (see NOTICE). -->
+    <qresource prefix="/proxifyre">
+        <file alias="LICENSE-ProxiFyre-AGPL-3.0.txt.b64">proxifyre/LICENSE-ProxiFyre-AGPL-3.0.txt.b64</file>
+        <file alias="NLog.config.b64">proxifyre/NLog.config.b64</file>
+        <file alias="NLog.dll.b64">proxifyre/NLog.dll.b64</file>
+        <file alias="NOTICE-ProxiFyre.txt.b64">proxifyre/NOTICE-ProxiFyre.txt.b64</file>
+        <file alias="Newtonsoft.Json.dll.b64">proxifyre/Newtonsoft.Json.dll.b64</file>
+        <file alias="ProxiFyre.Configuration.dll.b64">proxifyre/ProxiFyre.Configuration.dll.b64</file>
+        <file alias="ProxiFyre.exe.b64">proxifyre/ProxiFyre.exe.b64</file>
+        <file alias="ProxiFyre.exe.config.b64">proxifyre/ProxiFyre.exe.config.b64</file>
+        <file alias="Topshelf.dll.b64">proxifyre/Topshelf.dll.b64</file>
+        <file alias="app-config.sample.json.b64">proxifyre/app-config.sample.json.b64</file>
+        <file alias="socksify.dll.b64">proxifyre/socksify.dll.b64</file>
+    </qresource>
+</RCC>

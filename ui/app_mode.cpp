@@ -5,6 +5,8 @@
 #include "db/Database.hpp"
 #include "main/AppMode.hpp"
 #include "main/AppRoutingEntries.hpp"
+#include "main/ProxiFyreWin.hpp"
+#include "main/SplitExclusion.hpp"
 #include "sys/ExternalProcess.hpp"
 
 #ifndef NKR_NO_GRPC
@@ -16,8 +18,10 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
 #include <QIcon>
 #include <QJsonDocument>
+#include <QMap>
 #include <QMessageBox>
 #include <QPainter>
 #include <QPalette>
@@ -33,29 +37,42 @@
 #include <thread>
 
 #ifdef Q_OS_WIN
-#include "3rdparty/WinCommander.hpp"
 #include "sys/windows/guihelper.h"
 #endif
 
-// mod10: App Mode lifecycle.
+// mod10: App Mode lifecycle. mod16: engine is ProxiFyre.
 //
 // Start = private profile instance (second core daemon + external
-// cores, hidden localhost SOCKS) + appcore.exe (WinDivert capture,
-// elevated when needed). Stop = stop-file for appcore, then tear the
-// private instance down. The main connection, System Proxy and VPN
-// mode are never touched. Any failure leaves traffic direct
-// (fail-open): capture simply never starts, or appcore exits and its
-// WinDivert handles close with it.
+// cores, hidden localhost SOCKS) + the official ProxiFyre engine
+// as an elevated console process from proxifyre/ beside
+// nekoray.exe (payload embedded in nekoray.exe, extracted on first
+// Split panel open / Start), configured by the app-config.json we
+// write there. Stop = terminate the engine, remove our config,
+// then tear the private instance down. Split conflict-avoidance:
+// when the session reaches Running, the enabled split entries are
+// excluded from the main connection's routing (runtime state in
+// dataStore, highest-precedence direct/bypass rules; see
+// main/SplitExclusion.hpp) and the main connection + external VPN
+// TUN sidecar are reloaded if running, so System Proxy/VPN routing
+// never touches split apps while Split handles them exclusively.
+// Session end clears the exclusion and reloads again, restoring
+// routing exactly as before. Any failure leaves traffic
+// direct (fail-open): the engine simply never starts, or exits and
+// the Windows Packet Filter stops redirecting with it.
+//
+// The engine is deliberately NOT installed as the ProxiFyreService
+// Windows service: that needs a protected Program Files location
+// and would clobber the user's own ProxiFyre install/config.
 //
 // mod15: the whole sequence runs on a detached session worker
 // thread. Previously startAppMode ran synchronously on the UI
-// thread (daemon/SOCKS waits, gRPC, UAC, a 120 s ready poll with
+// thread (daemon/SOCKS waits, gRPC, UAC, a long ready poll with
 // msleep+processEvents), which froze/lagged the GUI and let the
 // user reenter through processEvents: Stop during Starting tore
 // the session down inside the nested call, then the outer start
-// loop kept polling a stopped status for up to 120 s, leaving the
-// panel stuck on "Split connection starting..." (and HTTP ping
-// refused as "starting") while traffic already flowed. Now:
+// loop kept polling a stopped status, leaving the panel stuck on
+// "Split connection starting..." (and HTTP ping refused as
+// "starting") while traffic already flowed. Now:
 //  - UI thread only flips AppModeState and reacts to completions
 //    posted via runOnUiThread; no wait >~100 ms on the GUI thread.
 //  - A generation + cancel flag make Stop during Starting cancel
@@ -63,36 +80,13 @@
 //  - The worker owns every QProcess (created, started, drained,
 //    killed and deleted on the worker thread; no GUI parent, no
 //    readyRead handlers) and monitors them for the whole session,
-//    including elevated appcore via its status file.
+//    including the elevated engine via its process handle.
 //  - Process output is batched (LogLineBatcher, capped) and
 //    flushed to the GUI log at most ~4x/sec instead of one
 //    show_log_impl per line.
 
 namespace {
-    QString ConfigDir() {
-        auto dir = QDir::currentPath() + "/config";
-        QDir().mkpath(dir);
-        return dir;
-    }
-    QString AppModeJsonPath() { return ConfigDir() + "/appmode.json"; }
-    QString AppModeLogPath() { return ConfigDir() + "/appmode.log"; }
-    QString AppModeStopPath() { return ConfigDir() + "/appmode.stop"; }
-    QString AppModeStatusPath() { return ConfigDir() + "/appmode.status"; }
-
-    void WriteStopFile() {
-        QFile stop(AppModeStopPath());
-        if (stop.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-            stop.write("stop\n");
-            stop.close();
-        }
-    }
-    QString ReadStatusFile() {
-        QFile status(AppModeStatusPath());
-        if (!status.open(QIODevice::ReadOnly)) return QString();
-        return QString::fromLocal8Bit(status.readAll()).trimmed();
-    }
-
-    // Serializes embedded-engine extraction (panel-open self-heal
+    // Serializes embedded-payload extraction (panel-open self-heal
     // vs session worker) so both never write the same temp file.
     std::mutex &EnsureFilesMutex() {
         static std::mutex m;
@@ -115,7 +109,7 @@ namespace {
         return QIcon(pixmap);
     }
 
-    enum class FinalKind { CleanStop, StartFailed, AppcoreExited, CoreDied };
+    enum class FinalKind { CleanStop, StartFailed, EngineExited, CoreDied };
 
     // One Split connection session. The worker thread owns the
     // processes; the UI thread only touches the atomics and, after
@@ -131,20 +125,23 @@ namespace {
         FinalKind finalKind = FinalKind::CleanStop;
         QString finalMsg;
         int finalCode = -1;
+        bool engineStopped = true;
         // Worker-owned below this line.
         QProcess *daemon = nullptr; // second nekoray_core/nekobox_core
 #ifndef NKR_NO_GRPC
         NekoRay::rpc::Client *client = nullptr;
 #endif
         std::list<QSharedPointer<NekoRay::sys::ExternalProcess>> exts;
-        QProcess *coreProc = nullptr; // appcore, only when GUI is admin
-        bool appcoreLaunched = false;
-        bool elevated = false;
+        QProcess *pfProc = nullptr; // engine, only when GUI is admin
+        NekoRay::appmode::win::ElevatedProcess pfElevated; // engine, elevated
+        bool engineLaunched = false;
+        bool configWritten = false;
+        QString appDir;
         int socksPort = 0;
         // Batched process output, one batcher per source so partial
         // lines never mix between processes.
         NekoRay::appmode::LogLineBatcher daemonLog;
-        NekoRay::appmode::LogLineBatcher coreLog;
+        NekoRay::appmode::LogLineBatcher engineLog;
         QMap<NekoRay::sys::ExternalProcess *, NekoRay::appmode::LogLineBatcher> extLogs;
         QElapsedTimer flushTimer;
     };
@@ -159,6 +156,7 @@ namespace {
 
     struct UiCallbacks {
         std::function<void(const QString &)> log;
+        std::function<void(qint64 daemonPid)> daemonStarted;
         std::function<void(int socksPort, const QString &statusText)> running;
         std::function<void()> final;
     };
@@ -166,7 +164,7 @@ namespace {
     void FlushLogs(const SessionPtr &s, const UiCallbacks &ui, bool force) {
         if (!force && s->flushTimer.isValid() && s->flushTimer.elapsed() < 250) return;
         QStringList blocks;
-        for (auto *batcher: {&s->daemonLog, &s->coreLog}) {
+        for (auto *batcher: {&s->daemonLog, &s->engineLog}) {
             auto block = batcher->TakeBlock();
             if (!block.isEmpty()) blocks << block;
         }
@@ -192,7 +190,7 @@ namespace {
             }
         };
         drain(s->daemon, s->daemonLog, QStringLiteral("[AppMode core] "));
-        drain(s->coreProc, s->coreLog, QStringLiteral("[AppMode] "));
+        drain(s->pfProc, s->engineLog, QStringLiteral("[ProxiFyre] "));
         for (auto &ext: s->exts) {
             auto *proc = ext.data();
             const QString prefix = proc->tag.isEmpty()
@@ -236,54 +234,125 @@ namespace {
         return proc->state() == QProcess::Running;
     }
 
-    // Tear the whole session down. Worker thread only; every wait
-    // is bounded. Appcore is signalled first (stop file is the
-    // reliable path when it is elevated) and given time to close
-    // its WinDivert handles before the private SOCKS goes away, so
-    // selected apps never point at a dead relay.
-    void TeardownSession(const SessionPtr &s, const UiCallbacks &ui) {
-        if (s->appcoreLaunched) {
-            WriteStopFile();
-            if (s->coreProc != nullptr) {
+    bool EngineAlive(const SessionPtr &s) {
+        if (s->pfProc != nullptr) return s->pfProc->state() != QProcess::NotRunning;
+        if (s->pfElevated.isValid())
+            return NekoRay::appmode::win::ElevatedProcessAlive(s->pfElevated);
+        return false;
+    }
+
+    int EngineExitCode(const SessionPtr &s) {
+        if (s->pfProc != nullptr && s->pfProc->state() == QProcess::NotRunning)
+            return s->pfProc->exitCode();
+        return NekoRay::appmode::win::ElevatedProcessExitCode(s->pfElevated);
+    }
+
+    // Log files the engine may append to (NLog target under logs/,
+    // plus any *.log beside the exe). Snapshot sizes before launch
+    // so a stale "running" line from a previous run cannot fake
+    // readiness; only bytes written after the snapshot count.
+    QMap<QString, qint64> SnapshotEngineLogs(const QString &proxifyreDir) {
+        QMap<QString, qint64> snap;
+        for (const auto &dirPath: {proxifyreDir + "/logs", proxifyreDir}) {
+            QDir dir(dirPath);
+            for (const auto &info: dir.entryInfoList({"*.log", "*.txt"}, QDir::Files)) {
+                snap[info.absoluteFilePath()] = info.size();
+            }
+        }
+        return snap;
+    }
+
+    bool NewEngineLogContains(const QString &proxifyreDir,
+                              const QMap<QString, qint64> &snapshot,
+                              const QString &needle) {
+        for (const auto &dirPath: {proxifyreDir + "/logs", proxifyreDir}) {
+            QDir dir(dirPath);
+            for (const auto &info: dir.entryInfoList({"*.log", "*.txt"}, QDir::Files)) {
+                QFile f(info.absoluteFilePath());
+                if (!f.open(QIODevice::ReadOnly)) continue;
+                const qint64 offset = snapshot.value(info.absoluteFilePath(), 0);
+                if (f.size() > offset) f.seek(offset);
+                // Cap the read: readiness lines are at the start
+                // of a run, never megabytes in.
+                const auto text = QString::fromUtf8(f.read(1024 * 1024));
+                if (text.contains(needle)) return true;
+            }
+        }
+        return false;
+    }
+
+    // Terminate the engine and remove our app-config.json (so a
+    // manual ProxiFyre run later cannot resurrect stale rules
+    // pointing at a dead SOCKS port; logs are kept). Worker thread
+    // only; every wait is bounded except a UAC prompt the user has
+    // not answered yet. Returns false if the engine is still alive
+    // afterwards.
+    bool StopEngine(const SessionPtr &s, const UiCallbacks &ui) {
+        bool stopped = true;
+        if (s->pfProc != nullptr) {
+            if (s->pfProc->state() != QProcess::NotRunning) {
+                s->pfProc->kill();
                 QElapsedTimer t;
                 t.start();
-                while (s->coreProc->state() != QProcess::NotRunning && t.elapsed() < 4000) {
+                while (s->pfProc->state() != QProcess::NotRunning && t.elapsed() < 3000) {
                     DrainLogs(s, ui, 0);
-                    s->coreProc->waitForFinished(100);
+                    s->pfProc->waitForFinished(100);
                 }
-                if (s->coreProc->state() != QProcess::NotRunning) {
-                    s->coreProc->kill();
-                    s->coreProc->waitForFinished(2000);
-                }
-            } else if (s->elevated && ReadStatusFile() != QStringLiteral("stopped")) {
+                if (s->pfProc->state() != QProcess::NotRunning) stopped = false;
+            }
+            DrainLogs(s, ui, 0);
+            s->engineLog.FlushPartial(QStringLiteral("[ProxiFyre] "));
+            delete s->pfProc;
+            s->pfProc = nullptr;
+        }
+        if (s->pfElevated.isValid()) {
+            using namespace NekoRay::appmode::win;
+            if (ElevatedProcessAlive(s->pfElevated)) {
+                TryTerminateElevated(s->pfElevated);
                 QElapsedTimer t;
                 t.start();
-                bool sawStatus = !ReadStatusFile().isEmpty();
-                while (t.elapsed() < 5000) {
-                    auto text = ReadStatusFile();
-                    if (text == QStringLiteral("stopped")) break;
-                    if (!text.isEmpty()) sawStatus = true;
-                    // No status file at all after 1.5 s: appcore
-                    // never started (UAC declined), nothing to wait
-                    // for. If it does start late, the stop file
-                    // already written makes it exit on its own.
-                    if (!sawStatus && t.elapsed() > 1500) break;
+                while (t.elapsed() < 3000 && ElevatedProcessAlive(s->pfElevated)) {
                     DrainLogs(s, ui, 0);
                     QThread::msleep(100);
                 }
-                if (sawStatus && ReadStatusFile() != QStringLiteral("stopped")) {
-                    s->coreLog.AddLine(QStringLiteral("[AppMode] "),
-                                       QStringLiteral("appcore did not report stopped in time; "
-                                                      "it was signalled via the stop file and "
-                                                      "exits on its own (fail-open)."));
+            }
+            if (ElevatedProcessAlive(s->pfElevated)) {
+                // Unelevated GUI cannot kill the elevated engine
+                // directly: one more UAC for an elevated taskkill
+                // of exactly our PID.
+                ui.log(QObject::tr("[AppMode] Administrator approval (UAC) is needed to stop "
+                                   "the ProxiFyre engine…"));
+                ElevatedProcess killer;
+                QString err;
+                if (LaunchElevatedTaskkill(s->pfElevated.pid, &killer, &err)) {
+                    QElapsedTimer t;
+                    t.start();
+                    while (t.elapsed() < 7000 && ElevatedProcessAlive(s->pfElevated)) {
+                        DrainLogs(s, ui, 0);
+                        QThread::msleep(100);
+                    }
+                    CloseElevatedProcess(&killer);
+                } else {
+                    ui.log("[AppMode] " + err);
                 }
             }
+            stopped = !ElevatedProcessAlive(s->pfElevated);
+            CloseElevatedProcess(&s->pfElevated);
         }
-        if (s->coreProc != nullptr) {
-            DrainLogs(s, ui, 0);
-            s->coreLog.FlushPartial(QStringLiteral("[AppMode] "));
-            delete s->coreProc;
-            s->coreProc = nullptr;
+        if (s->configWritten) {
+            QFile::remove(NekoRay::appmode::win::ProxiFyreConfigPath(s->appDir));
+            s->configWritten = false;
+        }
+        return stopped;
+    }
+
+    // Tear the whole session down. Worker thread only; every wait
+    // is bounded. The engine is stopped first and the private
+    // SOCKS second, so selected apps never point at a dead relay
+    // while still being redirected.
+    void TeardownSession(const SessionPtr &s, const UiCallbacks &ui) {
+        if (s->engineLaunched || s->configWritten) {
+            s->engineStopped = StopEngine(s, ui);
         }
         for (auto &ext: s->exts) {
             DrainLogs(s, ui, 0);
@@ -323,10 +392,10 @@ namespace {
     struct StartParams {
         QSharedPointer<NekoRay::ProxyEntity> ent;
         QList<NekoRay::AppRoutingEntry> apps;
+        NekoRay::appmode::ProxiFyreOptions options;
         QString appDir;
         QString coreToken;
         bool isNekoBox = false;
-        qint64 parentPid = 0;
     };
 
     // The session worker: start sequence, then monitor until stop
@@ -334,6 +403,7 @@ namespace {
     // final report. Never touches widgets or MainWindow state.
     void RunAppModeSession(SessionPtr s, StartParams params, UiCallbacks ui) {
         s->flushTimer.start();
+        s->appDir = params.appDir;
         auto finish = [&](FinalKind kind, const QString &msg = QString(), int code = -1) {
             TeardownSession(s, ui);
             s->finalKind = kind;
@@ -345,23 +415,24 @@ namespace {
         auto cancelled = [&] { return s->cancel.load(); };
         auto fail = [&](const QString &msg) { finish(FinalKind::StartFailed, msg); };
 
-        // mod11: engine embedded in nekoray.exe — extract whatever
-        // is missing (incomplete ZIP self-heals), verify, never
-        // partial-start.
+        // mod16: engine payload embedded in nekoray.exe — extract
+        // whatever is missing/stale into proxifyre/ beside the exe
+        // (incomplete ZIP self-heals), verify, never partial-start.
         QString extractError;
         QStringList extracted;
         {
             std::lock_guard<std::mutex> lock(EnsureFilesMutex());
-            extracted = NekoRay::appmode::EnsureAppModeFiles(params.appDir, &extractError);
+            extracted = NekoRay::appmode::EnsureProxiFyreFiles(params.appDir, &extractError);
         }
         if (!extracted.isEmpty()) {
-            ui.log(QObject::tr("[AppMode] Extracted embedded engine file(s): %1")
+            ui.log(QObject::tr("[AppMode] Extracted embedded ProxiFyre engine file(s): %1")
                        .arg(extracted.join(QStringLiteral(", "))));
         }
-        auto missing = NekoRay::appmode::MissingAppModeFiles(params.appDir);
+        const auto proxifyreDir = NekoRay::appmode::win::ProxiFyreDir(params.appDir);
+        auto missing = NekoRay::appmode::MissingProxiFyreFiles(proxifyreDir);
         if (!missing.isEmpty()) {
-            fail(QObject::tr("missing file(s) next to nekoray.exe: %1. %2 "
-                             "Split connection was not started.")
+            fail(QObject::tr("missing ProxiFyre file(s) in proxifyre folder next to "
+                             "nekoray.exe: %1. %2 Split connection was not started.")
                      .arg(missing.join(QStringLiteral(", ")), extractError));
             return;
         }
@@ -370,8 +441,51 @@ namespace {
             return;
         }
 
-        // 1) Private profile instance.
-        auto result = NekoRay::BuildConfig(params.ent, false, false);
+        // Prechecks, before anything is started: driver,
+        // prerequisites, and no second engine already running. The
+        // driver/runtime are never installed silently from here.
+        using namespace NekoRay::appmode::win;
+        auto driver = QueryDriverStatus();
+        if (driver.kind == DriverStatus::Kind::NotInstalled) {
+            fail(QObject::tr("Windows Packet Filter driver is not installed. Open Split "
+                             "connection and press \"Install driver\" once, then Start again."));
+            return;
+        }
+        if (driver.kind == DriverStatus::Kind::Incompatible) {
+            fail(QObject::tr("Windows Packet Filter driver %1 is incompatible (need "
+                             "3.6.1.0 to 3.9.x). Open Split connection and press "
+                             "\"Install driver\" to repair/upgrade it, then Start again.")
+                     .arg(driver.version.valid ? driver.version.toString()
+                                               : QObject::tr("(unknown version)")));
+            return;
+        }
+        if (IsProxiFyreServiceRunning()) {
+            fail(QObject::tr("the ProxiFyreService Windows service is already running. "
+                             "Stop it first (services.msc), so two engines do not fight "
+                             "over the same driver, then Start again."));
+            return;
+        }
+        if (!NekoRay::appmode::IsNetFramework472OrLater(NetFrameworkRelease())) {
+            fail(QObject::tr(".NET Framework 4.7.2 or newer is required by ProxiFyre "
+                             "and was not found. Install it from Microsoft, then Start "
+                             "again. (Windows 10 1803+ and Windows 11 include it.)"));
+            return;
+        }
+        if (!IsVcRuntimeInstalled()) {
+            fail(QObject::tr("Microsoft Visual C++ runtime (x64) is missing. Open Split "
+                             "connection and press \"Install driver\" once (it installs "
+                             "the runtime too), then Start again."));
+            return;
+        }
+        if (cancelled()) {
+            finish(FinalKind::CleanStop);
+            return;
+        }
+
+        // 1) Private profile instance. excludeSplit=false: this
+        // instance IS the Split path, its traffic must go through
+        // the selected profile, never bypass it.
+        auto result = NekoRay::BuildConfig(params.ent, false, false, false);
         if (!result->error.isEmpty()) {
             fail(QObject::tr("config build error: %1").arg(result->error));
             return;
@@ -404,6 +518,9 @@ namespace {
             }
             return;
         }
+        // So StopVPNProcess never taskkills the private daemon
+        // (same exe name as the TUN sidecar in sing-box mode).
+        ui.daemonStarted(s->daemon->processId());
         if (!WaitPort(s, ui, daemonPort, 8000)) {
             if (cancelled()) {
                 finish(FinalKind::CleanStop);
@@ -445,74 +562,81 @@ namespace {
             return;
         }
 
-        // 2) appcore capture engine.
-        QFile::remove(AppModeStopPath());
-        QFile::remove(AppModeStatusPath());
-        auto cfgJson = NekoRay::appmode::BuildAppCoreConfigJson(
-            socksPort, params.apps, params.appDir, params.parentPid, AppModeLogPath(),
-            AppModeStopPath(), AppModeStatusPath());
-        QFile cfgFile(AppModeJsonPath());
-        if (!cfgFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-            fail(QObject::tr("cannot write %1").arg(AppModeJsonPath()));
+        // 2) ProxiFyre engine: write app-config.json beside the exe
+        // (atomically, previous file kept as .bak), then launch it
+        // elevated and hidden from its own folder.
+        auto cfgJson = NekoRay::appmode::BuildProxiFyreConfigJson(socksPort, params.apps,
+                                                                   params.options, params.appDir);
+        QString writeError;
+        if (!WriteFileAtomically(ProxiFyreConfigPath(params.appDir),
+                                 QJsonDocument(cfgJson).toJson(QJsonDocument::Indented),
+                                 &writeError)) {
+            fail(QObject::tr("cannot write proxifyre/app-config.json: %1").arg(writeError));
             return;
         }
-        cfgFile.write(QJsonDocument(cfgJson).toJson(QJsonDocument::Indented));
-        cfgFile.close();
+        s->configWritten = true;
         if (cancelled()) {
             finish(FinalKind::CleanStop);
             return;
         }
 
-        QStringList args{"-config", QDir::toNativeSeparators(AppModeJsonPath())};
-        s->appcoreLaunched = true; // teardown signals it from here on
+        auto logSnapshot = SnapshotEngineLogs(proxifyreDir);
+        s->engineLaunched = true; // teardown stops it from here on
 #ifdef Q_OS_WIN
         if (Windows_IsInAdmin()) {
-            s->coreProc = new QProcess; // no GUI parent; worker-owned
-            s->coreProc->setProcessChannelMode(QProcess::MergedChannels);
-            s->coreProc->start(params.appDir + "/appcore.exe", args);
-            if (!WaitStarted(s, ui, s->coreProc, 5000)) {
+            s->pfProc = new QProcess; // no GUI parent; worker-owned
+            s->pfProc->setWorkingDirectory(proxifyreDir);
+            s->pfProc->setProcessChannelMode(QProcess::MergedChannels);
+            s->pfProc->start(ProxiFyreExePath(params.appDir), QStringList());
+            if (!WaitStarted(s, ui, s->pfProc, 5000)) {
                 if (cancelled()) {
                     finish(FinalKind::CleanStop);
                 } else {
-                    fail(QObject::tr("appcore.exe did not start."));
+                    fail(QObject::tr("ProxiFyre.exe did not start."));
                 }
                 return;
             }
         } else {
-            s->elevated = true;
-            ui.log(QObject::tr("[AppMode] Administrator approval (UAC) is needed to load the "
-                               "WinDivert capture driver…"));
-            WinCommander::runProcessElevated(params.appDir + "/appcore.exe", args,
-                                             params.appDir, WinCommander::SW_HIDE, false);
+            ui.log(QObject::tr("[AppMode] Administrator approval (UAC) is needed to run "
+                               "the ProxiFyre engine…"));
+            QString launchError;
+            // Blocks until the UAC prompt is answered; a Stop in
+            // the meantime is honored right after (cancel check
+            // below tears the just-launched engine down again).
+            if (!LaunchElevated(ProxiFyreExePath(params.appDir), {}, proxifyreDir, SW_HIDE,
+                                &s->pfElevated, &launchError)) {
+                if (cancelled()) {
+                    finish(FinalKind::CleanStop);
+                } else {
+                    fail(launchError + QObject::tr(". Split connection was not started."));
+                }
+                return;
+            }
         }
 #endif
+        if (cancelled()) {
+            finish(FinalKind::CleanStop);
+            return;
+        }
 
-        // Wait for ready / error status (UAC may take a while).
-        // Cancellation is checked every iteration, so Stop during
-        // this wait tears down promptly instead of polling on.
+        // Readiness: engine process alive AND its log says it is
+        // running (Program.cs logs "ProxiFyre Service is running..."
+        // only after the native engine started; a driver failure
+        // throws before that and the process exits). Bounded wait,
+        // cancellation checked every iteration.
+        bool ready = false;
         QElapsedTimer wait;
         wait.start();
-        bool ready = false;
-        while (wait.elapsed() < 120000) {
+        while (wait.elapsed() < 30000) {
             if (cancelled()) {
                 finish(FinalKind::CleanStop);
                 return;
             }
-            auto text = ReadStatusFile();
-            if (text == QStringLiteral("ready")) {
+            if (!EngineAlive(s)) break;
+            if (NewEngineLogContains(proxifyreDir, logSnapshot,
+                                     QStringLiteral("ProxiFyre Service is running"))) {
                 ready = true;
                 break;
-            }
-            if (text.startsWith(QStringLiteral("error:"))) {
-                auto msg = text.mid(6).trimmed();
-                fail(msg.isEmpty()
-                         ? QObject::tr("appcore reported an error; see config/appmode.log.")
-                         : msg);
-                return;
-            }
-            if (s->coreProc != nullptr && s->coreProc->state() == QProcess::NotRunning) {
-                fail(QObject::tr("appcore exited during startup; see config/appmode.log."));
-                return;
             }
             if (s->daemon != nullptr && s->daemon->state() == QProcess::NotRunning) {
                 fail(QObject::tr("private core instance exited during startup."));
@@ -524,9 +648,13 @@ namespace {
         if (!ready) {
             if (cancelled()) {
                 finish(FinalKind::CleanStop);
+            } else if (!EngineAlive(s)) {
+                fail(QObject::tr("ProxiFyre exited during startup (code %1). See "
+                                 "proxifyre/logs for the cause (driver not running?).")
+                         .arg(EngineExitCode(s)));
             } else {
-                fail(QObject::tr("appcore did not become ready (UAC declined, driver blocked, "
-                                 "or Base Filtering Engine stopped?). See config/appmode.log."));
+                fail(QObject::tr("ProxiFyre did not report running within 30 seconds; "
+                                 "stopped it again. See proxifyre/logs."));
             }
             return;
         }
@@ -539,27 +667,21 @@ namespace {
         s->reachedRunning.store(true);
         ui.running(socksPort, statusText);
 
-        // 3) Monitor until stop is requested or a piece dies.
-        // Elevated appcore has no QProcess handle, so its status
-        // file is polled: a crash there used to leave the GUI
-        // claiming Running forever.
-        QElapsedTimer statusPoll;
-        statusPoll.start();
+        // 3) Monitor until stop is requested or a piece dies. The
+        // elevated engine has no QProcess, so its handle is polled:
+        // a crash there must not leave the GUI claiming Running.
+        QElapsedTimer enginePoll;
+        enginePoll.start();
         while (!cancelled()) {
             DrainLogs(s, ui, 15);
-            if (s->coreProc != nullptr && s->coreProc->state() == QProcess::NotRunning) {
-                finish(FinalKind::AppcoreExited, QString(), s->coreProc->exitCode());
+            if (s->pfProc != nullptr && s->pfProc->state() == QProcess::NotRunning) {
+                finish(FinalKind::EngineExited, QString(), s->pfProc->exitCode());
                 return;
             }
-            if (s->elevated && statusPoll.elapsed() >= 500) {
-                statusPoll.restart();
-                auto text = ReadStatusFile();
-                if (text == QStringLiteral("stopped")) {
-                    finish(FinalKind::AppcoreExited, QString(), -1);
-                    return;
-                }
-                if (text.startsWith(QStringLiteral("error:"))) {
-                    finish(FinalKind::AppcoreExited, text.mid(6).trimmed(), -1);
+            if (s->pfElevated.isValid() && enginePoll.elapsed() >= 500) {
+                enginePoll.restart();
+                if (!EngineAlive(s)) {
+                    finish(FinalKind::EngineExited, QString(), EngineExitCode(s));
                     return;
                 }
             }
@@ -630,10 +752,11 @@ void MainWindow::refreshAppModeButton() {
 }
 
 void MainWindow::openAppModeDialog() {
-    // mod11: self-heal incomplete installs as soon as panel opens.
-    // mod15: extraction + hashing runs off the UI thread so opening
-    // the panel never lags; skipped while a session is active
-    // (the engine is in use, and start already ensured it).
+    // mod16: self-heal the embedded ProxiFyre payload as soon as
+    // the panel opens. Extraction + hashing runs off the UI thread
+    // so opening the panel never lags; skipped while a session is
+    // active (the engine is in use, and start already ensured it).
+#ifdef Q_OS_WIN
     if (appModeState == AppModeState::Stopped) {
         auto appDir = QApplication::applicationDirPath();
         runOnNewThread([this, appDir] {
@@ -641,12 +764,12 @@ void MainWindow::openAppModeDialog() {
             QStringList extracted;
             {
                 std::lock_guard<std::mutex> lock(EnsureFilesMutex());
-                extracted = NekoRay::appmode::EnsureAppModeFiles(appDir, &extractError);
+                extracted = NekoRay::appmode::EnsureProxiFyreFiles(appDir, &extractError);
             }
             if (!extracted.isEmpty() || !extractError.isEmpty()) {
                 runOnUiThread([this, extracted, extractError] {
                     if (!extracted.isEmpty()) {
-                        show_log_impl(tr("[AppMode] Extracted embedded engine file(s): %1")
+                        show_log_impl(tr("[AppMode] Extracted embedded ProxiFyre engine file(s): %1")
                                           .arg(extracted.join(QStringLiteral(", "))));
                     } else {
                         show_log_impl(tr("[AppMode] %1").arg(extractError));
@@ -655,6 +778,7 @@ void MainWindow::openAppModeDialog() {
             }
         });
     }
+#endif
     DialogAppMode dialog(this, this);
     dialog.exec();
     refreshAppModeButton();
@@ -664,8 +788,8 @@ bool MainWindow::startAppMode(QString *errorOut) {
     auto failNow = [&](const QString &msg) {
         appModeSocksPort = 0;
         appModeStatusText = tr("Split connection failed: %1").arg(msg);
-        if (!msg.contains(QStringLiteral("appmode.log")))
-            appModeStatusText += tr(" See config/appmode.log.");
+        if (!msg.contains(QStringLiteral("proxifyre/logs")))
+            appModeStatusText += tr(" See proxifyre/logs.");
         show_log_impl("[AppMode] " + appModeStatusText);
         if (errorOut != nullptr) *errorOut = msg;
         setAppModeState(AppModeState::Stopped, appModeStatusText);
@@ -679,7 +803,7 @@ bool MainWindow::startAppMode(QString *errorOut) {
         return false;
     }
 #ifndef Q_OS_WIN
-    return failNow(tr("Split connection is Windows-only (WinDivert driver)."));
+    return failNow(tr("Split connection is Windows-only (ProxiFyre / Windows Packet Filter)."));
 #else
     auto ent = NekoRay::profileManager->GetProfile(NekoRay::dataStore->appmode_profile_id);
     if (ent == nullptr) {
@@ -699,7 +823,7 @@ bool MainWindow::startAppMode(QString *errorOut) {
     currentSession = session;
     appModeProfileId = ent->id;
     setAppModeState(AppModeState::Starting, tr("Split connection starting…"));
-    show_log_impl(tr("[AppMode] Starting: %1 app entr%2 through %3")
+    show_log_impl(tr("[AppMode] Starting: %1 app entr%2 through %3 (ProxiFyre engine)")
                       .arg(NekoRay::appmode::EnabledAppCount(apps))
                       .arg(NekoRay::appmode::EnabledAppCount(apps) == 1 ? "y" : "ies")
                       .arg(ent->bean->DisplayTypeAndName()));
@@ -707,18 +831,33 @@ bool MainWindow::startAppMode(QString *errorOut) {
     StartParams params;
     params.ent = ent;
     params.apps = apps;
+    params.options.includeChildren = NekoRay::dataStore->appmode_include_children;
+    params.options.dnsProxy = NekoRay::dataStore->appmode_dns_proxy;
+    params.options.bypassLan = NekoRay::dataStore->appmode_bypass_lan;
     params.appDir = QApplication::applicationDirPath();
     params.coreToken = NekoRay::dataStore->core_token;
     params.isNekoBox = IS_NEKO_BOX;
-    params.parentPid = QCoreApplication::applicationPid();
+
+    // Split conflict-avoidance snapshot: enabled entries only,
+    // fixed at start like the engine config. Applied to the main
+    // connection's routing when the session reaches Running.
+    int exclusionCount = 0;
+    const QString exclusionSnapshot = NekoRay::SplitExclusionSnapshot(apps, &exclusionCount);
 
     const quint64 gen = session->generation;
     UiCallbacks ui;
     ui.log = [this](const QString &block) {
         runOnUiThread([this, block] { show_log_impl(block); });
     };
-    ui.running = [this, gen](int socksPort, const QString &statusText) {
-        runOnUiThread([this, gen, socksPort, statusText] {
+    ui.daemonStarted = [this, gen](qint64 daemonPid) {
+        runOnUiThread([this, gen, daemonPid] {
+            if (currentSession == nullptr || currentSession->generation != gen) return;
+            appModeDaemonPid = daemonPid;
+        });
+    };
+    ui.running = [this, gen, exclusionSnapshot, exclusionCount](int socksPort,
+                                                                 const QString &statusText) {
+        runOnUiThread([this, gen, socksPort, statusText, exclusionSnapshot, exclusionCount] {
             // Stale completion (stopped/superseded meanwhile):
             // the worker is already tearing down via cancel.
             if (currentSession == nullptr || currentSession->generation != gen) return;
@@ -726,6 +865,19 @@ bool MainWindow::startAppMode(QString *errorOut) {
             appModeSocksPort = socksPort; // mod13: HTTP ping target
             setAppModeState(AppModeState::Running, statusText);
             show_log_impl("[AppMode] " + statusText);
+            // Exclude split apps from the main connection before
+            // reloading it, so the rebuilt config carries the
+            // exclusion. Split handles these apps exclusively.
+            NekoRay::dataStore->split_exclusion_entries = exclusionSnapshot;
+            NekoRay::dataStore->split_exclusion_count = exclusionCount;
+            NekoRay::dataStore->split_exclusion_active = true;
+            show_log_impl(tr("[Split] Split apps excluded from main connection (%1 entries)")
+                              .arg(exclusionCount));
+            if (NekoRay::dataStore->spmode_system_proxy) {
+                show_log_impl(tr("[Split] System Proxy stays on for other apps; split apps "
+                                 "bypass the main connection (ProxiFyre captures them first)."));
+            }
+            reloadMainForSplitExclusion();
         });
     };
     ui.final = [this, gen] {
@@ -746,45 +898,97 @@ void MainWindow::applyAppModeFinal(quint64 generation) {
     const int code = session->finalCode;
     appModeSocksPort = 0;
     appModeProfileId = -1919;
+    appModeDaemonPid = 0;
+    // Split conflict-avoidance: the engine is already stopped
+    // (teardown finished before this final), so restore main
+    // routing now. Only sessions that reached Running set the
+    // exclusion; a failed/cancelled start never touches it.
+    const bool exclusionWasActive = NekoRay::dataStore->split_exclusion_active;
+    if (exclusionWasActive) {
+        NekoRay::dataStore->split_exclusion_active = false;
+        NekoRay::dataStore->split_exclusion_entries = "";
+        NekoRay::dataStore->split_exclusion_count = 0;
+    }
     switch (kind) {
         case FinalKind::CleanStop:
-            setAppModeState(AppModeState::Stopped, tr("Stopped."));
-            if (session->logStop.load()) {
-                show_log_impl(session->reachedRunning.load()
-                                  ? tr("[AppMode] Stopped; selected apps follow the main "
-                                       "connection again.")
-                                  : tr("[AppMode] Start cancelled; selected apps are direct."));
+            if (!session->engineStopped) {
+                setAppModeState(AppModeState::Stopped,
+                                tr("Stopped, but ProxiFyre may still be running; "
+                                   "check Task Manager for ProxiFyre.exe."));
+                show_log_impl(tr("[AppMode] WARNING: ProxiFyre engine could not be stopped; "
+                                 "selected apps may fail to connect until it exits. "
+                                 "End ProxiFyre.exe in Task Manager (as administrator)."));
+            } else {
+                setAppModeState(AppModeState::Stopped, tr("Stopped."));
+                if (session->logStop.load()) {
+                    show_log_impl(session->reachedRunning.load()
+                                      ? tr("[AppMode] Stopped; selected apps follow the main "
+                                           "connection again.")
+                                      : tr("[AppMode] Start cancelled; selected apps are direct."));
+                }
             }
             break;
         case FinalKind::StartFailed: {
             QString status = tr("Split connection failed: %1").arg(msg);
-            if (!msg.contains(QStringLiteral("appmode.log")))
-                status += tr(" See config/appmode.log.");
+            if (!msg.contains(QStringLiteral("proxifyre/logs")))
+                status += tr(" See proxifyre/logs.");
             setAppModeState(AppModeState::Stopped, status);
             show_log_impl("[AppMode] " + status);
             break;
         }
-        case FinalKind::AppcoreExited:
-            setAppModeState(AppModeState::Stopped, tr("Stopped (appcore exited)."));
+        case FinalKind::EngineExited:
+            setAppModeState(AppModeState::Stopped, tr("Stopped (ProxiFyre exited)."));
             if (code >= 0) {
-                show_log_impl(tr("[AppMode] appcore exited (code %1); selected apps are "
-                                 "direct again (fail-open). See config/appmode.log.")
+                show_log_impl(tr("[AppMode] ProxiFyre engine exited (code %1); selected apps "
+                                 "are direct again (fail-open). See proxifyre/logs.")
                                   .arg(code));
-            } else if (!msg.isEmpty()) {
-                show_log_impl(tr("[AppMode] appcore exited: %1; selected apps are direct "
-                                 "again (fail-open). See config/appmode.log.")
-                                  .arg(msg));
             } else {
-                show_log_impl(tr("[AppMode] appcore exited; selected apps are direct "
-                                 "again (fail-open). See config/appmode.log."));
+                show_log_impl(tr("[AppMode] ProxiFyre engine exited; selected apps are direct "
+                                 "again (fail-open). See proxifyre/logs."));
             }
             break;
         case FinalKind::CoreDied:
             setAppModeState(AppModeState::Stopped, msg);
             show_log_impl(tr("[AppMode] %1 Selected apps are direct again (fail-open). "
-                             "See config/appmode.log.")
+                             "See proxifyre/logs.")
                               .arg(msg));
             break;
+    }
+    if (exclusionWasActive) {
+        show_log_impl(tr("[Split] Split apps restored to main connection routing."));
+        reloadMainForSplitExclusion();
+    }
+}
+
+void MainWindow::reloadMainForSplitExclusion() {
+    // Main core reload: neko_start rebuilds the config (picking
+    // up the flipped exclusion state) before stopping the old
+    // instance, so a build failure leaves the old config running.
+    // Existing main connections drop on reload; split apps are
+    // unaffected (private instance + engine are not touched, so
+    // this cannot loop back into Split). If no profile is running
+    // there is nothing to reload: the next start/profile switch
+    // picks the state up in ConfigBuilder.
+    if (NekoRay::dataStore->started_id >= 0) {
+        show_log_impl(tr("[Split] Reloading main connection so the routing change "
+                         "applies (existing main connections will drop)."));
+        neko_start(NekoRay::dataStore->started_id);
+    }
+    // External VPN TUN sidecar (v2ray core, or sing-box without
+    // internal TUN): its generated config carries the exclusion
+    // too, and it only reads it at launch, so restart it. The
+    // internal-TUN case is covered by the main reload above.
+    if (NekoRay::dataStore->spmode_vpn && !IS_NEKO_BOX_INTERNAL_TUN) {
+        show_log_impl(tr("[Split] Restarting VPN (TUN) process so the routing change applies."));
+        if (StopVPNProcess()) {
+            if (!StartVPNProcess()) {
+                show_log_impl(tr("[Split] WARNING: VPN (TUN) process did not restart; "
+                                 "toggle VPN mode off/on to restore it."));
+            }
+        } else {
+            show_log_impl(tr("[Split] WARNING: VPN (TUN) process could not be restarted; "
+                             "the routing change applies to it after the next VPN restart."));
+        }
     }
 }
 
@@ -798,10 +1002,9 @@ void MainWindow::stopAppMode(bool logIt) {
     }
     session->logStop.store(logIt);
     session->cancel.store(true);
-    // Signal appcore right away (it may be elevated; the stop file
-    // is the reliable path). The worker also writes it during
-    // teardown, covering a start that had not launched appcore yet.
-    WriteStopFile();
+    // The worker notices the cancel (start waits poll it, the
+    // monitor loop exits on it) and tears the engine + private
+    // instance down; applyAppModeFinal reports Stopped.
     setAppModeState(AppModeState::Stopping, tr("Split connection stopping…"));
 }
 
@@ -822,8 +1025,8 @@ void MainWindow::stopAppModeSync(bool logIt, int timeoutMs) {
     if (session->done.load(std::memory_order_acquire)) {
         applyAppModeFinal(session->generation);
     } else {
-        show_log_impl(tr("[AppMode] Stop did not finish within %1 s; appcore was "
-                         "signalled via the stop file and exits on its own (fail-open).")
+        show_log_impl(tr("[AppMode] Stop did not finish within %1 s; the ProxiFyre engine "
+                         "may still be running — check Task Manager for ProxiFyre.exe.")
                           .arg(timeoutMs / 1000));
         appModeSocksPort = 0;
         setAppModeState(AppModeState::Stopped, tr("Stopped."));

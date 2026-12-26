@@ -344,14 +344,15 @@ endif ()
 configure_file(translations/translations.qrc ${CMAKE_BINARY_DIR} COPYONLY)
 target_sources(nekoray PRIVATE ${CMAKE_BINARY_DIR}/translations.qrc)
 
-# mod11/12: App Mode engine embedded in nekoray.exe (default).
-# OFF = standalone-engine build: appcore.exe + WinDivert files must
-# sit beside nekoray.exe as plain files, nothing embedded.
-option(NKR_EMBED_APPCORE "Embed App Mode engine in nekoray.exe" ON)
-if (NKR_EMBED_APPCORE)
-    target_sources(nekoray PRIVATE res/appmode.qrc)
-else ()
-    target_compile_definitions(nekoray PRIVATE NKR_NO_EMBEDDED_ENGINE)
+# mod16: Split connection engine is ProxiFyre v2.12.0, embedded in
+# nekoray.exe as base64 Qt resources (res/proxifyre.qrc) and
+# extracted to proxifyre/ beside nekoray.exe on first Split panel
+# open / Start. The WinDivert appcore (go/cmd/appcore, kept in the
+# tree for that track) is not embedded or bundled anymore, and
+# neither are the Windows Packet Filter driver MSI or the VC++
+# redistributable: both are downloaded on install, verified.
+if (WIN32)
+    target_sources(nekoray PRIVATE res/proxifyre.qrc)
 endif ()
 
 # Target Link

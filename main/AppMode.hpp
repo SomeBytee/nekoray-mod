@@ -1,6 +1,10 @@
 #pragma once
 
 // mod10: App Mode (per-app full tunnel, Netch ProcessMode style).
+// mod16: the Split connection engine is ProxiFyre v2.12.0 (Windows
+// Packet Filter / NDISRD driver), replacing the WinDivert appcore
+// engine of mod10-15. The appcore source stays in go/cmd/appcore
+// for the WinDivert track, but nothing in the GUI uses or embeds it.
 //
 // Pure helpers, harness-tested:
 //  - MakeAppModeCoreConfig: rewrite a normal BuildConfig result into
@@ -10,10 +14,11 @@
 //    Domain/IP/app/Microsoft rules of the main instance do NOT apply
 //    here: traffic that reaches this instance is, by definition,
 //    selected-app traffic that must go through the selected profile.
-//  - BuildAppCoreConfigJson: the JSON handed to appcore.exe.
-//  - ExcludeExePaths: Nekoray + every bundled core, never captured.
+//  - BuildProxiFyreConfigJson: app-config.json for the engine.
+//  - EnsureProxiFyreFiles: extract the embedded engine payload.
 
 #include <QCryptographicHash>
+#include <QDir>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -113,7 +118,7 @@ namespace NekoRay::appmode {
             // mod15: the private instance must not answer DNS with
             // FakeDNS fake IPs (198.18.0.0/15, the default when
             // FakeDNS is on). Selected apps would connect to fake
-            // addresses; appcore now redirects that pool to the
+            // addresses; the engine redirects that pool to the
             // relay and sniffing can restore the domain, but real
             // answers are strictly better: the app sees the real IP,
             // Happy Eyeballs and IP-based logic work, and non-TLS
@@ -155,101 +160,382 @@ namespace NekoRay::appmode {
                 QStringLiteral("updater.exe"), QStringLiteral("launcher.exe")};
     }
 
-    inline QStringList ExcludeExePaths(const QString &appDir) {
-        QStringList out;
-        auto dir = appDir;
-        dir.replace('\\', '/');
-        while (dir.endsWith('/')) dir.chop(1);
-        for (const auto &name: BundledCoreExeNames()) out << dir + "/" + name;
-        return out;
-    }
+    // ---- ProxiFyre engine (mod16) ----
 
-    inline QJsonObject BuildAppCoreConfigJson(int socksPort, const QList<AppRoutingEntry> &apps,
-                                              const QString &appDir, qint64 parentPid,
-                                              const QString &logFile, const QString &stopFile = QString(),
-                                              const QString &statusFile = QString()) {
-        QJsonArray appArr;
-        for (const auto &e: apps) {
-            appArr += QJsonObject{{QStringLiteral("entry"), e.text},
-                                  {QStringLiteral("enabled"), e.enabled}};
+    struct ProxiFyreOptions {
+        bool includeChildren = true; // route descendants of matched apps too
+        bool dnsProxy = true;        // global port-53 via the tunnel
+        bool bypassLan = true;       // LAN destinations stay direct
+    };
+
+    inline QString ProxiFyreRuleId() { return QStringLiteral("nekoray-split"); }
+    inline QString ProxiFyreDirName() { return QStringLiteral("proxifyre"); }
+    inline QString DriverMsiFileName() {
+        return QStringLiteral("Windows.Packet.Filter.3.6.2.1.x64.msi");
+    }
+    inline QString VcRedistFileName() { return QStringLiteral("VC_redist.x64.exe"); }
+    // Neither installer is bundled (mod16): the Windows Packet
+    // Filter driver MSI (the free driver tier grants no
+    // redistribution rights) and the VC++ redistributable are both
+    // downloaded on install from their official sources, like
+    // ProxiFyre's own online setup, cached under
+    // config/proxifyre-driver/, and verified against the pinned
+    // size + SHA-256 (and Authenticode signature) in the panel
+    // before either is ever run elevated. The VC URL is
+    // Microsoft's content-addressed download for exactly this
+    // build (the hash is in the path), reached via
+    // https://aka.ms/vs/17/release/vc_redist.x64.exe.
+    inline QString DriverMsiDownloadUrl() {
+        return QStringLiteral("https://github.com/wiresock/ndisapi/releases/"
+                              "download/v3.6.2/Windows.Packet.Filter.3.6.2.1.x64.msi");
+    }
+    inline qint64 DriverMsiSizeBytes() { return 819200; } // ~0.8 MB
+    inline QString DriverMsiSha256() {
+        return QStringLiteral("9c388c0b7f189f7fa98720bae2caecf7d64f30910838b80b438ecf8956b8502c");
+    }
+    inline QString VcRedistSha256() {
+        return QStringLiteral("cc0ff0eb1dc3f5188ae6300faef32bf5beeba4bdd6e8e445a9184072096b713b");
+    }
+    inline QString VcRedistDownloadUrl() {
+        return QStringLiteral("https://download.visualstudio.microsoft.com/download/pr/"
+                              "ced55bd0-7b56-4221-832d-ba87f2f40e8c/"
+                              "cc0ff0eb1dc3f5188ae6300faef32bf5beeba4bdd6e8e445a9184072096b713b/"
+                              "VC_redist.x64.exe");
+    }
+    inline qint64 VcRedistSizeBytes() { return 25635768; } // ~24.5 MB
+    // DNS server the DNS Proxy mode forwards to through the
+    // tunnel (serverOverride); without it ProxiFyre would keep
+    // using the system resolver settings for proxied DNS.
+    inline QString DnsProxyServerOverride() { return QStringLiteral("1.1.1.1"); }
+
+    // Inbound firewall rules for the portable console engine. The
+    // ProxiFyre MSI normally creates these for its installed
+    // ProxiFyre.exe (the engine listens on dynamic redirect
+    // ports); our portable copy needs the equivalent, scoped to
+    // our exe path. Created during Install driver, removed during
+    // Uninstall driver, via one elevated netsh batch (one UAC
+    // prompt). Pure string builders, harness-tested.
+    inline QString FirewallRuleNameTcp() {
+        return QStringLiteral("Nekoray Split Connection (ProxiFyre TCP)");
+    }
+    inline QString FirewallRuleNameUdp() {
+        return QStringLiteral("Nekoray Split Connection (ProxiFyre UDP)");
+    }
+    // Batch script (CRLF) adding (add=true) or deleting both
+    // rules. exePathNative is the native-separator full path of
+    // proxifyre/ProxiFyre.exe. Deletes of absent rules are
+    // ignored; a failed add exits nonzero so the panel can warn
+    // (warning, not fatal: the driver itself is already in).
+    inline QString BuildFirewallBatchScript(const QString &exePathNative, bool add) {
+        QStringList lines;
+        lines << QStringLiteral("@echo off");
+        lines << QStringLiteral("netsh advfirewall firewall delete rule name=\"%1\" >nul 2>&1")
+                     .arg(FirewallRuleNameTcp());
+        lines << QStringLiteral("netsh advfirewall firewall delete rule name=\"%1\" >nul 2>&1")
+                     .arg(FirewallRuleNameUdp());
+        if (add) {
+            lines << QStringLiteral("netsh advfirewall firewall add rule name=\"%1\" "
+                                    "dir=in action=allow protocol=TCP profile=any "
+                                    "enable=yes program=\"%2\"")
+                         .arg(FirewallRuleNameTcp(), exePathNative);
+            lines << QStringLiteral("if errorlevel 1 exit /b 1");
+            lines << QStringLiteral("netsh advfirewall firewall add rule name=\"%1\" "
+                                    "dir=in action=allow protocol=UDP profile=any "
+                                    "enable=yes program=\"%2\"")
+                         .arg(FirewallRuleNameUdp(), exePathNative);
+            lines << QStringLiteral("if errorlevel 1 exit /b 2");
         }
-        QJsonArray excl;
-        for (const auto &p: ExcludeExePaths(appDir)) excl += p;
-        return QJsonObject{
-            {QStringLiteral("socksAddr"), QStringLiteral("127.0.0.1:%1").arg(socksPort)},
-            {QStringLiteral("apps"), appArr},
-            {QStringLiteral("excludeExePaths"), excl},
-            {QStringLiteral("parentPid"), parentPid},
-            {QStringLiteral("logFile"), logFile},
-            // appcore may run elevated while the GUI does not, so the
-            // GUI cannot kill it: it polls stopFile and reports state
-            // through statusFile ("ready" / "error: ..." / "stopped").
-            {QStringLiteral("stopFile"), stopFile},
-            {QStringLiteral("statusFile"), statusFile},
-            {QStringLiteral("dnsThroughTunnel"), true},
-        };
+        lines << QStringLiteral("exit /b 0");
+        return lines.join(QStringLiteral("\r\n")) + QStringLiteral("\r\n");
     }
 
-    // mod11: files App Mode cannot start without (incomplete ZIP
-    // guard). MissingAppModeFiles lists ALL of them that are absent
-    // so the user sees the full picture in one message.
-    inline QStringList RequiredAppModeFiles() {
-        return {QStringLiteral("appcore.exe"), QStringLiteral("WinDivert.dll"),
-                QStringLiteral("WinDivert64.sys")};
+    // Files the payload in proxifyre/ must contain to start at all.
+    // The driver MSI and the VC redist are deliberately NOT in
+    // this list: neither is bundled, both are downloaded on
+    // demand by Install driver (see DriverMsiDownloadUrl /
+    // VcRedistDownloadUrl) and cached under config/.
+    inline QStringList RequiredProxiFyreFiles() {
+        return {QStringLiteral("ProxiFyre.exe"), QStringLiteral("socksify.dll"),
+                QStringLiteral("ProxiFyre.Configuration.dll"),
+                QStringLiteral("Newtonsoft.Json.dll"), QStringLiteral("NLog.dll"),
+                QStringLiteral("Topshelf.dll"), QStringLiteral("ProxiFyre.exe.config"),
+                QStringLiteral("NLog.config")};
     }
-    inline QStringList MissingAppModeFiles(const QString &dir) {
+    inline QStringList MissingProxiFyreFiles(const QString &proxifyreDir) {
         QStringList missing;
-        for (const auto &name: RequiredAppModeFiles()) {
-            if (!QFile::exists(dir + "/" + name)) missing << name;
+        for (const auto &name: RequiredProxiFyreFiles()) {
+            if (!QFile::exists(proxifyreDir + "/" + name)) missing << name;
         }
         return missing;
     }
 
-    // mod11: the engine is ALSO embedded in nekoray.exe as base64 Qt
-    // resources (res/appmode.qrc), so an install whose ZIP lacked
-    // these files self-heals. Pinned SHA-256 of the embedded bytes:
-    inline QString EmbeddedAppModeSha256(const QString &name) {
-        if (name == QStringLiteral("appcore.exe"))
-            return QStringLiteral("e8071eba95717ab88e47b22fb5754b6b871b0bb239fc5bf4e778f1590a29d22f");
-        if (name == QStringLiteral("WinDivert.dll"))
-            return QStringLiteral("c1e060ee19444a259b2162f8af0f3fe8c4428a1c6f694dce20de194ac8d7d9a2");
-        if (name == QStringLiteral("WinDivert64.sys"))
-            return QStringLiteral("8da085332782708d8767bcace5327a6ec7283c17cfb85e40b03cd2323a90ddc2");
-        if (name == QStringLiteral("WinDivert-LICENSE.txt"))
-            return QStringLiteral("14a0cb5214d536e4fdae6aa3f5696f981eeda106cd026e9794bba489ee79d628");
-        return QString();
-    }
-    inline QStringList EmbeddedAppModeFiles() {
-        return RequiredAppModeFiles() << QStringLiteral("WinDivert-LICENSE.txt");
+    // Map one stored entry to a ProxiFyre appNames value, or "" to
+    // skip it (disabled / empty). Matching semantics (ProxiFyre
+    // 2.12): no slash = whole exe name, case-insensitive; slash
+    // without wildcard = substring of the full path; slash with
+    // wildcard = whole-path pattern, "C:\Games\**" = folder and
+    // subfolders.
+    inline QString ProxiFyreAppNameForEntry(const AppRoutingEntry &e) {
+        if (!e.enabled) return QString();
+        auto text = e.text.trimmed();
+        if (text.length() > 2 && text.startsWith('"') && text.endsWith('"')) {
+            text = text.mid(1, text.length() - 2).trimmed();
+        }
+        bool explicitFolder = false;
+        if (text.startsWith(QStringLiteral("folder:"), Qt::CaseInsensitive)) {
+            explicitFolder = true;
+            text = text.mid(7).trimmed();
+        }
+        if (text.isEmpty()) return QString();
+        const bool hasSlash = text.contains('\\') || text.contains('/');
+        if (!hasSlash) {
+            // Bare name matches the whole exe name. An explicit
+            // folder with no path ("folder:Games") becomes the
+            // substring form "Games\", which matches any path
+            // containing that folder segment.
+            if (!explicitFolder) return text;
+            if (text.length() == 2 && text[1] == ':')
+                return text + QStringLiteral("\\**"); // folder:C:
+            return text + QStringLiteral("\\");
+        }
+        auto native = text;
+        native.replace('/', '\\');
+        const auto kind = explicitFolder ? AppRoutingEntryKind::Folder
+                                         : ClassifyAppRoutingEntry(text);
+        if (kind == AppRoutingEntryKind::Path) {
+            // Full exe path: substring form. A complete path is a
+            // substring of exactly itself, so this is precise.
+            return native;
+        }
+        // Folder. Absolute (drive or UNC) -> anchored pattern
+        // "X:\path\**". Root drive "C:\" -> "C:\**" (not "C:**",
+        // which would be a different, unanchored pattern).
+        QString folder = native;
+        while (folder.length() > 3 && folder.endsWith('\\')) folder.chop(1);
+        const bool isDriveRoot = folder.length() == 3 && folder[1] == ':' && folder[2] == '\\';
+        const bool isDriveOnly = folder.length() == 2 && folder[1] == ':';
+        const bool isAbsolute = isDriveRoot || isDriveOnly ||
+                                (folder.length() > 2 && folder[1] == ':' && folder[2] == '\\') ||
+                                folder.startsWith(QStringLiteral("\\\\"));
+        if (!isAbsolute) {
+            // Relative folder: a "**" pattern would need an anchor
+            // and would never match, so keep the substring form
+            // (trailing slash), which matches that folder segment
+            // anywhere in the path, subfolders included.
+            if (!folder.endsWith('\\')) folder += '\\';
+            return folder;
+        }
+        if (isDriveOnly) return folder + QStringLiteral("\\**");
+        if (isDriveRoot) return folder + QStringLiteral("**");
+        return folder + QStringLiteral("\\**");
     }
 
-    // Extract any missing engine files from resources into dir.
-    // Existing files are left untouched (never overwrite a running
-    // appcore). Each extraction is hash-verified and written via a
-    // temp file + rename. Returns extracted names; on failure sets
-    // *errorOut (if given) and returns what was extracted so far.
-    inline QStringList EnsureAppModeFiles(const QString &dir, QString *errorOut = nullptr) {
+    // Excludes win over every rule and stop includeChildren
+    // inheritance. Name-form excludes are SUBSTRING matches on the
+    // file name, so every entry here is a full "name.exe" (never a
+    // bare stem like "xray", which would also exclude e.g.
+    // "xray-helper.exe" the user may want tunneled). Nekoray, its
+    // cores and ProxiFyre itself must never be captured, or the
+    // tunnel would loop through itself. appDir is accepted for
+    // symmetry with the config builder; name-form excludes
+    // deliberately cover the cores wherever they were launched
+    // from (a path-form exclude would miss a core started from a
+    // copied folder).
+    inline QStringList ProxiFyreExcludes(const QString &appDir) {
+        Q_UNUSED(appDir);
+        QStringList out;
+        auto names = BundledCoreExeNames();
+        names << QStringLiteral("ProxiFyre.exe");
+        for (const auto &name: names) {
+            bool seen = false;
+            for (const auto &o: out)
+                if (o.compare(name, Qt::CaseInsensitive) == 0) seen = true;
+            if (!seen) out << name;
+        }
+        return out;
+    }
+
+    // app-config.json for the portable engine folder. One rule:
+    // the selected apps -> the private instance SOCKS. DNS Proxy
+    // mode is GLOBAL (every process's port 53, because Windows
+    // resolves in the Dnscache service, not the requesting app);
+    // that is what stops selected apps' lookups leaking, at the
+    // cost of other apps' DNS also using the tunnel. The panel
+    // toggle labels it exactly that way; off = key omitted =
+    // ProxiFyre's Direct default. serverOverride pins the
+    // resolver reached through the tunnel (DnsProxyServerOverride).
+    // Known engine limit, also stated in the panel help:
+    // fragmented IPv6 UDP is not redirected and passes direct.
+    inline QJsonObject BuildProxiFyreConfigJson(int socksPort,
+                                                const QList<AppRoutingEntry> &apps,
+                                                const ProxiFyreOptions &options,
+                                                const QString &appDir) {
+        QJsonArray appNames;
+        QStringList seen;
+        for (const auto &e: apps) {
+            auto name = ProxiFyreAppNameForEntry(e);
+            if (name.isEmpty()) continue;
+            if (seen.contains(name.toLower())) continue;
+            seen << name.toLower();
+            appNames += name;
+        }
+        QJsonArray excludes;
+        for (const auto &name: ProxiFyreExcludes(appDir)) excludes += name;
+        QJsonObject rule{
+            {QStringLiteral("id"), ProxiFyreRuleId()},
+            {QStringLiteral("appNames"), appNames},
+            {QStringLiteral("includeChildren"), options.includeChildren},
+            {QStringLiteral("socks5ProxyEndpoint"),
+             QStringLiteral("127.0.0.1:%1").arg(socksPort)},
+            {QStringLiteral("supportedProtocols"),
+             QJsonArray{QStringLiteral("TCP"), QStringLiteral("UDP")}},
+            {QStringLiteral("supportedAddressFamilies"),
+             QJsonArray{QStringLiteral("IPv4"), QStringLiteral("IPv6")}},
+        };
+        QJsonObject cfg{
+            {QStringLiteral("logLevel"), QStringLiteral("Info")},
+            {QStringLiteral("bypassLan"), options.bypassLan},
+            {QStringLiteral("proxies"), QJsonArray{rule}},
+            {QStringLiteral("excludes"), excludes},
+        };
+        if (options.dnsProxy) {
+            cfg[QStringLiteral("dns")] = QJsonObject{
+                {QStringLiteral("mode"), QStringLiteral("Proxy")},
+                {QStringLiteral("proxyId"), ProxiFyreRuleId()},
+                {QStringLiteral("serverOverride"), DnsProxyServerOverride()},
+            };
+        }
+        return cfg;
+    }
+
+    // ---- Windows Packet Filter (NDISRD) driver version ----
+
+    struct DriverVersion {
+        int part[4] = {0, 0, 0, 0};
+        bool valid = false;
+        QString toString() const {
+            return QStringLiteral("%1.%2.%3.%4")
+                .arg(part[0]).arg(part[1]).arg(part[2]).arg(part[3]);
+        }
+    };
+
+    // Parse "3.6.2.1" (also comma form "3, 6, 2, 1" as some
+    // version resources spell it). Missing trailing parts are 0;
+    // anything that is not 1-4 leading numbers is invalid.
+    inline DriverVersion ParseDriverVersion(const QString &text) {
+        DriverVersion v;
+        auto t = text.trimmed();
+        t.replace(',', '.');
+        t.replace(' ', QString());
+        if (t.isEmpty()) return v;
+        const auto pieces = t.split('.');
+        if (pieces.size() > 4) return v;
+        for (int i = 0; i < pieces.size(); i++) {
+            bool ok = false;
+            const int n = pieces[i].toInt(&ok);
+            if (!ok || n < 0 || n > 65535) return DriverVersion();
+            v.part[i] = n;
+        }
+        v.valid = true;
+        return v;
+    }
+
+    // From VS_FIXEDFILEINFO dwFileVersionMS/LS.
+    inline DriverVersion DriverVersionFromFileVersion(quint32 ms, quint32 ls) {
+        DriverVersion v;
+        v.part[0] = int(ms >> 16);
+        v.part[1] = int(ms & 0xFFFF);
+        v.part[2] = int(ls >> 16);
+        v.part[3] = int(ls & 0xFFFF);
+        v.valid = true;
+        return v;
+    }
+
+    inline int CompareDriverVersion(const DriverVersion &a, const DriverVersion &b) {
+        for (int i = 0; i < 4; i++) {
+            if (a.part[i] != b.part[i]) return a.part[i] < b.part[i] ? -1 : 1;
+        }
+        return 0;
+    }
+
+    // Range the official ProxiFyre installer accepts: the driver
+    // must be at least 3.6.1.0 and below 4.0.0.0.
+    inline bool IsDriverVersionCompatible(const DriverVersion &v) {
+        if (!v.valid) return false;
+        return CompareDriverVersion(v, ParseDriverVersion(QStringLiteral("3.6.1.0"))) >= 0 &&
+               CompareDriverVersion(v, ParseDriverVersion(QStringLiteral("4.0.0.0"))) < 0;
+    }
+
+    // .NET Framework 4.7.2+ <=> Release >= 461808 in
+    // HKLM\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full.
+    inline bool IsNetFramework472OrLater(int release) { return release >= 461808; }
+
+    // mod16: the engine payload is embedded in nekoray.exe as
+    // base64 Qt resources (res/proxifyre.qrc), so the release ZIP
+    // needs no proxifyre/ folder and an incomplete install
+    // self-heals. Official ProxiFyre v2.12.0 x64 files, unmodified
+    // (AGPL-3.0; LICENSE + NOTICE are part of the payload and of
+    // the repo root). Pinned SHA-256 of the embedded bytes:
+    inline QString EmbeddedProxiFyreSha256(const QString &name) {
+        if (name == QStringLiteral("ProxiFyre.exe"))
+            return QStringLiteral("148f51c28569ac0987c1102209883d7b988b14a4d28a1d327a1091c333a3814e");
+        if (name == QStringLiteral("socksify.dll"))
+            return QStringLiteral("e0d0ecc7a23a05aba1b66717776ec34e69bb0edbe7170433a943a979d688c5a4");
+        if (name == QStringLiteral("ProxiFyre.Configuration.dll"))
+            return QStringLiteral("d735e229b5296f0f48457b44d7affa1dc300d6f9e12f8d4a021202da78548586");
+        if (name == QStringLiteral("Newtonsoft.Json.dll"))
+            return QStringLiteral("e1e27af7b07eeedf5ce71a9255f0422816a6fc5849a483c6714e1b472044fa9d");
+        if (name == QStringLiteral("NLog.dll"))
+            return QStringLiteral("4b1d3cf9f1f3c4a6ead141243069162172e9ef48ba1a9bf4f7ccd618b8194b5c");
+        if (name == QStringLiteral("Topshelf.dll"))
+            return QStringLiteral("bd70a5832124e36840452ff46e442efa0a09a4ceba842aea72c79b2d322d7fe8");
+        if (name == QStringLiteral("ProxiFyre.exe.config"))
+            return QStringLiteral("feb7b159597d51a915d659a56599aa74d8b2104056b9e77f7fd9e1992600eeb4");
+        if (name == QStringLiteral("NLog.config"))
+            return QStringLiteral("59bab15613e5f02c878c6bd2360f3169d324e888de0dc4645f7c5960012e0da0");
+        if (name == QStringLiteral("app-config.sample.json"))
+            return QStringLiteral("2374fce043dab17e6cd813f83653c4363f22c50e2b6054893361af59953b8ad8");
+        if (name == QStringLiteral("LICENSE-ProxiFyre-AGPL-3.0.txt"))
+            return QStringLiteral("8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef");
+        if (name == QStringLiteral("NOTICE-ProxiFyre.txt"))
+            return QStringLiteral("5104d122d71ef8ab90c0abe90ab28fbe4da67557457746a5147ffc781999df4e");
+        return QString();
+    }
+    inline QStringList EmbeddedProxiFyreFiles() {
+        return {QStringLiteral("ProxiFyre.exe"), QStringLiteral("socksify.dll"), QStringLiteral("ProxiFyre.Configuration.dll"), QStringLiteral("Newtonsoft.Json.dll"), QStringLiteral("NLog.dll"), QStringLiteral("Topshelf.dll"), QStringLiteral("ProxiFyre.exe.config"), QStringLiteral("NLog.config"), QStringLiteral("app-config.sample.json"), QStringLiteral("LICENSE-ProxiFyre-AGPL-3.0.txt"), QStringLiteral("NOTICE-ProxiFyre.txt")};
+    }
+
+    // Extract the embedded payload into <appDir>/proxifyre/ (the
+    // folder the engine runs from, beside nekoray.exe). Files
+    // already present with the pinned hash are left untouched;
+    // missing or stale files are replaced. Each extraction is
+    // hash-verified before writing and written via a temp file +
+    // rename, so a half-written engine is never started. Other
+    // files in proxifyre/ (app-config.json, logs/, a hand-kept
+    // driver/ folder from the variant build) are never touched.
+    // Returns extracted names; on failure sets *errorOut (if
+    // given) and returns what was extracted so far.
+    inline QStringList EnsureProxiFyreFiles(const QString &appDir,
+                                            QString *errorOut = nullptr) {
         QStringList extracted;
-#ifdef NKR_NO_EMBEDDED_ENGINE
-        // Standalone-engine build: files must already sit beside
-        // nekoray.exe; MissingAppModeFiles reports any absent.
-        if (errorOut && !MissingAppModeFiles(dir).isEmpty())
-            *errorOut = QStringLiteral("standalone build: appcore.exe + WinDivert.dll + "
-                                       "WinDivert64.sys must sit next to nekoray.exe");
-        return extracted;
-#endif
-        for (const auto &name: EmbeddedAppModeFiles()) {
+        const QString dir = appDir + "/" + ProxiFyreDirName();
+        if (!QDir().mkpath(dir)) {
+            if (errorOut)
+                *errorOut = QStringLiteral("cannot create %1 (folder not writable? "
+                                           "run Nekoray as administrator, or move it "
+                                           "out of Program Files)").arg(dir);
+            return extracted;
+        }
+        for (const auto &name: EmbeddedProxiFyreFiles()) {
             const QString target = dir + "/" + name;
             if (QFile::exists(target)) {
-                // Keep only the pinned build: a stale engine from an
-                // older mod (e.g. mod11 appcore) must be replaced.
                 QFile cur(target);
                 if (cur.open(QIODevice::ReadOnly) &&
                     QString::fromLatin1(QCryptographicHash::hash(cur.readAll(), QCryptographicHash::Sha256).toHex()) ==
-                        EmbeddedAppModeSha256(name))
+                        EmbeddedProxiFyreSha256(name))
                     continue;
             }
-            QFile res(QStringLiteral(":/appmode/") + name + QStringLiteral(".b64"));
+            QFile res(QStringLiteral(":/proxifyre/") + name + QStringLiteral(".b64"));
             if (!res.open(QIODevice::ReadOnly)) {
                 if (errorOut) *errorOut = QStringLiteral("embedded resource missing: ") + name;
                 return extracted;
@@ -257,7 +543,7 @@ namespace NekoRay::appmode {
             const QByteArray data = QByteArray::fromBase64(res.readAll());
             const QString sha = QString::fromLatin1(
                 QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex());
-            if (sha != EmbeddedAppModeSha256(name)) {
+            if (sha != EmbeddedProxiFyreSha256(name)) {
                 if (errorOut) *errorOut = QStringLiteral("embedded %1 failed SHA-256 verification").arg(name);
                 return extracted;
             }
@@ -274,7 +560,7 @@ namespace NekoRay::appmode {
                 return extracted;
             }
             out.close();
-            QFile::remove(target); // stale copy; fails if appcore running
+            QFile::remove(target); // stale copy; fails if engine running
             if (!QFile::rename(tmp, target)) {
                 QFile::remove(tmp);
                 if (errorOut)
@@ -295,7 +581,7 @@ namespace NekoRay::appmode {
     }
 
     // mod15: log-line batcher for the App Mode processes (private
-    // core, appcore, external cores). Their output used to go
+    // core, engine, external cores). Their output used to go
     // line-by-line into the GUI log document from readyRead
     // handlers, which saturated the UI thread under traffic (every
     // relayed connection logs). The session worker now feeds raw

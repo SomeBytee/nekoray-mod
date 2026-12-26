@@ -170,12 +170,15 @@ namespace NekoRay::appupdate {
         return "\"" + p + "\"";
     }
 
-    // mod11: bundle completeness gate. A release ZIP missing any of
-    // these (e.g. built by an outdated workflow) must never replace
-    // a working install. MissingBundleFiles lists ALL absent files.
+    // mod11/mod16: bundle completeness gate. A release ZIP missing
+    // any of these (e.g. built by an outdated workflow) must never
+    // replace a working install. Since mod16 the Split connection
+    // engine (ProxiFyre) is embedded in nekoray.exe, so the exe is
+    // the only essential bundle file; pre-mod16 ZIPs carrying
+    // appcore/WinDivert files still install (extra files copied,
+    // ignored). MissingBundleFiles lists ALL absent files.
     inline QStringList RequiredBundleFiles() {
-        return {QStringLiteral("nekoray.exe"), QStringLiteral("appcore.exe"),
-                QStringLiteral("WinDivert.dll"), QStringLiteral("WinDivert64.sys")};
+        return {QStringLiteral("nekoray.exe")};
     }
     inline QStringList MissingBundleFiles(const QString &dir) {
         QStringList missing;
@@ -301,16 +304,12 @@ namespace NekoRay::appupdate {
         return QString();
     }
 
-    // Bundle files whose absence must abort an install. The App
-    // Mode engine files are NOT essential in the ZIP since mod11:
-    // they are embedded in nekoray.exe and extracted (self-heal)
-    // when Split connection starts / its panel opens.
+    // Bundle files whose absence must abort an install. The Split
+    // connection engine is NOT essential in the ZIP: it is embedded
+    // in nekoray.exe and extracted (self-heal) when Split
+    // connection starts / its panel opens.
     inline QStringList EssentialMissingBundleFiles(const QString &dir) {
-        QStringList missing = MissingBundleFiles(dir);
-        missing.removeAll(QStringLiteral("appcore.exe"));
-        missing.removeAll(QStringLiteral("WinDivert.dll"));
-        missing.removeAll(QStringLiteral("WinDivert64.sys"));
-        return missing;
+        return MissingBundleFiles(dir);
     }
 
     // Best-effort version of a staged bundle: a README-<version>.md

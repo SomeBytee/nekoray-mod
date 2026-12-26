@@ -1,5 +1,7 @@
 set(PLATFORM_SOURCES 3rdparty/WinCommander.cpp sys/windows/guihelper.cpp sys/windows/MiniDump.cpp)
-set(PLATFORM_LIBRARIES wininet wsock32 ws2_32 user32 rasapi32 iphlpapi)
+# wintrust: WinVerifyTrust Authenticode check of the downloaded
+# Windows Packet Filter driver MSI (main/ProxiFyreWin.hpp).
+set(PLATFORM_LIBRARIES wininet wsock32 ws2_32 user32 rasapi32 iphlpapi version advapi32 shell32 wintrust)
 
 include(cmake/windows/generate_product_version.cmake)
 generate_product_version(

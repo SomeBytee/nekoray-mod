@@ -891,3 +891,32 @@ Recv/Send signatures — no other defects found.
 - test/mod15_harness.cpp 41/41 (log batcher, progress format/
   speed/ETA, ZIP validation/staged root/gate); regression
   mod14 5/5, mod8 40/40, earlier harnesses per mod14.
+
+## 22. mod16: Split connection on ProxiFyre (primary), conflict avoidance
+
+- Engine: official ProxiFyre v2.12.0 payload (AGPL-3.0) embedded
+  as base64 Qt resources res/proxifyre/*.b64 (5.7 MB), extracted
+  to proxifyre/ beside exe on first Split panel/Start, SHA-256
+  pinned per file, stale replaced, user app-config.json/logs
+  preserved. Driver (Windows Packet Filter) and VC redist are
+  NOT bundled: Install-driver button downloads official signed
+  installers (pinned size+SHA-256+Authenticode) into
+  config/proxifyre-driver/ cache, elevated install; uninstall
+  button removes driver + firewall rules.
+- WinDivert/appcore removed from main build/package (go/cmd/
+  appcore source kept for the separate WinDivert track repo).
+  Note: uneditable CI workflow still bundles legacy appcore/
+  WinDivert files into CI ZIP; GUI does not use them. Local ZIP
+  excludes them.
+- Async start/stop state machine from mod15 retained; engine =
+  elevated ProxiFyre console process, generated
+  proxifyre/app-config.json (child processes / DNS proxy / LAN
+  bypass options), readiness from engine log, fail-open teardown.
+- Conflict avoidance: Split Running sets runtime exclusion
+  snapshot; ConfigBuilder emits highest-precedence direct process
+  rules for enabled split entries in main V2Ray+sing-box configs
+  (private Split instance suppressed), main core restarted on
+  Split start/stop if running, restored on stop. Log:
+  "[Split] Split apps excluded from main connection".
+- Tests: proxifyre_harness 97/97, mod15_harness 41/41,
+  mod16 conflict harness (see test/), GUI cross-compile.

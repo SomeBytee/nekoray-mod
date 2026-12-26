@@ -7,22 +7,31 @@
 #include "main/AppRoutingEntries.hpp"
 #include "main/GuiUtils.hpp"
 #include "main/ProfileTools.hpp"
+#include "main/ProxiFyreWin.hpp"
 
+#include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QPointer>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QFileDialog>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QListWidget>
+#include <QMessageBox>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QShortcut>
 #include <QTextBrowser>
 #include <QStyle>
 #include <QTimer>
+#include <QUrl>
 #include <QVBoxLayout>
 
 
@@ -56,18 +65,38 @@ void ShowSplitConnectionHelp(QWidget *parent) {
             "<p><b>What happens</b></p>"
             "<ul>"
             "<li>Only the selected apps are fully tunneled through the chosen "
-            "config — TCP, UDP and DNS. Their DNS also goes through the "
-            "tunnel, so name lookups do not leak outside it.</li>"
+            "config — TCP and UDP, including programs they start if "
+            "<b>child processes</b> is ticked. With <b>Route DNS through "
+            "tunnel</b> on (default), DNS lookups also go through the "
+            "tunnel so they do not leak; Windows resolves names centrally, "
+            "so that one switch covers every app's DNS, not only the "
+            "selected ones.</li>"
             "<li>Everything else is unchanged: other apps keep following the "
             "main connection / System Proxy / VPN mode, exactly as before. "
             "No virtual adapter is created and no routes are changed.</li>"
-            "<li>Loopback and LAN destinations stay direct, even for the "
-            "selected apps.</li>"
+            "<li>Loopback stays direct. LAN destinations stay direct too "
+            "while <b>Keep LAN destinations direct</b> is ticked "
+            "(default).</li>"
             "<li>Connections an app already opened are not moved; only new "
             "connections are routed. Restart the app if it keeps using old "
             "connections.</li>"
-            "<li>Administrator approval (UAC) is needed when starting, to "
-            "load the capture driver.</li>"
+            "<li>The engine is ProxiFyre (Windows Packet Filter driver), "
+            "embedded in Nekoray and extracted to the <i>proxifyre</i> "
+            "folder beside it automatically. Install the driver once "
+            "with the <b>Install driver</b> button in the panel: the "
+            "official signed driver installer (~0.8 MB) is downloaded "
+            "once from GitHub (wiresock/ndisapi), verified, and cached "
+            "— it is not bundled in the ZIP. The Microsoft Visual C++ "
+            "runtime is likewise downloaded from Microsoft only if it "
+            "is missing. Installing also adds two inbound "
+            "Windows Firewall allow rules for the engine "
+            "(<i>Nekoray Split Connection (ProxiFyre TCP/UDP)</i>); "
+            "<b>Uninstall driver</b> removes the driver and those "
+            "rules. Administrator approval (UAC) is needed when "
+            "starting, and may be asked again when stopping.</li>"
+            "<li>Known limit: fragmented IPv6 UDP traffic is not "
+            "redirected by the driver and passes direct, outside the "
+            "tunnel. Ordinary IPv6 TCP/UDP is tunneled.</li>"
             "<li>Changing the apps or config while it runs applies on the "
             "next Start (Stop, then Start).</li>"
             "</ul>"
@@ -102,13 +131,14 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
     vbox->addLayout(headerRow);
     connect(helpBtn, &QPushButton::clicked, this, [this] { ShowSplitConnectionHelp(this); });
 
-    auto *hint = new QLabel(tr("Only the apps listed below are fully tunneled (TCP, UDP and DNS) "
-                               "through the selected config, like Netch Process Mode. Everything "
-                               "else keeps following the main connection / System Proxy / VPN mode. "
-                               "No virtual adapter is created and no routes are changed. "
-                               "Administrator approval is needed to load the capture driver. "
-                               "Connections an app already opened are not moved; new connections "
-                               "are routed. Loopback and LAN destinations stay direct."),
+    auto *hint = new QLabel(tr("Only the apps listed below are fully tunneled (TCP and UDP) "
+                               "through the selected config, like Netch Process Mode, using the "
+                               "ProxiFyre engine (Windows Packet Filter driver — install it once "
+                               "below). Everything else keeps following the main connection / "
+                               "System Proxy / VPN mode. No virtual adapter is created and no "
+                               "routes are changed. Administrator approval (UAC) is needed to "
+                               "start, and may be asked again to stop. Connections an app "
+                               "already opened are not moved; new connections are routed."),
                             this);
     hint->setWordWrap(true);
     vbox->addWidget(hint);
@@ -162,6 +192,52 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
     hintLabel = new QLabel(this);
     vbox->addWidget(hintLabel);
 
+    includeChildrenCheck = new QCheckBox(
+        tr("Also route child processes started by these apps"), this);
+    includeChildrenCheck->setChecked(NekoRay::dataStore->appmode_include_children);
+    includeChildrenCheck->setToolTip(
+        tr("Programs launched by a selected app (helpers, updaters, game "
+           "launchers' children) use the same config, even from other folders."));
+    vbox->addWidget(includeChildrenCheck);
+    dnsProxyCheck = new QCheckBox(
+        tr("Route DNS through tunnel (all apps' DNS, prevents leaks)"), this);
+    dnsProxyCheck->setChecked(NekoRay::dataStore->appmode_dns_proxy);
+    dnsProxyCheck->setToolTip(
+        tr("Windows resolves names centrally, so DNS cannot be split per "
+           "app: while Split connection runs, every app's DNS lookups use "
+           "the selected config. Turn off only if that breaks local name "
+           "resolution; selected apps' lookups may then leak outside."));
+    vbox->addWidget(dnsProxyCheck);
+    bypassLanCheck = new QCheckBox(
+        tr("Keep LAN destinations direct"), this);
+    bypassLanCheck->setChecked(NekoRay::dataStore->appmode_bypass_lan);
+    bypassLanCheck->setToolTip(
+        tr("Local network destinations stay direct even for selected apps."));
+    vbox->addWidget(bypassLanCheck);
+
+    auto *driverRow = new QHBoxLayout;
+    driverLabel = new QLabel(this);
+    driverLabel->setWordWrap(true);
+    driverRow->addWidget(driverLabel, 1);
+    installDriverBtn = new QPushButton(tr("Install driver"), this);
+    installDriverBtn->setToolTip(
+        tr("One-time: downloads the official signed Windows Packet "
+           "Filter driver installer (~0.8 MB) from GitHub "
+           "(wiresock/ndisapi), verifies its hash and signature, "
+           "installs it, adds inbound firewall rules for the engine, "
+           "and downloads + installs the official Microsoft Visual "
+           "C++ runtime (~25 MB) only if it is missing. Both "
+           "installers are cached, so this needs internet only the "
+           "first time. Administrator approval is asked."));
+    uninstallDriverBtn = new QPushButton(tr("Uninstall driver"), this);
+    uninstallDriverBtn->setToolTip(
+        tr("Removes the Windows Packet Filter driver (using the "
+           "cached official installer, downloaded again if needed) "
+           "and the inbound firewall rules Install driver added."));
+    driverRow->addWidget(installDriverBtn);
+    driverRow->addWidget(uninstallDriverBtn);
+    vbox->addLayout(driverRow);
+
     statusLabel = new QLabel(this);
     statusLabel->setWordWrap(true);
     vbox->addWidget(statusLabel);
@@ -176,6 +252,7 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
 
     fillProfiles();
     fillApps();
+    refreshDriverStatus();
     refreshStatus();
     refreshPingLabel();
 
@@ -254,6 +331,16 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
         refreshStatus();
     });
     connect(closeBtn, &QPushButton::clicked, this, &QDialog::accept);
+    for (auto *check: {includeChildrenCheck, dnsProxyCheck, bypassLanCheck}) {
+        connect(check, &QCheckBox::toggled, this, [this](bool) {
+            saveSettings();
+            refreshStatus();
+        });
+    }
+    connect(installDriverBtn, &QPushButton::clicked, this,
+            &DialogAppMode::onInstallDriverClicked);
+    connect(uninstallDriverBtn, &QPushButton::clicked, this,
+            &DialogAppMode::onUninstallDriverClicked);
 
     auto *timer = new QTimer(this);
     connect(timer, &QTimer::timeout, this, [this] { refreshStatus(); });
@@ -342,6 +429,12 @@ void DialogAppMode::saveSettings() {
                                             item->checkState() == Qt::Checked};
     }
     NekoRay::dataStore->appmode_apps = NekoRay::SerializeAppRoutingEntries(entries);
+    if (includeChildrenCheck != nullptr)
+        NekoRay::dataStore->appmode_include_children = includeChildrenCheck->isChecked();
+    if (dnsProxyCheck != nullptr)
+        NekoRay::dataStore->appmode_dns_proxy = dnsProxyCheck->isChecked();
+    if (bypassLanCheck != nullptr)
+        NekoRay::dataStore->appmode_bypass_lan = bypassLanCheck->isChecked();
     auto pid = profileCombo->currentData().toInt();
     if (profileCombo->count() > 0 && pid > 0) {
         NekoRay::dataStore->appmode_profile_id = pid;
@@ -352,6 +445,7 @@ void DialogAppMode::saveSettings() {
 }
 
 void DialogAppMode::refreshStatus() {
+    refreshDriverStatus();
     // mod15: reflect the authoritative MainWindow state machine.
     const auto state = mw->appModeState;
     startStopBtn->setText(state == MainWindow::AppModeState::Running ||
@@ -360,7 +454,7 @@ void DialogAppMode::refreshStatus() {
                           : state == MainWindow::AppModeState::Stopping
                               ? tr("Stopping…")
                               : tr("Start Split connection"));
-    startStopBtn->setEnabled(state != MainWindow::AppModeState::Stopping);
+    startStopBtn->setEnabled(state != MainWindow::AppModeState::Stopping && !driverBusy());
     // HTTP ping is gated while starting/stopping (see
     // MainWindow::httpPingProfile); mirror that on the button.
     pingBtn->setEnabled(pingCancel != nullptr || // cancel stays clickable
@@ -426,4 +520,598 @@ void DialogAppMode::onPingClicked() {
         self->pingLabel->setText(ok ? tr("HTTP ping %1: %2 ms").arg(name).arg(ms)
                                     : tr("HTTP ping %1 failed: %2").arg(name, error));
     });
+}
+
+
+// ---- mod16: driver row ----
+
+void DialogAppMode::refreshDriverStatus() {
+    if (driverLabel == nullptr) return;
+    if (driverBusy()) return; // download/pollInstaller owns the label
+    using namespace NekoRay::appmode::win;
+    const auto driver = QueryDriverStatus();
+    QString text;
+    switch (driver.kind) {
+        case DriverStatus::Kind::Compatible:
+            text = tr("Windows Packet Filter driver: installed (%1)")
+                       .arg(driver.version.toString());
+            break;
+        case DriverStatus::Kind::Incompatible:
+            text = tr("Windows Packet Filter driver: incompatible (%1, need "
+                      "3.6.1.0 to 3.9.x) — press Install driver to repair")
+                       .arg(driver.version.valid ? driver.version.toString()
+                                                 : tr("partial install"));
+            break;
+        case DriverStatus::Kind::NotInstalled:
+            text = tr("Windows Packet Filter driver: not installed — press "
+                      "Install driver once (downloads the official signed "
+                      "installer, ~0.8 MB, from GitHub)");
+            break;
+    }
+    const bool vcMissing = !IsVcRuntimeInstalled();
+    if (vcMissing) {
+        text += tr(" Visual C++ runtime: missing — Install driver "
+                   "downloads it from Microsoft too.");
+    }
+    driverLabel->setText(text);
+    installDriverBtn->setText(tr("Install driver"));
+    installDriverBtn->setEnabled(driver.kind != DriverStatus::Kind::Compatible || vcMissing);
+    uninstallDriverBtn->setEnabled(driver.kind != DriverStatus::Kind::NotInstalled);
+    if (mw->appModeState != MainWindow::AppModeState::Stopped) {
+        // Never install/uninstall the driver under a running (or
+        // starting/stopping) engine.
+        installDriverBtn->setEnabled(false);
+        uninstallDriverBtn->setEnabled(false);
+    }
+}
+
+// Launch one elevated installer stage. Hashes and Authenticode
+// signatures of the downloaded installers are verified
+// before anything runs elevated; a mismatch aborts with nothing
+// launched. Stages 4/5 are the firewall-rule batch: one elevated
+// cmd.exe running netsh, so the whole flow asks UAC once per
+// stage, not once per rule. The batch is written fresh into the
+// cache dir right before launch and deleted when it finishes.
+bool DialogAppMode::launchInstallerStage(int stage, QString *errorOut) {
+    using namespace NekoRay::appmode::win;
+    const auto appDir = QApplication::applicationDirPath();
+    QString path, label;
+    QStringList args;
+    bool showWindow = true;
+    if (stage == 1) {
+        path = VcRedistPath(appDir);
+        label = tr("Visual C++ runtime");
+        args = QStringList{QStringLiteral("/install"), QStringLiteral("/quiet"),
+                QStringLiteral("/norestart")};
+    } else if (stage == 4 || stage == 5) {
+        const QString cacheDir = DriverMsiCacheDir(appDir);
+        QDir().mkpath(cacheDir);
+        const QString batPath = cacheDir + QStringLiteral("/firewall-rules.bat");
+        QFile bat(batPath);
+        const QByteArray script =
+            NekoRay::appmode::BuildFirewallBatchScript(
+                QDir::toNativeSeparators(ProxiFyreExePath(appDir)), stage == 4)
+                .toLocal8Bit();
+        if (!bat.open(QIODevice::WriteOnly | QIODevice::Truncate) ||
+            bat.write(script) != script.size()) {
+            *errorOut = tr("Cannot write firewall rule script: %1")
+                            .arg(QDir::toNativeSeparators(batPath));
+            return false;
+        }
+        bat.close();
+        path = System32Dir() + QStringLiteral("/cmd.exe");
+        label = stage == 4 ? tr("firewall rules for the engine")
+                           : tr("removal of the engine firewall rules");
+        args = QStringList{QStringLiteral("/c"),
+                           QDir::toNativeSeparators(batPath)};
+        showWindow = false;
+    } else {
+        label = tr("Windows Packet Filter driver");
+        args = QStringList{stage == 3 ? QStringLiteral("/x") : QStringLiteral("/i"),
+                QDir::toNativeSeparators(DriverMsiPath(appDir)),
+                QStringLiteral("/passive"), QStringLiteral("/norestart")};
+        path = System32Dir() + QStringLiteral("/msiexec.exe");
+    }
+    if (stage >= 1 && stage <= 3) {
+        const QString installerPath = stage == 1 ? VcRedistPath(appDir)
+                                                 : DriverMsiPath(appDir);
+        const QString expectedHash = stage == 1
+                                         ? NekoRay::appmode::VcRedistSha256()
+                                         : NekoRay::appmode::DriverMsiSha256();
+        if (!QFile::exists(installerPath)) {
+            *errorOut = tr("%1 installer is missing: %2")
+                            .arg(label, QDir::toNativeSeparators(installerPath));
+            return false;
+        }
+        if (Sha256OfFile(installerPath) != expectedHash) {
+            // A cached installer that no longer verifies is
+            // deleted so the next attempt re-downloads it.
+            QFile::remove(installerPath);
+            *errorOut = tr("%1 installer failed SHA-256 verification and was "
+                           "NOT run: %2")
+                            .arg(label, QDir::toNativeSeparators(installerPath));
+            return false;
+        }
+        {
+            QString sigError;
+            if (!VerifyAuthenticodeSignature(installerPath, &sigError)) {
+                QFile::remove(installerPath);
+                *errorOut = tr("%1 installer failed signature verification "
+                               "and was NOT run (%2). The cached copy was "
+                               "deleted; press the button again to "
+                               "re-download it.")
+                                .arg(label, sigError);
+                return false;
+            }
+        }
+    }
+    ElevatedProcess proc;
+    QString launchError;
+#ifdef Q_OS_WIN
+    const int showCmd = showWindow ? SW_SHOWNORMAL : SW_HIDE;
+#else
+    const int showCmd = showWindow ? 1 : 0;
+#endif
+    if (!LaunchElevated(path, args, appDir, showCmd, &proc, &launchError)) {
+        if (stage == 4 || stage == 5)
+            QFile::remove(DriverMsiCacheDir(appDir) +
+                          QStringLiteral("/firewall-rules.bat"));
+        *errorOut = launchError;
+        return false;
+    }
+    installHandle = proc.handle;
+    installPid = proc.pid;
+    installStage = stage;
+    driverLabel->setText(stage == 3
+                             ? tr("Uninstalling %1… (administrator approval "
+                                  "may be asked; this can take a minute)")
+                                   .arg(label)
+                             : tr("Installing %1… (administrator approval "
+                                  "may be asked; this can take a minute)")
+                                   .arg(label));
+    installDriverBtn->setEnabled(false);
+    uninstallDriverBtn->setEnabled(false);
+    if (installTimer == nullptr) {
+        installTimer = new QTimer(this);
+        connect(installTimer, &QTimer::timeout, this, &DialogAppMode::pollInstaller);
+    }
+    installTimer->start(300);
+    return true;
+}
+
+void DialogAppMode::pollInstaller() {
+    using namespace NekoRay::appmode::win;
+    ElevatedProcess proc;
+    proc.handle = installHandle;
+    proc.pid = installPid;
+    if (ElevatedProcessAlive(proc)) return;
+    const int code = ElevatedProcessExitCode(proc);
+    CloseElevatedProcess(&proc);
+    installHandle = nullptr;
+    installPid = 0;
+    if (installTimer != nullptr) installTimer->stop();
+    const int stage = installStage;
+    installStage = 0;
+    if (stage == 4 || stage == 5)
+        QFile::remove(DriverMsiCacheDir(QApplication::applicationDirPath()) +
+                      QStringLiteral("/firewall-rules.bat"));
+
+    // Installer exit codes: 0 = ok, 3010 = ok but reboot pending,
+    // 1638 = VC runtime already installed (newer), 1602 = user
+    // cancelled in MSI UI. Firewall batch: 0 = ok, 1/2 = TCP/UDP
+    // netsh add failed.
+    const bool ok = code == 0 || code == 3010 || (stage == 1 && code == 1638);
+    if (!ok && stage != 4 && stage != 5) {
+        refreshDriverStatus();
+        QMessageBox::warning(
+            this, tr("Split connection"),
+            code == 1602 ? tr("Installation was cancelled.")
+                         : tr("Installer exited with code %1. Nothing was "
+                              "changed by Nekoray; see the driver status "
+                              "above and try again.")
+                               .arg(code));
+        return;
+    }
+    QString error;
+    if (stage == 1) {
+        if (vcOnlyInstall) {
+            vcOnlyInstall = false;
+            refreshDriverStatus();
+            QMessageBox::information(
+                this, tr("Split connection"),
+                tr("Visual C++ runtime installed. You can Start Split "
+                   "connection now."));
+            return;
+        }
+        // VC runtime done; continue with the driver MSI (already
+        // downloaded and verified before the VC stage started).
+        if (!launchInstallerStage(2, &error)) {
+            refreshDriverStatus();
+            QMessageBox::warning(this, tr("Split connection"), error);
+        }
+        return;
+    }
+    if (stage == 2) {
+        // Driver in; add the inbound firewall rules the ProxiFyre
+        // MSI would have created for its own install.
+        rebootPending = code == 3010;
+        if (!launchInstallerStage(4, &error)) {
+            refreshDriverStatus();
+            QMessageBox::warning(
+                this, tr("Split connection"),
+                tr("Driver installed, but the firewall rules could not "
+                   "be added (%1). Split connection may still work; "
+                   "if Windows Firewall blocks the engine, allow "
+                   "proxifyre\\ProxiFyre.exe inbound, or press Install "
+                   "driver again after uninstalling.")
+                    .arg(error));
+        }
+        return;
+    }
+    if (stage == 3) {
+        // Driver out; remove our firewall rules too.
+        rebootPending = code == 3010;
+        if (!launchInstallerStage(5, &error)) {
+            refreshDriverStatus();
+            QMessageBox::warning(
+                this, tr("Split connection"),
+                tr("Driver uninstalled, but its firewall rules could "
+                   "not be removed (%1). You can delete the "
+                   "\"Nekoray Split Connection (ProxiFyre TCP/UDP)\" "
+                   "rules in Windows Firewall settings.")
+                    .arg(error));
+        }
+        return;
+    }
+    // Stages 4/5: firewall batch finished. Failure here is a
+    // warning, not fatal — the driver install/uninstall itself
+    // already succeeded.
+    refreshDriverStatus();
+    if (!ok) {
+        QMessageBox::warning(
+            this, tr("Split connection"),
+            stage == 4
+                ? tr("Driver installed, but adding the %1 inbound "
+                     "firewall rule failed (netsh exit code %2). Split "
+                     "connection may still work; if Windows Firewall "
+                     "blocks the engine, allow proxifyre\\ProxiFyre.exe "
+                     "inbound TCP and UDP.")
+                      .arg(code == 1 ? QStringLiteral("TCP")
+                                     : QStringLiteral("UDP"))
+                      .arg(code)
+                : tr("Driver uninstalled, but removing its firewall "
+                     "rules failed (netsh exit code %1). You can delete "
+                     "the \"Nekoray Split Connection (ProxiFyre "
+                     "TCP/UDP)\" rules in Windows Firewall settings.")
+                      .arg(code));
+        return;
+    }
+    QMessageBox::information(
+        this, tr("Split connection"),
+        stage == 5 ? tr("Windows Packet Filter driver and its firewall "
+                        "rules were removed.")
+                   : rebootPending
+                         ? tr("Driver installed. Windows asked for a restart "
+                              "to finish; restart, then Start Split connection.")
+                         : tr("Driver installed. You can Start Split connection now."));
+}
+
+void DialogAppMode::onInstallDriverClicked() {
+    using namespace NekoRay::appmode::win;
+    if (downloadReply != nullptr) {
+        // The button doubles as Cancel while downloading.
+        downloadReply->setProperty("nekorayCancelled", true);
+        downloadReply->abort();
+        return;
+    }
+    if (installStage != 0) return;
+    if (!NekoRay::appmode::IsNetFramework472OrLater(NetFrameworkRelease())) {
+        QMessageBox::warning(
+            this, tr("Split connection"),
+            tr(".NET Framework 4.7.2 or newer is required by ProxiFyre and "
+               "was not found.\n\nInstall it from Microsoft (search "
+               "\"Download .NET Framework 4.8\"), then press Install driver "
+               "again. Windows 10 1803+ and Windows 11 already include it, "
+               "so this usually means a stripped-down Windows install."));
+        return;
+    }
+    QString error;
+    if (!ensureDriverMsiThen(2, &error)) {
+        QMessageBox::warning(this, tr("Split connection"), error);
+    }
+}
+
+void DialogAppMode::onUninstallDriverClicked() {
+    if (driverBusy()) return;
+    auto answer = QMessageBox::question(
+        this, tr("Split connection"),
+        tr("Uninstall the Windows Packet Filter driver?\n\nSplit connection "
+           "will stop working until it is installed again. Other programs "
+           "that use this driver (for example your own ProxiFyre or "
+           "WireSock) will also stop working. The inbound firewall rules "
+           "for the engine are removed too."));
+    if (answer != QMessageBox::Yes) return;
+    if (mw->appModeState != MainWindow::AppModeState::Stopped) {
+        QMessageBox::warning(this, tr("Split connection"),
+                             tr("Stop Split connection first, then uninstall "
+                                "the driver."));
+        return;
+    }
+    QString error;
+    if (!ensureDriverMsiThen(3, &error)) {
+        QMessageBox::warning(this, tr("Split connection"), error);
+    }
+}
+
+// The driver MSI is not bundled (no redistribution rights on the
+// free driver tier): reuse the verified cache under
+// config/proxifyre-driver/ when present, otherwise download the
+// official signed installer once, like ProxiFyre's online setup.
+bool DialogAppMode::ensureDriverMsiThen(int action, QString *errorOut) {
+    using namespace NekoRay::appmode::win;
+    const QString cachePath = DriverMsiPath(QApplication::applicationDirPath());
+    if (QFile::exists(cachePath)) {
+        if (Sha256OfFile(cachePath) == NekoRay::appmode::DriverMsiSha256()) {
+            proceedDriverAction(action);
+            return true;
+        }
+        QFile::remove(cachePath); // stale/corrupt cache: re-download
+    }
+    Q_UNUSED(errorOut);
+    pendingDriverAction = action;
+    // Async from here: startInstallerDownload reports its own
+    // immediate failures, onInstallerDownloadFinished the rest.
+    startInstallerDownload(2);
+    return true;
+}
+
+void DialogAppMode::proceedDriverAction(int action) {
+    using namespace NekoRay::appmode::win;
+    rebootPending = false;
+    vcOnlyInstall = action != 3 &&
+                    QueryDriverStatus().kind == DriverStatus::Kind::Compatible;
+    if (action != 3 && !IsVcRuntimeInstalled()) {
+        // VC runtime first (downloaded from Microsoft if the
+        // verified cache is absent), then pollInstaller continues
+        // with the driver MSI stage.
+        ensureVcRedistThenInstall();
+        return;
+    }
+    QString error;
+    if (!launchInstallerStage(action == 3 ? 3 : 2, &error)) {
+        refreshDriverStatus();
+        QMessageBox::warning(this, tr("Split connection"), error);
+    }
+}
+
+// The VC++ redistributable is not bundled either (mod16): reuse
+// the verified cache under config/proxifyre-driver/ when present,
+// otherwise download the official Microsoft installer once.
+void DialogAppMode::ensureVcRedistThenInstall() {
+    using namespace NekoRay::appmode::win;
+    const QString cachePath = VcRedistPath(QApplication::applicationDirPath());
+    if (QFile::exists(cachePath)) {
+        if (QFileInfo(cachePath).size() == NekoRay::appmode::VcRedistSizeBytes() &&
+            Sha256OfFile(cachePath) == NekoRay::appmode::VcRedistSha256()) {
+            QString error;
+            if (!launchInstallerStage(1, &error)) {
+                refreshDriverStatus();
+                QMessageBox::warning(this, tr("Split connection"), error);
+            }
+            return;
+        }
+        QFile::remove(cachePath); // stale/corrupt cache: re-download
+    }
+    startInstallerDownload(1);
+}
+
+// Download one installer (kind 1 = VC++ redistributable from
+// Microsoft, kind 2 = Windows Packet Filter driver MSI from
+// GitHub) to a .part file in the cache dir. Verification and the
+// follow-up action happen in onInstallerDownloadFinished.
+void DialogAppMode::startInstallerDownload(int kind) {
+    using namespace NekoRay::appmode::win;
+    downloadKind = kind;
+    const QString cacheDir = DriverMsiCacheDir(QApplication::applicationDirPath());
+    const QString cachePath = kind == 1
+                                  ? VcRedistPath(QApplication::applicationDirPath())
+                                  : DriverMsiPath(QApplication::applicationDirPath());
+    const QString url = kind == 1 ? NekoRay::appmode::VcRedistDownloadUrl()
+                                  : NekoRay::appmode::DriverMsiDownloadUrl();
+    const QString what = kind == 1
+                             ? tr("Microsoft Visual C++ runtime installer")
+                             : tr("official signed Windows Packet Filter "
+                                  "driver installer");
+    const QString from = kind == 1 ? tr("Microsoft") : tr("GitHub");
+    if (!QDir().mkpath(cacheDir)) {
+        pendingDriverAction = 0;
+        downloadKind = 0;
+        QMessageBox::warning(
+            this, tr("Split connection"),
+            tr("Cannot create the installer cache folder: %1")
+                .arg(QDir::toNativeSeparators(cacheDir)));
+        return;
+    }
+    const QString partPath = cachePath + QStringLiteral(".part");
+    QFile::remove(partPath);
+    downloadPartFile = new QFile(partPath, this);
+    if (!downloadPartFile->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        delete downloadPartFile;
+        downloadPartFile = nullptr;
+        pendingDriverAction = 0;
+        downloadKind = 0;
+        QMessageBox::warning(
+            this, tr("Split connection"),
+            tr("Cannot write the installer download to: %1")
+                .arg(QDir::toNativeSeparators(partPath)));
+        return;
+    }
+    if (downloadNam == nullptr) downloadNam = new QNetworkAccessManager(this);
+    QNetworkRequest request{QUrl(url)};
+#if QT_VERSION >= QT_VERSION_CHECK(5, 9, 0)
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                         QNetworkRequest::NoLessSafeRedirectPolicy);
+#else
+    request.setAttribute(QNetworkRequest::FollowRedirectsAttribute, true);
+#endif
+    request.setHeader(QNetworkRequest::UserAgentHeader,
+                      QStringLiteral("Nekoray Split connection driver setup"));
+    downloadReply = downloadNam->get(request);
+    auto *reply = downloadReply;
+    connect(reply, &QNetworkReply::readyRead, this, [this, reply] {
+        if (downloadPartFile != nullptr) downloadPartFile->write(reply->readAll());
+    });
+    connect(reply, &QNetworkReply::downloadProgress, this,
+            [this, kind, what, from](qint64 received, qint64 total) {
+                const qint64 expected = total > 0
+                                            ? total
+                                            : (kind == 1
+                                                   ? NekoRay::appmode::VcRedistSizeBytes()
+                                                   : NekoRay::appmode::DriverMsiSizeBytes());
+                const int percent = expected > 0
+                                        ? int(received * 100 / expected)
+                                        : 0;
+                driverLabel->setText(
+                    tr("Downloading the %1 from %2… %3 KB of "
+                       "~%4 KB (%5%)")
+                        .arg(what, from)
+                        .arg(received / 1024)
+                        .arg(expected / 1024)
+                        .arg(percent));
+            });
+    connect(reply, &QNetworkReply::finished, this,
+            &DialogAppMode::onInstallerDownloadFinished);
+    if (downloadTimeout == nullptr) {
+        downloadTimeout = new QTimer(this);
+        downloadTimeout->setSingleShot(true);
+        connect(downloadTimeout, &QTimer::timeout, this, [this] {
+            if (downloadReply != nullptr) {
+                downloadReply->setProperty("nekorayTimedOut", true);
+                downloadReply->abort();
+            }
+        });
+    }
+    // 0.8 MB driver / ~25 MB VC runtime; generous for slow links.
+    downloadTimeout->start(kind == 1 ? 600000 : 120000);
+    driverLabel->setText(tr("Downloading the %1 from %2…").arg(what, from));
+    installDriverBtn->setText(tr("Cancel download"));
+    installDriverBtn->setEnabled(true);
+    uninstallDriverBtn->setEnabled(false);
+}
+
+void DialogAppMode::onInstallerDownloadFinished() {
+    using namespace NekoRay::appmode::win;
+    if (downloadTimeout != nullptr) downloadTimeout->stop();
+    auto *reply = downloadReply;
+    downloadReply = nullptr;
+    const int action = pendingDriverAction;
+    pendingDriverAction = 0;
+    const int kind = downloadKind;
+    downloadKind = 0;
+    const QString what = kind == 1
+                             ? tr("Microsoft Visual C++ runtime installer")
+                             : tr("official driver installer");
+    const bool cancelled = reply->property("nekorayCancelled").toBool();
+    const bool timedOut = reply->property("nekorayTimedOut").toBool();
+    const auto netError = reply->error();
+    const QString netErrorText = reply->errorString();
+    if (downloadPartFile != nullptr) {
+        if (netError == QNetworkReply::NoError)
+            downloadPartFile->write(reply->readAll());
+        downloadPartFile->close();
+    }
+    reply->deleteLater();
+    const QString cachePath = kind == 1
+                                  ? VcRedistPath(QApplication::applicationDirPath())
+                                  : DriverMsiPath(QApplication::applicationDirPath());
+    const QString partPath = cachePath + QStringLiteral(".part");
+    auto discardPart = [this, partPath] {
+        if (downloadPartFile != nullptr) {
+            downloadPartFile->deleteLater();
+            downloadPartFile = nullptr;
+        }
+        QFile::remove(partPath);
+    };
+    if (cancelled) {
+        discardPart();
+        refreshDriverStatus();
+        driverLabel->setText(tr("Installer download cancelled. "
+                                "Press Install driver to try again."));
+        return;
+    }
+    if (netError != QNetworkReply::NoError) {
+        discardPart();
+        refreshDriverStatus();
+        QMessageBox::warning(
+            this, tr("Split connection"),
+            timedOut ? tr("Downloading the %1 timed out. "
+                          "Check your internet connection and press "
+                          "Install driver again.")
+                           .arg(what)
+                     : tr("Could not download the %1 (%2).\n\nCheck your "
+                          "internet connection — if it is only "
+                          "reachable through your main connection, "
+                          "connect it first — then press Install "
+                          "driver again. Nothing was installed.")
+                           .arg(what, netErrorText));
+        return;
+    }
+    // Verify before the file becomes the cache: pinned size +
+    // SHA-256, then the Authenticode signature. Any mismatch
+    // deletes the download; no installer ever sees it.
+    const qint64 expectedSize = kind == 1
+                                    ? NekoRay::appmode::VcRedistSizeBytes()
+                                    : NekoRay::appmode::DriverMsiSizeBytes();
+    const QString expectedHash = kind == 1
+                                     ? NekoRay::appmode::VcRedistSha256()
+                                     : NekoRay::appmode::DriverMsiSha256();
+    const qint64 size = QFileInfo(partPath).size();
+    if (size != expectedSize || Sha256OfFile(partPath) != expectedHash) {
+        discardPart();
+        refreshDriverStatus();
+        QMessageBox::warning(
+            this, tr("Split connection"),
+            tr("The downloaded %1 failed SHA-256 "
+               "verification and was deleted; nothing was run. Press "
+               "Install driver to download it again.")
+                .arg(what));
+        return;
+    }
+    QString sigError;
+    if (!VerifyAuthenticodeSignature(partPath, &sigError)) {
+        discardPart();
+        refreshDriverStatus();
+        QMessageBox::warning(
+            this, tr("Split connection"),
+            tr("The downloaded %1 failed signature "
+               "verification (%2) and was deleted; nothing was run.")
+                .arg(what, sigError));
+        return;
+    }
+    if (downloadPartFile != nullptr) {
+        downloadPartFile->deleteLater();
+        downloadPartFile = nullptr;
+    }
+    QFile::remove(cachePath);
+    if (!QFile::rename(partPath, cachePath)) {
+        QFile::remove(partPath);
+        refreshDriverStatus();
+        QMessageBox::warning(
+            this, tr("Split connection"),
+            tr("Downloaded and verified the %1, but "
+               "could not save it to the cache: %2")
+                .arg(what, QDir::toNativeSeparators(cachePath)));
+        return;
+    }
+    if (kind == 1) {
+        // VC runtime installer ready; run it, pollInstaller then
+        // continues with the driver MSI stage.
+        QString error;
+        if (!launchInstallerStage(1, &error)) {
+            refreshDriverStatus();
+            QMessageBox::warning(this, tr("Split connection"), error);
+        }
+    } else if (action == 2 || action == 3) {
+        proceedDriverAction(action);
+    }
 }

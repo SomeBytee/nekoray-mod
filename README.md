@@ -1,4 +1,4 @@
-# Nekoray 2.28-mod15 — Windows x64 (portable)
+# Nekoray 2.28-mod16 — Windows x64 (portable)
 
 Our modded build of Nekoray 2.28, kept exactly as the original
 looks and works, with modern protocol support and UI/routing
@@ -6,12 +6,31 @@ improvements added on top. Existing profiles and saved settings
 are preserved. Unsigned exe; SmartScreen may warn.
 
 **Download:** see the [Releases](../../releases) page for the
-Windows ZIP (`nekoray-2.28-mod15-windows64.zip`, tag `2.28-mod15`).
+Windows ZIP (`nekoray-2.28-mod16-windows64.zip`, tag `2.28-mod16`).
 Extract fresh and copy your old `config` folder over. Verify the
 ZIP against the release's `SHA256SUMS.txt` (the CI-built ZIP hash
 is published there; it differs from any locally built copy).
 
-New in mod15:
+New in mod16:
+- Split connection engine switched to ProxiFyre (Windows Packet
+  Filter NDIS driver, transparent TCP+UDP SOCKS5 per-app, no TUN,
+  no injection) — user-confirmed working incl. Discord voice.
+  WinDivert/appcore removed from this build (separate WinDivert
+  track continues in its own repo)
+- Panel options: also route child processes, route DNS through
+  tunnel, keep LAN direct; driver status + Install/Uninstall
+  driver buttons (official signed driver + VC runtime downloaded
+  on install, hash + Authenticode verified, never bundled)
+- ProxiFyre payload embedded in nekoray.exe (base64, SHA-256
+  verified extraction to proxifyre/ on first use) so every
+  build/ZIP is complete; AGPL-3.0 license + NOTICE included
+- Conflict avoidance: while Split is active, main System Proxy /
+  VPN routing automatically excludes enabled split apps/folders
+  (direct process rules, restored on stop, log line shown)
+- All mod15 features kept: async Split start, update dialog
+  MB/speed, Install update from ZIP
+
+New in mod15 — BUG (Split connection broken, do not download/test):
 - Split connection start no longer hangs the GUI or system:
   async start/stop state machine (no UI-thread waits, Stop
   during Starting cancels cleanly, panel/dot/status always
