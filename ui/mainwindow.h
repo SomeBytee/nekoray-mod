@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QMainWindow>
+#include <QMap>
 
 #include "main/NekoRay.hpp"
 
@@ -19,6 +20,7 @@
 #include <QToolButton>
 
 #include <atomic>
+#include <mutex>
 
 #include "GroupSort.hpp"
 
@@ -39,6 +41,34 @@ namespace Ui {
     class MainWindow;
 }
 QT_END_NAMESPACE
+
+// mod22 Split connection statistics (real numbers only; see
+// main/SplitStats.hpp for the model and attribution limits).
+// Totals are bytes since Split start; rates are bytes/sec over
+// the last ~1 s poll interval. entries is keyed by index in the
+// enabled-entries snapshot order (split-entry-<i> outbound).
+// unattributed* is traffic on the plain "proxy" outbound that
+// matched no entry process rule (incl. traffic chained from the
+// main core, whose owning process is the main core itself).
+// total* == sum(entries) + unattributed*. Reset on Split start,
+// frozen (running=false, rates 0, totals kept) on stop.
+struct SplitEntryStats {
+    quint64 up = 0;
+    quint64 down = 0;
+    double upRate = 0;
+    double downRate = 0;
+    QString entryText;
+};
+struct SplitStatsSnapshot {
+    bool running = false;
+    quint64 totalUp = 0;
+    quint64 totalDown = 0;
+    quint64 unattributedUp = 0;
+    quint64 unattributedDown = 0;
+    double upRate = 0;
+    double downRate = 0;
+    QMap<int, SplitEntryStats> entries;
+};
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -73,6 +103,13 @@ public:
     void RegisterHotkey(bool unregister);
 
     bool StopVPNProcess(bool unconditional = false);
+
+    // mod22: thread-safe copy of the latest Split statistics
+    // snapshot published by the session worker (~1 s polls
+    // while Running; frozen final totals after stop). Safe to
+    // call from any thread; the panel timer is the intended
+    // reader.
+    SplitStatsSnapshot splitStatsSnapshot() const;
 
 signals:
 
@@ -180,9 +217,47 @@ private:
     bool appModeStarting = false;
     int appModeProfileId = -1919;
     int appModeSocksPort = 0; // mod13: private instance SOCKS, while running
-    qint64 appModeDaemonPid = 0; // private core daemon pid, while starting/running
+                              // (mod22 no-refresh: the fixed port, always)
+    // Private core daemon pid, while starting/running (mod22
+    // no-refresh: while the permanent instance exists). Atomic:
+    // the session worker publishes it, StopVPNProcess reads it
+    // on the UI thread, and at startup it is set before the
+    // event loop runs.
+    std::atomic<qint64> appModeDaemonPid{0};
     QString appModeStatusText;
+    // mod22: key of the Split config last started/applied
+    // (profile id + serialized apps + options), so Start while
+    // Running in no-refresh mode is a no-op when nothing changed
+    // and only restarts the private part after a real edit.
+    QString appModeAppliedConfigKey;
+    // mod22 stats snapshot store: worker publishes (mutex),
+    // splitStatsSnapshot() copies out. No widget access.
+    mutable std::mutex splitStatsMutex;
+    SplitStatsSnapshot splitStatsStore;
+    void publishSplitStats(const SplitStatsSnapshot &snapshot);
     void openAppModeDialog();
+    // mod22 no-refresh startup: capture the persisted option
+    // into dataStore->split_no_refresh_effective, allocate the
+    // fixed private SOCKS port and arm the permanent chain.
+    // Called first in the constructor, before anything builds
+    // a main/sidecar config. startPermanentSplitPrivate() then
+    // starts the always-on private instance (direct config)
+    // after the main core/token exist and before the
+    // remembered profile/VPN restore, waiting bounded for it
+    // so the first main start already chains to a live port.
+    void captureSplitNoRefreshAtStartup();
+    void startPermanentSplitPrivate();
+    // mod22: apply a changed Split config (profile/apps/
+    // options, already saved to dataStore) while Split is
+    // Running, restarting only the private profile part (and
+    // the engine only if apps/options changed); the main core
+    // and sidecar are never touched. No-refresh mode only:
+    // returns false + *errorOut otherwise (default mode applies
+    // edits on next Start, as before). Async like startAppMode;
+    // also reached by calling startAppMode() while Running in
+    // no-refresh mode. Failure rolls back to the direct private
+    // config with Split stopped and the error in the status/log.
+    bool restartAppModeForConfigChange(QString *errorOut = nullptr);
     // Async: returns at once. false + *errorOut only for immediate
     // validation failures; later failures land in appModeStatusText
     // and the log when the worker reports them.

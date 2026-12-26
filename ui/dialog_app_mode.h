@@ -36,8 +36,10 @@ private:
     QListWidget *appList = nullptr;
     QPlainTextEdit *input = nullptr;
     QLabel *statusLabel = nullptr;
+    QLabel *statusDot = nullptr;    // mod22: ● next to top Start/Stop
+    QLabel *totalSpeedLabel = nullptr; // mod22: total Split speed/total
     QLabel *hintLabel = nullptr;
-    QPushButton *startStopBtn = nullptr;
+    QPushButton *startStopBtn = nullptr; // mod22: at TOP of panel
     QPushButton *removeBtn = nullptr;
     QPushButton *pingBtn = nullptr; // mod13
     QLabel *pingLabel = nullptr;    // mod13
@@ -46,6 +48,9 @@ private:
     QCheckBox *includeChildrenCheck = nullptr;
     QCheckBox *dnsProxyCheck = nullptr;
     QCheckBox *bypassLanCheck = nullptr;
+    QCheckBox *noMainRefreshCheck = nullptr; // mod22
+    QLabel *noMainRefreshNote = nullptr;     // mod22: restart-needed note
+    QString lastAutoApplyKey; // mod22: last saved-settings key auto-applied while Running (no-refresh)
     QLabel *driverLabel = nullptr;
     QPushButton *downloadEngineBtn = nullptr; // mod17 payload
     QPushButton *installDriverBtn = nullptr;
@@ -78,6 +83,8 @@ private:
     void refreshAppItem(class QListWidgetItem *item); // mod19 mode label/tooltip
     void saveSettings();
     void refreshStatus();
+    void refreshStats(); // mod22: per-entry + total live speed (1 s timer)
+    void refreshNoMainRefreshNote(); // mod22
     void addEntries(const QStringList &texts);
     void refreshPingLabel(); // mod13: last known HTTP ping of selected config
     void onPingClicked();    // mod13: start, or cancel while running

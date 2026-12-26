@@ -4,6 +4,7 @@
 #include "fmt/Preset.hpp"
 #include "main/QJS.hpp"
 #include "main/SplitExclusion.hpp"
+#include "main/SplitStats.hpp"
 #include "main/VpnToggle.hpp"
 
 #include <QApplication>
@@ -105,14 +106,31 @@ namespace NekoRay {
     // valid port there is nothing to chain to, so no rules are
     // emitted at all (never fall back to direct: that was the
     // mod16/17 bug).
+    // mod22 no-refresh (split_no_refresh_effective, captured at
+    // startup): the chain is permanent instead. Every main/
+    // sidecar build carries it, from the CURRENT enabled
+    // appmode_apps entries to the fixed private port, Split on
+    // or off (off = private instance runs a direct config), so
+    // Split start/stop never reloads the main core/sidecar and
+    // a profile switch / VPN toggle picks up current entries.
+    // Default mode is exactly the mod18-21 behavior above.
     inline bool SplitExclusionApplies(const QSharedPointer<BuildConfigStatus> &status) {
-        return status->excludeSplit && !status->forTest && !status->forExport &&
-               dataStore->split_exclusion_active && IsValidPort(dataStore->split_socks_port);
+        return splitstats::SplitChainShouldEmit(
+            dataStore->split_no_refresh_effective, dataStore->split_exclusion_active,
+            dataStore->split_socks_port, status->excludeSplit, status->forTest,
+            status->forExport);
     }
 
     inline SplitEntrySets LoadSplitExclusionEntries() {
         QStringList warnings;
-        auto sets = SplitExclusionEntrySets(dataStore->split_exclusion_entries, &warnings);
+        // No-refresh: current enabled entries (edits apply on
+        // the next main/sidecar build: profile switch, VPN
+        // toggle). Default: the snapshot fixed at Split start.
+        const QString snapshot =
+            dataStore->split_no_refresh_effective
+                ? SplitExclusionSnapshot(ParseAppRoutingEntries(dataStore->appmode_apps))
+                : dataStore->split_exclusion_entries;
+        auto sets = SplitExclusionEntrySets(snapshot, &warnings);
         for (const auto &w: warnings) MW_show_log("[Split] " + w);
         return sets;
     }
@@ -1317,8 +1335,16 @@ namespace NekoRay {
         // override template lacks the placeholder. The sidecar is
         // restarted on Split start/stop to pick this up
         // (ui/app_mode.cpp reloadMainForSplitExclusion).
-        const bool splitChainSidecar = dataStore->split_exclusion_active &&
-                                       IsValidPort(dataStore->split_socks_port);
+        // mod22: same emission decision as the main builders
+        // (permanent in no-refresh mode, Running-only by
+        // default); LoadSplitExclusionEntries picks current
+        // entries vs the start snapshot accordingly. The
+        // sidecar is only restarted on Split start/stop in
+        // default mode; in no-refresh mode a VPN toggle rebuild
+        // is what picks up entry edits.
+        const bool splitChainSidecar = splitstats::SplitChainShouldEmit(
+            dataStore->split_no_refresh_effective, dataStore->split_exclusion_active,
+            dataStore->split_socks_port, true, false, false);
         if (splitChainSidecar) {
             QString exclusion_rules;
             for (const auto &rule: SplitExclusionRulesSingBox(LoadSplitExclusionEntries(),

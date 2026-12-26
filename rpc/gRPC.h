@@ -12,7 +12,15 @@ namespace QtGrpc {
 namespace NekoRay::rpc {
     class Client {
     public:
-        explicit Client(std::function<void(const QString &)> onError, const QString &target, const QString &token);
+        // gateOnMainCore (default, main daemon client): calls
+        // fail fast while the main core process is not running.
+        // The private Split instance client passes false: its
+        // daemon has its own lifecycle (mod22: it starts at
+        // program startup, before the main core's running flag
+        // is even delivered, and must answer QueryStats while
+        // no main profile is started).
+        explicit Client(std::function<void(const QString &)> onError, const QString &target, const QString &token,
+                        bool gateOnMainCore = true);
 
         ~Client(); // mod10: defined where channel type is complete
 

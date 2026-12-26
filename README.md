@@ -1,8 +1,8 @@
-# Nekoray 2.28-mod21 — Windows x64 (portable)
+# Nekoray 2.28-mod22 — Windows x64 (portable)
 
 > **⭐ PERFECT BUILD (2026-12-26): mod18 is marked the perfect
 > build for now** — Split connection (ProxiFyre) + System Proxy
-> conflict fixed and confirmed. mod19-mod21 build on it;
+> conflict fixed and confirmed. mod19-mod22 build on it;
 > mod18 remains the marked perfect build until a newer build
 > is confirmed on Windows.
 
@@ -12,10 +12,51 @@ improvements added on top. Existing profiles and saved settings
 are preserved. Unsigned exe; SmartScreen may warn.
 
 **Download:** see the [Releases](../../releases) page for the
-Windows ZIP (`nekoray-2.28-mod21-windows64.zip`, tag `2.28-mod21`).
+Windows ZIP (`nekoray-2.28-mod22-windows64.zip`, tag `2.28-mod22`).
 Extract fresh and copy your old `config` folder over. Verify the
 ZIP against the release's `SHA256SUMS.txt` (the CI-built ZIP hash
 is published there; it differs from any locally built copy).
+
+New in mod22:
+- **"Don't refresh main connection on Split start/stop"
+  option (default OFF; changing it requires restarting
+  Nekoray).** Normally starting/stopping Split reloads the
+  main connection, dropping existing main connections. With
+  this on, a permanent Split chain + private instance are set
+  up at program start (private instance runs a direct config
+  while Split is off, so chained apps go direct), and Split
+  start/stop — and editing apps/config/options while Split
+  runs, which now applies automatically — never reloads the
+  main connection or the VPN sidecar. Profile switches / VPN
+  toggles rebuild the chain from the then-current entries.
+  The checkbox is in the Split panel; the panel says when a
+  restart is needed to apply a change. Default off = exactly
+  the mod18–mod21 behavior.
+- **Split speeds, real numbers only.** Each enabled app/folder
+  row in the Split panel shows live ↓/↑ speed and Σ total
+  since Split start; the panel bottom shows the Split total
+  (↓/↑/Σ since start, kept as "last run" after Stop), and the
+  main window status bar gains a `Split: …↑ …↓` line while
+  Split runs. Counted by the private core itself (per-entry
+  duplicate outbounds + process rules, polled ~1/s), nothing
+  estimated. Honest limit: traffic the private core cannot
+  attribute to an entry — e.g. chained from the main core via
+  System Proxy / VPN TUN, where the owning process it sees is
+  the main core, plus DNS-hijack traffic — lands in an
+  "unattributed" bucket (shown next to the total when
+  nonzero). Per-entry numbers are a lower bound per entry;
+  the total (entries + unattributed) is the real Split total.
+- **Split panel layout:** Start/Stop button at the **top** of
+  the panel with a status dot (green running / red stopped)
+  and status text beside it, always reachable without
+  scrolling; the long explanation moved behind the **?** help
+  button (same help as the top bar). Panel fits without
+  scrolling on first open; a remembered size still wins.
+- All mod18 PERFECT BUILD features retained (Split + System
+  Proxy chain, normal exe, proxifyre/ folder + Download
+  engine, Install/Uninstall driver, release guard), plus
+  mod19 per-entry [TCP]/[UDP], mod20 Downgrade version and
+  mod21 VPN-toggle auto-restart.
 
 New in mod21:
 - **VPN Mode toggle while a profile is running just works.**

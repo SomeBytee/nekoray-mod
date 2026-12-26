@@ -27,6 +27,7 @@
 #include <QNetworkRequest>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QSettings>
 #include <QShortcut>
 #include <QTextBrowser>
 #include <QStyle>
@@ -46,6 +47,22 @@ void ShowSplitConnectionHelp(QWidget *parent) {
     auto *text = new QTextBrowser(&dialog);
     text->setOpenExternalLinks(false);
     text->setHtml(QObject::tr(
+            // mod22: this used to be the long paragraph at the top of
+            // the Split panel; it now lives only here, behind "?".
+            "<p>Only the apps listed in the panel go through the selected "
+            "config, per row: tick TCP and/or UDP for the protocols that "
+            "should use the config; unticked protocols are completely "
+            "direct on your own internet. Both ticked (default) = Full "
+            "tunnel like Netch. TCP only = Proxy-style like System Proxy / "
+            "Proxifier (Discord via config, voice direct). UDP only = "
+            "game/voice UDP via config, TCP direct. Neither = "
+            "direct/excluded. Engine: the ProxiFyre engine (Windows "
+            "Packet Filter driver — install it once in the panel). "
+            "Everything else keeps following the main connection / System "
+            "Proxy / VPN mode. No virtual adapter is created and no routes "
+            "are changed. Administrator approval (UAC) is needed to start, "
+            "and may be asked again to stop. Connections an app already "
+            "opened are not moved; new connections are routed.</p>"
             "<p><b>This section is different from everywhere else in Nekoray.</b> "
             "The main connection, System Proxy and VPN mode decide where "
             "<i>everything</i> goes. Split connection is separate from all of "
@@ -129,7 +146,9 @@ void ShowSplitConnectionHelp(QWidget *parent) {
             "redirected by the driver and passes direct, outside the "
             "tunnel. Ordinary IPv6 TCP/UDP is tunneled.</li>"
             "<li>Changing the apps or config while it runs applies on the "
-            "next Start (Stop, then Start).</li>"
+            "next Start (Stop, then Start) — except with <b>Don't refresh "
+            "main connection</b> on, where changes apply automatically "
+            "without touching the main connection.</li>"
             "</ul>"
             "<p>Example: keep your main connection on config A for everything, "
             "and put only Discord's folder here on config B — Discord uses B, "
@@ -145,6 +164,7 @@ void ShowSplitConnectionHelp(QWidget *parent) {
 DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent), mw(mw_) {
     setWindowTitle(tr("Split connection"));
     auto *vbox = new QVBoxLayout(this);
+    vbox->setSpacing(6); // mod22: fit without scrolling
 
     // mod13: header with "?" help (same dialog as the top bar).
     auto *headerRow = new QHBoxLayout;
@@ -154,7 +174,7 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
     header->setWordWrap(true);
     headerRow->addWidget(header, 1);
     auto *helpBtn = new QPushButton(QStringLiteral("?"), this);
-    helpBtn->setToolTip(tr("What is Split connection?"));
+    helpBtn->setToolTip(tr("How Split connection works — click for the full explanation"));
     helpBtn->setAccessibleName(tr("What is Split connection?"));
     helpBtn->setMaximumWidth(helpBtn->fontMetrics().horizontalAdvance(QStringLiteral("?")) + 36);
     helpBtn->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
@@ -162,27 +182,25 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
     vbox->addLayout(headerRow);
     connect(helpBtn, &QPushButton::clicked, this, [this] { ShowSplitConnectionHelp(this); });
 
-    auto *hint = new QLabel(tr("Only the apps listed below go through the selected config, "
-                               "per row: tick TCP and/or UDP for the protocols that should "
-                               "use the config; unticked protocols are completely direct "
-                               "on your own internet. Both ticked (default) = Full tunnel "
-                               "like Netch. TCP only = Proxy-style like System Proxy / "
-                               "Proxifier (Discord via config, voice direct). UDP only = "
-                               "game/voice UDP via config, TCP direct. Neither = "
-                               "direct/excluded. Engine: the "
-                               "ProxiFyre engine (Windows Packet Filter driver — install it once "
-                               "below). Everything else keeps following the main connection / "
-                               "System Proxy / VPN mode. No virtual adapter is created and no "
-                               "routes are changed. Administrator approval (UAC) is needed to "
-                               "start, and may be asked again to stop. Connections an app "
-                               "already opened are not moved; new connections are routed."),
-                            this);
-    hint->setWordWrap(true);
-    vbox->addWidget(hint);
+    // mod22: Start/Stop at the TOP, always reachable without
+    // scrolling; status dot + status text beside it. The long
+    // explanation that used to sit here is behind "?" above.
+    auto *topRow = new QHBoxLayout;
+    statusDot = new QLabel(QStringLiteral("\u25CF"), this);
+    statusDot->setToolTip(tr("Green: Split connection running. Red: stopped."));
+    topRow->addWidget(statusDot);
+    statusLabel = new QLabel(this);
+    statusLabel->setWordWrap(true);
+    topRow->addWidget(statusLabel, 1);
+    startStopBtn = new QPushButton(this);
+    startStopBtn->setMinimumWidth(190);
+    topRow->addWidget(startStopBtn);
+    vbox->addLayout(topRow);
 
-    vbox->addWidget(new QLabel(tr("Config (from your existing groups):"), this));
     auto *configRow = new QHBoxLayout;
+    configRow->addWidget(new QLabel(tr("Config:"), this));
     profileCombo = new QComboBox(this);
+    profileCombo->setToolTip(tr("Config from your existing groups"));
     profileCombo->setMinimumWidth(320);
     configRow->addWidget(profileCombo, 1);
     // mod13: check the selected config works before starting.
@@ -191,15 +209,16 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
                            "profile list). Does not disturb the main connection "
                            "or a running Split connection."));
     configRow->addWidget(pingBtn);
-    vbox->addLayout(configRow);
     pingLabel = new QLabel(this);
     pingLabel->setWordWrap(true);
-    vbox->addWidget(pingLabel);
+    configRow->addWidget(pingLabel, 1);
+    vbox->addLayout(configRow);
 
-    vbox->addWidget(new QLabel(tr("Apps to tunnel:"), this));
     // mod19: column header for the per-row checkboxes.
+    // mod22: right side captions the per-entry live-speed column.
+    auto *appHeaderRow = new QHBoxLayout;
     auto *appHeader = new QLabel(
-        tr("Enable      TCP      UDP      App / folder"),
+        tr("Apps to tunnel:   Enable      TCP      UDP      App / folder"),
         this);
     appHeader->setToolTip(
         tr("Each row: Enable, then TCP and UDP checkboxes. Ticked protocol "
@@ -207,10 +226,17 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
            "Both ticked = Full tunnel. TCP only = Proxy-style (Discord via "
            "config, voice direct). UDP only = game UDP via config, TCP "
            "direct. Neither = direct/excluded."));
-    vbox->addWidget(appHeader);
+    appHeaderRow->addWidget(appHeader, 1);
+    auto *statsHeader = new QLabel(tr("↓ speed      ↑ speed      total since start"), this);
+    statsHeader->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    statsHeader->setToolTip(tr("Live per-entry Split traffic (updated every second "
+                               "while the panel is open). Total is since Split start."));
+    appHeaderRow->addWidget(statsHeader);
+    vbox->addLayout(appHeaderRow);
     appList = new QListWidget(this);
     appList->setSelectionMode(QAbstractItemView::ExtendedSelection);
-    appList->setMinimumHeight(150);
+    appList->setMinimumHeight(90);
+    appList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     vbox->addWidget(appList, 1);
 
     auto *inputRow = new QHBoxLayout;
@@ -264,6 +290,27 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
     bypassLanCheck->setToolTip(
         tr("Local network destinations stay direct even for selected apps."));
     vbox->addWidget(bypassLanCheck);
+    // mod22: no-refresh option. Persisted immediately; the
+    // effective value is captured at program startup, so a change
+    // only applies after a restart (note label says so when the
+    // saved value differs from the effective one).
+    auto *noRefreshRow = new QHBoxLayout;
+    noMainRefreshCheck = new QCheckBox(
+        tr("Don't refresh main connection on Split start/stop "
+           "(requires program restart)"),
+        this);
+    noMainRefreshCheck->setChecked(NekoRay::dataStore->appmode_no_main_refresh);
+    noMainRefreshCheck->setToolTip(
+        tr("Normally starting/stopping Split reloads the main "
+           "connection (existing main connections drop). With this on, "
+           "Split start/stop never touches the main connection. The "
+           "setting is read once when Nekoray starts, so changing it "
+           "requires restarting the program."));
+    noRefreshRow->addWidget(noMainRefreshCheck);
+    noMainRefreshNote = new QLabel(this);
+    noMainRefreshNote->setWordWrap(true);
+    noRefreshRow->addWidget(noMainRefreshNote, 1);
+    vbox->addLayout(noRefreshRow);
 
     auto *driverRow = new QHBoxLayout;
     driverLabel = new QLabel(this);
@@ -298,17 +345,18 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
     driverRow->addWidget(uninstallDriverBtn);
     vbox->addLayout(driverRow);
 
-    statusLabel = new QLabel(this);
-    statusLabel->setWordWrap(true);
-    vbox->addWidget(statusLabel);
-
-    auto *startRow = new QHBoxLayout;
-    startStopBtn = new QPushButton(this);
-    startRow->addWidget(startStopBtn);
+    // mod22: bottom row is total Split speed + Close only; the
+    // single Start/Stop button lives at the top (no mirror, so
+    // there is never a question which one is authoritative).
+    auto *bottomRow = new QHBoxLayout;
+    totalSpeedLabel = new QLabel(this);
+    totalSpeedLabel->setToolTip(
+        tr("Total Split traffic since Split start, all entries plus "
+           "any traffic that could not be attributed to an entry."));
+    bottomRow->addWidget(totalSpeedLabel, 1);
     auto *closeBtn = new QPushButton(tr("Close"), this);
-    startRow->addWidget(closeBtn);
-    startRow->addStretch(1);
-    vbox->addLayout(startRow);
+    bottomRow->addWidget(closeBtn);
+    vbox->addLayout(bottomRow);
 
     fillProfiles();
     fillApps();
@@ -388,6 +436,13 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
             refreshStatus();
         });
     }
+    connect(noMainRefreshCheck, &QCheckBox::toggled, this, [this](bool checked) {
+        NekoRay::dataStore->appmode_no_main_refresh = checked;
+        NekoRay::dataStore->Save();
+        refreshNoMainRefreshNote();
+    });
+    refreshNoMainRefreshNote();
+    refreshStats();
     connect(downloadEngineBtn, &QPushButton::clicked, this,
             &DialogAppMode::onDownloadEngineClicked);
     connect(installDriverBtn, &QPushButton::clicked, this,
@@ -400,6 +455,14 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
     timer->start(1000);
 
     MakeDialogResizableScrollable(this, "app-mode");
+    // mod22: first open (no remembered size) gets a size the whole
+    // panel fits in without scrolling; a remembered size wins.
+    {
+        QSettings settings(QApplication::applicationDirPath() +
+                               "/config/dialog-sizes.ini",
+                           QSettings::IniFormat);
+        if (!settings.contains("app-mode")) resize(820, 710);
+    }
 }
 
 void DialogAppMode::fillProfiles() {
@@ -455,7 +518,7 @@ void DialogAppMode::refreshAppItem(QListWidgetItem *item) {
             ? tr("UDP only: UDP through the Split config, TCP completely "
                  "direct on your own internet.")
             : tr("Direct/excluded: neither protocol is captured.");
-    item->setToolTip(kindText + "\n" + modeText);
+    item->setToolTip(text + "\n" + kindText + "\n" + modeText);
     if (auto *row = appList->itemWidget(item)) {
         if (auto *label = row->findChild<QLabel *>(QStringLiteral("appNameLabel"))) {
             label->setText(text);
@@ -516,10 +579,22 @@ void DialogAppMode::fillApps() {
         auto *label = new QLabel(e.text, row);
         label->setObjectName(QStringLiteral("appNameLabel"));
         label->setTextInteractionFlags(Qt::NoTextInteraction);
+        // Long paths clip instead of pushing the stats column
+        // off-screen; full text is in the row tooltip.
+        label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        label->setMinimumWidth(0);
+        // mod22: per-entry live speed + total since Split start,
+        // right-aligned fixed-width column (refreshStats).
+        auto *statsLabel = new QLabel(QStringLiteral("↓ —   ↑ —   Σ —"), row);
+        statsLabel->setObjectName(QStringLiteral("statsLabel"));
+        statsLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        statsLabel->setMinimumWidth(250);
+        statsLabel->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
         rowLayout->addWidget(enableCheck);
         rowLayout->addWidget(tcpCheck);
         rowLayout->addWidget(udpCheck);
         rowLayout->addWidget(label, 1);
+        rowLayout->addWidget(statsLabel);
         item->setSizeHint(row->sizeHint());
         appList->setItemWidget(item, row);
         refreshAppItem(item);
@@ -545,7 +620,10 @@ void DialogAppMode::fillApps() {
                     ? tr("UDP only: UDP via Split config, TCP direct.")
                     : tr("Direct/excluded: neither protocol captured."));
             hintLabel->setText(hintLabel->text() +
-                               tr(" Applies on next Start if Split is running."));
+                               (NekoRay::dataStore->split_no_refresh_effective
+                                    ? tr(" Applies automatically if Split is running "
+                                         "(main connection is not reloaded).")
+                                    : tr(" Applies on next Start if Split is running.")));
             saveSettings();
             refreshStatus();
         };
@@ -592,6 +670,8 @@ void DialogAppMode::saveSettings() {
         NekoRay::dataStore->appmode_dns_proxy = dnsProxyCheck->isChecked();
     if (bypassLanCheck != nullptr)
         NekoRay::dataStore->appmode_bypass_lan = bypassLanCheck->isChecked();
+    if (noMainRefreshCheck != nullptr)
+        NekoRay::dataStore->appmode_no_main_refresh = noMainRefreshCheck->isChecked();
     auto pid = profileCombo->currentData().toInt();
     if (profileCombo->count() > 0 && pid > 0) {
         NekoRay::dataStore->appmode_profile_id = pid;
@@ -624,11 +704,109 @@ void DialogAppMode::refreshStatus() {
     if (status.isEmpty()) status = tr("Stopped.");
     status += " " + tr("%1 app entr%2 enabled.").arg(enabled).arg(enabled == 1 ? "y" : "ies");
     if (state == MainWindow::AppModeState::Running) {
-        status += " " + tr("Changes to apps/config apply on next Start (Stop, then Start).");
-    } else if (state == MainWindow::AppModeState::Starting) {
-        status += " " + tr("You can close this panel; Split connection keeps starting.");
+        if (NekoRay::dataStore->split_no_refresh_effective) {
+            status += " " + tr("Changes to apps/config apply automatically; "
+                               "the main connection is not reloaded.");
+            // mod22: the top button is Stop while Running, so apply
+            // saved edits here (1 s timer = debounce). Once per
+            // distinct settings key, so a validation failure does
+            // not spam the log every second; startAppMode() while
+            // Running no-ops when nothing actually changed and
+            // otherwise calls restartAppModeForConfigChange().
+            const QString key = QStringLiteral("%1|%2|%3%4%5")
+                                    .arg(NekoRay::dataStore->appmode_profile_id)
+                                    .arg(NekoRay::dataStore->appmode_apps)
+                                    .arg(NekoRay::dataStore->appmode_include_children ? 1 : 0)
+                                    .arg(NekoRay::dataStore->appmode_dns_proxy ? 1 : 0)
+                                    .arg(NekoRay::dataStore->appmode_bypass_lan ? 1 : 0);
+            if (key != lastAutoApplyKey) {
+                lastAutoApplyKey = key;
+                QString err;
+                mw->startAppMode(&err);
+            }
+        } else {
+            status += " " + tr("Changes to apps/config apply on next Start (Stop, then Start).");
+        }
+    } else {
+        lastAutoApplyKey.clear();
+        if (state == MainWindow::AppModeState::Starting) {
+            status += " " + tr("You can close this panel; Split connection keeps starting.");
+        }
     }
     statusLabel->setText(status);
+    // mod22: status dot beside the top Start/Stop button.
+    if (statusDot != nullptr) {
+        const char *color = state == MainWindow::AppModeState::Running    ? "#2e9e4f"
+                            : state == MainWindow::AppModeState::Stopped  ? "#c0392b"
+                                                                          : "#d9930d";
+        statusDot->setStyleSheet(QStringLiteral("color: %1; font-size: 16px;").arg(color));
+    }
+    refreshStats();
+}
+
+// mod22 formatting helpers (file-local).
+namespace {
+    QString SplitRateText(double bytesPerSec) {
+        return ReadableSize(static_cast<qint64>(bytesPerSec)) + QStringLiteral("/s");
+    }
+    QString SplitTotalText(quint64 bytes) {
+        const double mb = static_cast<double>(bytes) / (1024.0 * 1024.0);
+        if (mb >= 1024.0) return QStringLiteral("%1 GB").arg(mb / 1024.0, 0, 'f', 2);
+        return QStringLiteral("%1 MB").arg(mb, 0, 'f', 2);
+    }
+} // namespace
+
+void DialogAppMode::refreshNoMainRefreshNote() {
+    if (noMainRefreshNote == nullptr) return;
+    const bool saved = NekoRay::dataStore->appmode_no_main_refresh;
+    const bool effective = NekoRay::dataStore->split_no_refresh_effective;
+    noMainRefreshNote->setText(
+        saved == effective
+            ? QString()
+            : tr("Saved — restart Nekoray to apply (currently %1).")
+                  .arg(effective ? tr("on") : tr("off")));
+}
+
+// mod22: 1 s timer (refreshStatus) drives this while the panel is
+// open. Rows are matched to snapshot entries by entryText, per
+// spec; entries are keyed by enabled-entry index in the snapshot.
+void DialogAppMode::refreshStats() {
+    if (appList == nullptr || totalSpeedLabel == nullptr) return;
+    const auto snap = mw->splitStatsSnapshot();
+    QMap<QString, SplitEntryStats> byText;
+    for (const auto &e: snap.entries) byText.insert(e.entryText, e);
+    for (int i = 0; i < appList->count(); i++) {
+        auto *item = appList->item(i);
+        auto *row = appList->itemWidget(item);
+        if (row == nullptr) continue;
+        auto *stats = row->findChild<QLabel *>(QStringLiteral("statsLabel"));
+        if (stats == nullptr) continue;
+        const auto it = byText.constFind(item->data(Qt::UserRole).toString());
+        if (it == byText.constEnd()) {
+            stats->setText(QStringLiteral("↓ —   ↑ —   Σ —"));
+            stats->setEnabled(false);
+        } else {
+            stats->setEnabled(true);
+            stats->setText(QStringLiteral("↓ %1   ↑ %2   Σ %3")
+                               .arg(SplitRateText(it->downRate),
+                                    SplitRateText(it->upRate),
+                                    SplitTotalText(it->down + it->up)));
+        }
+    }
+    QString total = snap.running
+                        ? tr("Split total: ↓ %1   ↑ %2   Σ %3 since start")
+                              .arg(SplitRateText(snap.downRate),
+                                   SplitRateText(snap.upRate),
+                                   SplitTotalText(snap.totalDown + snap.totalUp))
+                        : (snap.totalDown + snap.totalUp > 0
+                               ? tr("Split total (last run): Σ %1")
+                                     .arg(SplitTotalText(snap.totalDown + snap.totalUp))
+                               : tr("Split total: —"));
+    if (snap.unattributedDown + snap.unattributedUp > 0) {
+        total += tr("   (unattributed Σ %1)")
+                     .arg(SplitTotalText(snap.unattributedDown + snap.unattributedUp));
+    }
+    totalSpeedLabel->setText(total);
 }
 
 void DialogAppMode::refreshPingLabel() {

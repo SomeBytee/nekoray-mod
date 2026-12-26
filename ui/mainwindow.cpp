@@ -63,6 +63,10 @@ void UI_InitMainWindow() {
 
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWindow) {
     mainwindow = this;
+    // mod22: capture the persisted no-refresh Split option once,
+    // at startup, before anything can build a main/sidecar
+    // config. Changing the option later requires a restart.
+    captureSplitNoRefreshAtStartup();
     MW_dialog_message = [=](const QString &a, const QString &b) {
         runOnUiThread([=] { dialog_message_impl(a, b); });
     };
@@ -81,6 +85,18 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWi
     // Setup misc UI
     themeManager->ApplyTheme(NekoRay::dataStore->theme);
     ui->setupUi(this);
+    // mod22: keep the Split line in label_speed live even when the
+    // main connection is stopped (TrafficLooper then never calls
+    // refresh_status). No-op while Split is off and no stale line
+    // is shown.
+    auto *splitSpeedTimer = new QTimer(this);
+    connect(splitSpeedTimer, &QTimer::timeout, this, [this] {
+        if (splitStatsSnapshot().running ||
+            ui->label_speed->text().contains(tr("Split:"))) {
+            refresh_status();
+        }
+    });
+    splitSpeedTimer->start(1000);
     connect(ui->menu_start, &QAction::triggered, this, [=]() { neko_start(); });
     connect(ui->menu_stop, &QAction::triggered, this, [=]() { neko_stop(); });
     connect(ui->tabWidget->tabBar(), &QTabBar::tabMoved, this, [=](int from, int to) {
@@ -566,6 +582,13 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWi
     core_process->Start();
 
     setup_grpc();
+
+    // mod22 no-refresh: allocate the fixed private port, arm
+    // the permanent chain and start the always-on private
+    // instance (direct config) BEFORE the remembered profile/
+    // VPN restore below, so the first main/sidecar build
+    // already chains to a live port. No-op in default mode.
+    startPermanentSplitPrivate();
 
     // mod5 crash recovery: a previous run left WinHTTP/loopback
     // applied but system proxy will not be restored this run.
@@ -1054,17 +1077,33 @@ void MainWindow::refreshUpdateSubButton() {
 }
 
 void MainWindow::refresh_status(const QString &traffic_update) {
+    // mod22: label_speed shows the cached Proxy/Direct text plus,
+    // while Split runs, a Split line computed fresh from the
+    // stats snapshot. The cache itself stays raw Proxy/Direct
+    // only, so the Split line never accumulates or goes stale.
+    auto compose_speed_label = [this] {
+        QString text = traffic_update_cache;
+        const auto snap = splitStatsSnapshot();
+        if (snap.running) {
+            const QString splitLine =
+                tr("Split: %1↑ %2↓")
+                    .arg(ReadableSize(static_cast<qint64>(snap.upRate)) + "/s",
+                         ReadableSize(static_cast<qint64>(snap.downRate)) + "/s");
+            text = text.isEmpty() ? splitLine : text + "\n" + splitLine;
+        }
+        ui->label_speed->setText(text);
+    };
     // From TrafficLooper
     if (!traffic_update.isEmpty()) {
         traffic_update_cache = traffic_update;
         if (traffic_update == "STOP") {
             traffic_update_cache = "";
         } else {
-            ui->label_speed->setText(traffic_update);
+            compose_speed_label();
             return;
         }
     }
-    ui->label_speed->setText(traffic_update_cache);
+    compose_speed_label();
 
     // From UI
     if (last_test_time.addSecs(2) < QTime::currentTime()) {
@@ -2472,9 +2511,12 @@ bool MainWindow::StopVPNProcess(bool unconditional) {
         QStringList taskkillArgs{"/IM", "nekobox_core.exe",
                                  "/FI", "PID ne " + Int2String(core_process->processId())};
         // Never kill the private Split instance daemon: in
-        // sing-box mode it is also nekobox_core.exe.
-        if (appModeDaemonPid > 0 && appModeDaemonPid != core_process->processId()) {
-            taskkillArgs << "/FI" << "PID ne " + Int2String(appModeDaemonPid);
+        // sing-box mode it is also nekobox_core.exe. (mod22
+        // no-refresh: the permanent instance counts too; its pid
+        // is published atomically by the worker.)
+        const qint64 splitDaemonPid = appModeDaemonPid.load();
+        if (splitDaemonPid > 0 && splitDaemonPid != core_process->processId()) {
+            taskkillArgs << "/FI" << "PID ne " + Int2String(splitDaemonPid);
         }
         auto ret = WinCommander::runProcessElevated("taskkill", taskkillArgs);
         ok = ret == 0;

@@ -1,0 +1,398 @@
+#pragma once
+
+// mod22: Split connection statistics + no-refresh option helpers.
+//
+// Pure logic only (no dataStore, no logging, no processes), so the
+// option capture, permanent-chain emission decision, per-entry
+// outbound/rule generation and stats aggregation are
+// harness-tested (test/mod22_harness.cpp). ui/app_mode.cpp owns
+// the worker that polls the private daemon; db/ConfigBuilder.cpp
+// wires the chain decision into both core builders and the
+// external VPN (TUN sidecar) config; main/AppMode.hpp wires the
+// per-entry outbounds/rules into the private instance config.
+//
+// Statistics model (real numbers only, nothing estimated):
+// the private profile config duplicates the "proxy" outbound once
+// per enabled Split entry, tagged split-entry-<i> (i = index in
+// the enabled-entries snapshot order), and process rules for that
+// entry (exe name / exact path / folder, restricted to the
+// entry's checked protocols) route to its duplicate before the
+// final proxy outbound. Traffic that matches no entry rule lands
+// on the plain "proxy" outbound: the unattributed bucket.
+// The worker polls the private daemon's gRPC QueryStats for
+// "proxy" + every split-entry-<i>, uplink and downlink, about
+// once a second. QueryStats is a DELTA since the previous query
+// for that tag/direction, verified in both cores:
+//   v2ray (go/cmd/nekoray_core/grpc_ray.go):
+//     counter.Set(0) returns the accumulated value and resets it.
+//   sing-box (sing-box-extra/boxapi): GetStats(name, reset=true)
+//     counter.Swap(0), same semantics. Counters exist only for
+//     the tags passed as stats_outbounds in the Start request.
+// So totals are the sum of polled deltas since Split start, and
+// rates are delta / measured poll interval. A failed query
+// returns 0 (rpc/gRPC.cpp) and simply contributes nothing; the
+// next successful query still returns everything accumulated in
+// the core meanwhile, so totals stay exact, only that interval's
+// rate is understated.
+//
+// Attribution limit (honest): a process rule can only match when
+// the private core can see the original app as the connection's
+// owning process. Traffic chained from the main core (System
+// Proxy / VPN TUN path) arrives from the main core process
+// itself, so it lands in the unattributed "proxy" bucket, as
+// does DNS-hijack traffic and anything else matching no entry.
+// Per-entry numbers are therefore a lower bound per entry; the
+// total (entries + unattributed) is the real Split total.
+
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QMap>
+#include <QString>
+#include <QStringList>
+
+#include "main/AppRoutingEntries.hpp"
+#include "main/SplitExclusion.hpp"
+
+namespace NekoRay::splitstats {
+
+    // ---- no-refresh option ----
+
+    // The persisted option is captured once at program/MainWindow
+    // startup into DataStore::split_no_refresh_effective.
+    // Changing the persisted value afterwards has no effect until
+    // the next start (the panel checkbox says "requires
+    // restart"). Split is Windows-only (ProxiFyre), so the
+    // permanent chain/private instance never activate elsewhere.
+    inline bool CaptureNoRefreshEffective(bool persisted, bool platformSupported) {
+        return persisted && platformSupported;
+    }
+
+    inline bool IsValidSplitPort(int port) { return port > 0 && port <= 65535; }
+
+    // Should this config build carry the Split chain rules +
+    // split-socks outbound?
+    //  - Default mode (noRefreshEffective=false): exactly the
+    //    mod18-21 behavior: only while Split is Running
+    //    (exclusionActive, snapshot entries, session port).
+    //  - No-refresh mode: permanent chain. Every main/sidecar
+    //    build carries the rules (from the CURRENT enabled
+    //    appmode_apps entries, fixed private port), whether
+    //    Split is on or off; while off, the private instance
+    //    runs a direct config, so chained traffic goes direct.
+    //    Split start/stop therefore never reloads the main core
+    //    or the sidecar; a profile switch / VPN toggle rebuild
+    //    picks up the then-current entries.
+    // Never into the private Split instance itself
+    // (excludeSplit=false), profile tests or exported configs,
+    // and never without a valid port to chain to.
+    inline bool SplitChainShouldEmit(bool noRefreshEffective, bool exclusionActive,
+                                     int splitSocksPort, bool excludeSplit,
+                                     bool forTest, bool forExport) {
+        if (!excludeSplit || forTest || forExport) return false;
+        if (!IsValidSplitPort(splitSocksPort)) return false;
+        return noRefreshEffective || exclusionActive;
+    }
+
+    // ---- per-entry tags / snapshot order ----
+
+    inline QString SplitEntryTag(int index) {
+        return QStringLiteral("split-entry-%1").arg(index);
+    }
+    inline QString SplitProxyTag() { return QStringLiteral("proxy"); }
+
+    // Enabled entries in stored order: index i in this list is
+    // the <i> in split-entry-<i> and the key in the stats
+    // snapshot's entries map. Disabled entries get no outbound,
+    // no rules and no stats row.
+    inline QList<AppRoutingEntry> SplitEnabledEntries(const QList<AppRoutingEntry> &apps) {
+        QList<AppRoutingEntry> enabled;
+        for (const auto &e: apps) {
+            if (e.enabled) enabled << e;
+        }
+        return enabled;
+    }
+
+    // Tags to pass as stats_outbounds when starting the private
+    // profile instance (sing-box only counts listed outbounds;
+    // v2ray counts via policy, the list is harmless there).
+    inline QStringList SplitStatsTags(const QList<AppRoutingEntry> &apps) {
+        QStringList tags{SplitProxyTag()};
+        const auto enabled = SplitEnabledEntries(apps);
+        for (int i = 0; i < enabled.size(); i++) tags << SplitEntryTag(i);
+        return tags;
+    }
+
+    // Duplicate the "proxy" outbound once per enabled entry,
+    // retagged split-entry-<i>. The copy is exact (server,
+    // transport, proxySettings/detour chain hop, external-core
+    // SOCKS target, mux, custom merges), so entry traffic exits
+    // through the selected profile exactly like unattributed
+    // traffic; only the stats counter differs. Returns false
+    // (config untouched) when there is no "proxy" outbound to
+    // duplicate (e.g. a custom internal-full config): then no
+    // entry rules may be emitted either, everything is
+    // unattributed, and the snapshot entry rows stay zero.
+    inline bool AddSplitEntryOutbounds(QJsonObject &cfg,
+                                       const QList<AppRoutingEntry> &apps) {
+        const auto enabled = SplitEnabledEntries(apps);
+        if (enabled.isEmpty()) return true; // nothing to add, rules none
+        auto outbounds = cfg.value(QStringLiteral("outbounds")).toArray();
+        QJsonObject proxy;
+        for (const auto &v: outbounds) {
+            auto obj = v.toObject();
+            if (obj.value(QStringLiteral("tag")).toString() == SplitProxyTag()) {
+                proxy = obj;
+                break;
+            }
+        }
+        if (proxy.isEmpty()) return false;
+        for (int i = 0; i < enabled.size(); i++) {
+            auto copy = proxy;
+            copy[QStringLiteral("tag")] = SplitEntryTag(i);
+            outbounds += copy;
+        }
+        cfg[QStringLiteral("outbounds")] = outbounds;
+        return true;
+    }
+
+    // Process rules for one entry, restricted to its checked
+    // protocols: Full = both (no network restriction), TCP-only
+    // = network tcp, UDP-only = network udp, Direct (neither
+    // checked) = no rules at all (its duplicate outbound exists
+    // but nothing routes to it; Direct traffic must not enter
+    // the Split profile). Caller places these after the
+    // chain-mapping and DNS rules and before the final proxy
+    // rule/final, preserving their precedence.
+    inline QStringList SplitEntryNetworks(const AppRoutingEntry &e) {
+        QStringList networks;
+        if (SplitModeTcpViaConfig(e.mode)) networks << QStringLiteral("tcp");
+        if (SplitModeUdpViaConfig(e.mode)) networks << QStringLiteral("udp");
+        return networks;
+    }
+
+    // V2Ray rules via the patched core's process_name/process_path
+    // attrs, on the private SOCKS inbound only. Within an entry:
+    // exact path > folder (longest first) > exe name, matching
+    // the mod5/mod6 specificity order. Across entries, snapshot
+    // order wins (earlier entry's rules first).
+    inline QJsonArray SplitEntryRulesV2Ray(const QList<AppRoutingEntry> &apps) {
+        QJsonArray rules;
+        const auto enabled = SplitEnabledEntries(apps);
+        for (int i = 0; i < enabled.size(); i++) {
+            const auto &e = enabled[i];
+            const auto networks = SplitEntryNetworks(e);
+            if (networks.isEmpty()) continue; // Direct entry
+            ProcessEntrySet set;
+            ClassifyProcessEntries(e.text, set.names, set.paths, set.folders);
+            const QString tag = SplitEntryTag(i);
+            auto addRule = [&](const QStringList &entries, const QString &attr,
+                               const QString &network) {
+                if (entries.isEmpty()) return;
+                auto listJson = QString::fromUtf8(
+                    QJsonDocument(QJsonArray::fromStringList(entries))
+                        .toJson(QJsonDocument::Compact));
+                QJsonObject rule{
+                    {QStringLiteral("type"), QStringLiteral("field")},
+                    {QStringLiteral("inboundTag"), QJsonArray{QStringLiteral("socks-in")}},
+                    {QStringLiteral("attrs"),
+                     QStringLiteral("attrs.get(\"%1\",\"\") in %2").arg(attr, listJson)},
+                    {QStringLiteral("outboundTag"), tag},
+                };
+                if (!network.isEmpty()) rule[QStringLiteral("network")] = network;
+                rules += rule;
+            };
+            auto addFolder = [&](const QString &folder, const QString &network) {
+                auto folderJson = QString::fromUtf8(
+                    QJsonDocument(QJsonArray{folder}).toJson(QJsonDocument::Compact));
+                auto folderLiteral = folderJson.mid(1, folderJson.length() - 2);
+                QJsonObject rule{
+                    {QStringLiteral("type"), QStringLiteral("field")},
+                    {QStringLiteral("inboundTag"), QJsonArray{QStringLiteral("socks-in")}},
+                    {QStringLiteral("attrs"),
+                     QStringLiteral("attrs.get(\"process_path\",\"\").startswith(%1)")
+                         .arg(folderLiteral)},
+                    {QStringLiteral("outboundTag"), tag},
+                };
+                if (!network.isEmpty()) rule[QStringLiteral("network")] = network;
+                rules += rule;
+            };
+            // Full: one unrestricted rule per spec. Partial: the
+            // checked protocol only, so the unchecked protocol
+            // falls through to the final proxy rule if it ever
+            // reaches the private instance (it should not: the
+            // engine/main chain keep it direct; the final rule
+            // is the honest unattributed bucket, never direct
+            // from inside the Split instance).
+            const QStringList ruleNetworks =
+                networks.size() == 2 ? QStringList{QString()} : networks;
+            for (const auto &network: ruleNetworks) {
+                addRule(set.paths, QStringLiteral("process_path"), network);
+                for (const auto &folder: OrderedExclusionFolders(set.folders)) {
+                    addFolder(folder, network);
+                }
+                addRule(set.names, QStringLiteral("process_name"), network);
+            }
+        }
+        return rules;
+    }
+
+    // sing-box rules (native process_name/process_path/
+    // process_path_prefix of the patched core), on the private
+    // mixed inbound only. Same ordering as V2Ray.
+    inline QJsonArray SplitEntryRulesSingBox(const QList<AppRoutingEntry> &apps) {
+        QJsonArray rules;
+        const auto enabled = SplitEnabledEntries(apps);
+        for (int i = 0; i < enabled.size(); i++) {
+            const auto &e = enabled[i];
+            const auto networks = SplitEntryNetworks(e);
+            if (networks.isEmpty()) continue; // Direct entry
+            ProcessEntrySet set;
+            ClassifyProcessEntries(e.text, set.names, set.paths, set.folders);
+            const QString tag = SplitEntryTag(i);
+            auto addRule = [&](const QStringList &entries, const QString &field,
+                               const QString &network) {
+                if (entries.isEmpty()) return;
+                QJsonObject rule{
+                    {QStringLiteral("inbound"), QJsonArray{QStringLiteral("mixed-in")}},
+                    {QStringLiteral("outbound"), tag},
+                };
+                if (!network.isEmpty()) rule[QStringLiteral("network")] = network;
+                rule[field] = QJsonArray::fromStringList(entries);
+                rules += rule;
+            };
+            const QStringList ruleNetworks =
+                networks.size() == 2 ? QStringList{QString()} : networks;
+            for (const auto &network: ruleNetworks) {
+                addRule(set.paths, QStringLiteral("process_path"), network);
+                for (const auto &folder: OrderedExclusionFolders(set.folders)) {
+                    addRule({folder}, QStringLiteral("process_path_prefix"), network);
+                }
+                addRule(set.names, QStringLiteral("process_name"), network);
+            }
+        }
+        return rules;
+    }
+
+    // ---- aggregation ----
+
+    struct EntryStats {
+        quint64 up = 0;
+        quint64 down = 0;
+        double upRate = 0;   // bytes/sec, last poll interval
+        double downRate = 0; // bytes/sec, last poll interval
+        QString entryText;
+    };
+
+    struct Snapshot {
+        bool running = false;
+        quint64 totalUp = 0;   // entries + unattributed, since start
+        quint64 totalDown = 0;
+        quint64 unattributedUp = 0;   // plain "proxy" outbound
+        quint64 unattributedDown = 0;
+        double upRate = 0;   // total bytes/sec, last poll interval
+        double downRate = 0;
+        QMap<int, EntryStats> entries; // key = enabled snapshot index
+    };
+
+    // Worker-owned aggregator. Reset at Split start (rows for the
+    // enabled snapshot, zero totals, running), ApplyPoll per
+    // QueryStats round, Freeze on stop (final totals kept, rates
+    // zeroed, running=false; further polls ignored until the
+    // next Reset).
+    class Aggregator {
+    public:
+        void Reset(const QList<AppRoutingEntry> &apps) {
+            snapshot_ = Snapshot();
+            snapshot_.running = true;
+            const auto enabled = SplitEnabledEntries(apps);
+            for (int i = 0; i < enabled.size(); i++) {
+                EntryStats row;
+                row.entryText = enabled[i].text;
+                snapshot_.entries[i] = row;
+            }
+        }
+
+        // Re-key rows for a config change while running, keeping
+        // totals only when the enabled entry texts are unchanged
+        // (profile-only change: counters in the new private
+        // instance restart at zero, deltas keep adding here).
+        // Changed entries reset everything: old indices would
+        // otherwise be attributed to different apps.
+        void Reconfigure(const QList<AppRoutingEntry> &apps) {
+            const auto enabled = SplitEnabledEntries(apps);
+            bool same = enabled.size() == snapshot_.entries.size();
+            if (same) {
+                for (int i = 0; i < enabled.size(); i++) {
+                    if (snapshot_.entries.value(i).entryText != enabled[i].text) {
+                        same = false;
+                        break;
+                    }
+                }
+            }
+            if (!same) {
+                Reset(apps);
+                return;
+            }
+            snapshot_.running = true;
+        }
+
+        // deltas: tag -> (uplinkDelta, downlinkDelta) as returned
+        // by QueryStats (delta since previous query). Unknown
+        // tags are ignored; negative values (never expected from
+        // either core) clamp to zero rather than corrupting
+        // totals. intervalSec is the measured time since the
+        // previous poll; rates are delta/interval (0 when the
+        // interval is not positive, totals still accumulate).
+        void ApplyPoll(const QMap<QString, QPair<qint64, qint64>> &deltas,
+                       double intervalSec) {
+            if (!snapshot_.running) return;
+            quint64 pollUp = 0, pollDown = 0;
+            auto rate = [intervalSec](quint64 delta) {
+                return intervalSec > 0 ? double(delta) / intervalSec : 0.0;
+            };
+            // Unattributed bucket: plain proxy outbound.
+            {
+                const auto d = deltas.value(SplitProxyTag(), {0, 0});
+                const quint64 up = d.first > 0 ? quint64(d.first) : 0;
+                const quint64 down = d.second > 0 ? quint64(d.second) : 0;
+                snapshot_.unattributedUp += up;
+                snapshot_.unattributedDown += down;
+                pollUp += up;
+                pollDown += down;
+            }
+            for (auto it = snapshot_.entries.begin(); it != snapshot_.entries.end(); ++it) {
+                const auto d = deltas.value(SplitEntryTag(it.key()), {0, 0});
+                const quint64 up = d.first > 0 ? quint64(d.first) : 0;
+                const quint64 down = d.second > 0 ? quint64(d.second) : 0;
+                it->up += up;
+                it->down += down;
+                it->upRate = rate(up);
+                it->downRate = rate(down);
+                pollUp += up;
+                pollDown += down;
+            }
+            snapshot_.totalUp += pollUp;
+            snapshot_.totalDown += pollDown;
+            snapshot_.upRate = rate(pollUp);
+            snapshot_.downRate = rate(pollDown);
+        }
+
+        void Freeze() {
+            snapshot_.running = false;
+            snapshot_.upRate = 0;
+            snapshot_.downRate = 0;
+            for (auto &row: snapshot_.entries) {
+                row.upRate = 0;
+                row.downRate = 0;
+            }
+        }
+
+        [[nodiscard]] Snapshot snapshot() const { return snapshot_; }
+        [[nodiscard]] bool running() const { return snapshot_.running; }
+
+    private:
+        Snapshot snapshot_;
+    };
+
+} // namespace NekoRay::splitstats

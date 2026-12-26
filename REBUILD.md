@@ -1128,3 +1128,56 @@ Recv/Send signatures — no other defects found.
   bypass injection + Split precedence). GUI cross-compile,
   release guard. Real-Windows Hysteria2 VPN toggle
   confirmation pending.
+
+## 28. mod22: no-refresh Split option, Split speeds, panel top Start/Stop
+
+- No-refresh (persisted appmode_no_main_refresh, default
+  false; panel checkbox "Don't refresh main connection on
+  Split start/stop (requires program restart)"): captured
+  once at MainWindow startup into
+  DataStore::split_no_refresh_effective
+  (main/SplitStats.hpp CaptureNoRefreshEffective, Windows
+  only). On: fixed private SOCKS + daemon ports allocated at
+  startup, permanent chain (split-socks outbound + process
+  rules from the CURRENT enabled appmode_apps entries) in
+  every main (both cores) and VPN-sidecar config build
+  (db/ConfigBuilder.cpp, SplitChainShouldEmit; never into
+  private/test/export builds), and an always-on private
+  instance (direct config while Split is off, so chained
+  traffic goes direct) started before remembered
+  profile/VPN restore. Split start/stop only restarts the
+  private profile part (engine too if apps/options changed)
+  via restartAppModeForConfigChange(); main core and sidecar
+  are never reloaded. Editing apps/config/options while
+  Running auto-applies from the panel (1 s status timer, once
+  per distinct settings key; startAppMode() while Running
+  no-ops when unchanged). Failure rolls back to the direct
+  private config with Split stopped. Off: mod18-21 behavior
+  exactly (chain only while Running, snapshot entries,
+  reload on start/stop, edits on next Start).
+- Statistics (main/SplitStats.hpp, ui/app_mode.cpp worker,
+  rpc/gRPC QueryStats): private config duplicates the
+  "proxy" outbound per enabled entry (split-entry-<i>) with
+  process rules (name/path/folder, checked protocols only)
+  before the final proxy rule, both cores; worker polls
+  QueryStats deltas (proxy + split-entry-*, up/down, ~1 s;
+  delta semantics verified in both cores), aggregates totals
+  since start + rates per measured interval, freezes on
+  stop, resets on start. UI: per-row ↓/↑/Σ in the panel,
+  total (+"unattributed Σ" when nonzero) at panel bottom,
+  "Split: …↑ …↓" line in the main status bar (label_speed,
+  1 s timer so it stays live with main stopped). Honest
+  limit: main-core-chained (System Proxy / VPN TUN) and
+  DNS-hijack traffic cannot be attributed to an entry and
+  lands in the unattributed "proxy" bucket; per-entry is a
+  lower bound, total is exact.
+- Panel (ui/dialog_app_mode.cpp): Start/Stop + status dot +
+  status at the top, long explanation only behind "?" help,
+  tighter spacing, first-open size fits without scrolling.
+- Tests: test/mod22_harness.cpp (no-refresh capture/chain
+  emission both cores + sidecar, private/test/export never
+  chain, direct private config, per-entry outbounds/rules/
+  tags, aggregation deltas/rates/unattributed/clamp/freeze/
+  reset/reconfigure) + mod19 regression harness. GUI
+  cross-compile, strip, release guard. Real-Windows
+  confirmation pending; mod18 remains ⭐ PERFECT BUILD.

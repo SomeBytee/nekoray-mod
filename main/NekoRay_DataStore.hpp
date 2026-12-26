@@ -72,6 +72,19 @@ namespace NekoRay {
         QString split_exclusion_entries = "";
         int split_exclusion_count = 0;
         int split_socks_port = 0;
+        // mod22 no-refresh Split (runtime only, never persisted):
+        // captured once at MainWindow startup from the persisted
+        // appmode_no_main_refresh (changing that setting requires
+        // a restart). When true, the chain above is permanent:
+        // split_socks_port is a fixed port allocated at startup,
+        // split_exclusion_active stays true, ConfigBuilder emits
+        // chain rules on every main/sidecar build from the
+        // CURRENT enabled appmode_apps entries, and a private
+        // instance always exists on that port (direct config
+        // while Split is off, selected-profile config while on),
+        // so Split start/stop never reloads the main core or the
+        // VPN sidecar. See main/SplitStats.hpp.
+        bool split_no_refresh_effective = false;
 
         Routing *routing = new Routing;
         int imported_count = 0;
@@ -164,6 +177,11 @@ namespace NekoRay {
         bool appmode_include_children = true;
         bool appmode_dns_proxy = true;
         bool appmode_bypass_lan = true;
+        // mod22: no-refresh Split option (default off = mod18-21
+        // behavior exactly: main/sidecar reload on Split
+        // start/stop). Captured into split_no_refresh_effective
+        // at startup only; toggling it requires a restart.
+        bool appmode_no_main_refresh = false;
         bool ms_services_proxy = true;
         bool ms_applied = false;
         QString ms_prev_winhttp_proxy = "";

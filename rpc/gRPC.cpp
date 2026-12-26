@@ -57,6 +57,7 @@ namespace QtGrpc {
         QString url_base;
         QString serviceName;
         QByteArray nekoray_auth;
+        bool gate_on_main_core = true; // mod22: private Split client opts out
 
         // TODO Fixed?
         // https://github.com/semlanik/qtprotobuf/issues/116
@@ -144,10 +145,12 @@ namespace QtGrpc {
         }
 
     public:
-        Http2GrpcChannelPrivate(const QString &url_, const QString &nekoray_auth_, const QString &serviceName_) {
+        Http2GrpcChannelPrivate(const QString &url_, const QString &nekoray_auth_, const QString &serviceName_,
+                                bool gateOnMainCore = true) {
             url_base = "http://" + url_;
             nekoray_auth = nekoray_auth_.toLatin1();
             serviceName = serviceName_;
+            gate_on_main_core = gateOnMainCore;
             //
             thread = new QThread;
             nm = new QNetworkAccessManager();
@@ -166,7 +169,8 @@ namespace QtGrpc {
         QNetworkReply::NetworkError Call(const QString &methodName,
                                          const google::protobuf::Message &req, google::protobuf::Message *rsp,
                                          int timeout_ms = 0) {
-            if (!NekoRay::dataStore->core_running) return QNetworkReply::NetworkError(-1919);
+            if (gate_on_main_core && !NekoRay::dataStore->core_running)
+                return QNetworkReply::NetworkError(-1919);
 
             std::string reqStr;
             req.SerializeToString(&reqStr);
@@ -202,8 +206,9 @@ namespace QtGrpc {
 
 namespace NekoRay::rpc {
 
-    Client::Client(std::function<void(const QString &)> onError, const QString &target, const QString &token) {
-        this->make_grpc_channel = [=]() { return std::make_unique<QtGrpc::Http2GrpcChannelPrivate>(target, token, "libcore.LibcoreService"); };
+    Client::Client(std::function<void(const QString &)> onError, const QString &target, const QString &token,
+                   bool gateOnMainCore) {
+        this->make_grpc_channel = [=]() { return std::make_unique<QtGrpc::Http2GrpcChannelPrivate>(target, token, "libcore.LibcoreService", gateOnMainCore); };
         this->default_grpc_channel = make_grpc_channel();
         this->onError = std::move(onError);
     }
