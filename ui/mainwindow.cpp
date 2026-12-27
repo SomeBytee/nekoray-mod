@@ -180,6 +180,11 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWi
     ui->label_downgrade->setOpenExternalLinks(false);
     connect(ui->label_downgrade, &QLabel::linkActivated, this,
             [=](const QString &) { DowngradeVersion(); });
+    // mod27: "Update available!" label above Update app (space
+    // always reserved, text only when a newer release exists)
+    // + silent background check/glow.
+    ui->label_update_available->setText(QString());
+    startBackgroundUpdateCheck();
 
     // Setup log UI
     ui->splitter->restoreState(DecodeB64IfValid(NekoRay::dataStore->splitter_state));
@@ -2210,6 +2215,15 @@ void MainWindow::fixTopBarButtonSizes() {
         b->setMinimumWidth(qMax(b->iconSize().width(), fm.horizontalAdvance(b->text())) + 28);
         b->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Minimum);
         b->updateGeometry();
+    }
+    if (ui->label_update_available != nullptr) {
+        // mod27: reserve the label row even when empty so the
+        // top bar never shifts/clips when an update appears.
+        auto fm = ui->label_update_available->fontMetrics();
+        ui->label_update_available->setMinimumHeight(fm.height() + 2);
+        ui->label_update_available->setMinimumWidth(
+            fm.horizontalAdvance(tr("Update available!")) + 8);
+        ui->label_update_available->updateGeometry();
     }
     if (ui->label_downgrade != nullptr) {
         // mod20: small hyperlink under Update app; reserve its

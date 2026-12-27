@@ -7,6 +7,7 @@
 // original author's releases). Button only; no startup auto-check.
 
 #include "mainwindow.h"
+#include "./ui_mainwindow.h"
 
 #include "main/AppUpdate.hpp"
 #include "main/NekoRay.hpp"
@@ -20,6 +21,9 @@
 #include <QLabel>
 #include <QListWidget>
 #include <QVBoxLayout>
+#include <QDateTime>
+#include <QGraphicsDropShadowEffect>
+#include <QRandomGenerator>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -130,6 +134,127 @@ namespace {
     }
 } // namespace
 
+// ---- mod27: background check + gentle glow -------------------
+// Silent: no dialog, no log spam on failure (one quiet log line
+// only when an update is found). Uses the same proxy/TLS
+// settings as the manual check (MakeNam/MakeRequest). The label
+// space above the button is always reserved (fixTopBarButtonSizes)
+// so showing it never shifts/clips the top row.
+void MainWindow::setUpdateAvailableGlow(bool available,
+                                        const QString &latestTag) {
+    if (ui == nullptr || ui->toolButton_update == nullptr) return;
+    auto *btn = ui->toolButton_update;
+    auto *label = ui->label_update_available;
+    if (!available) {
+        updateGlowActive = false;
+        if (updateGlowTimer != nullptr) updateGlowTimer->stop();
+        btn->setGraphicsEffect(nullptr);
+        btn->setStyleSheet(QString());
+        btn->setToolTip(
+            tr("Check for a new Nekoray version on GitHub and update"));
+        if (label != nullptr) {
+            label->setText(QString());
+            label->setStyleSheet(QString());
+        }
+        return;
+    }
+    if (label != nullptr) label->setText(tr("Update available!"));
+    btn->setToolTip(latestTag.isEmpty()
+                        ? tr("Update available! Click to download and install")
+                        : tr("Update available: %1 (you have %2). "
+                             "Click to download and install")
+                              .arg(latestTag, QString(NKR_VERSION)));
+    if (updateGlowActive) return; // already glowing
+    updateGlowActive = true;
+    // Random order of the curated soft palette, reshuffled each
+    // time the glow (re)starts; smooth 2.6 s fades, no flashing.
+    updateGlowOrder.clear();
+    for (int i = 0; i < UpdateGlowPalette().size(); i++)
+        updateGlowOrder += i;
+    for (int i = updateGlowOrder.size() - 1; i > 0; i--) {
+        const int j = int(QRandomGenerator::global()->bounded(i + 1));
+        qSwap(updateGlowOrder[i], updateGlowOrder[j]);
+    }
+    updateGlowStartMs = QDateTime::currentMSecsSinceEpoch();
+    auto *shadow = new QGraphicsDropShadowEffect(btn);
+    shadow->setOffset(0, 0);
+    shadow->setBlurRadius(18);
+    btn->setGraphicsEffect(shadow);
+    if (updateGlowTimer == nullptr) {
+        updateGlowTimer = new QTimer(this);
+        updateGlowTimer->setInterval(50);
+        connect(updateGlowTimer, &QTimer::timeout, this, [this] {
+            if (!updateGlowActive || ui == nullptr) return;
+            const qint64 elapsed =
+                QDateTime::currentMSecsSinceEpoch() - updateGlowStartMs;
+            const auto c = UpdateGlowColorAt(elapsed, updateGlowOrder);
+            auto *btn = ui->toolButton_update;
+            if (auto *fx = qobject_cast<QGraphicsDropShadowEffect *>(
+                    btn->graphicsEffect())) {
+                fx->setColor(QColor(c.r, c.g, c.b, 170));
+            }
+            // Soft tint + coloured border; text stays theme colour.
+            btn->setStyleSheet(
+                QStringLiteral(
+                    "QToolButton { border: 2px solid %1; "
+                    "border-radius: 8px; background-color: %2; }")
+                    .arg(GlowCss(c, 0.85), GlowCss(c, 0.16)));
+            if (ui->label_update_available != nullptr) {
+                ui->label_update_available->setStyleSheet(
+                    QStringLiteral("color: %1;").arg(GlowCss(c, 1.0)));
+            }
+        });
+    }
+    updateGlowTimer->start();
+}
+
+void MainWindow::backgroundUpdateCheckOnce() {
+    if (updateBusy) return; // manual flow in progress
+    auto *nam = MakeNam(this);
+    auto *reply = nam->get(MakeRequest(QUrl(RepoApiLatestUrl())));
+    auto *timeout = new QTimer(reply);
+    timeout->setSingleShot(true);
+    connect(timeout, &QTimer::timeout, reply, &QNetworkReply::abort);
+    timeout->start(30000);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, nam] {
+        const auto data = reply->readAll();
+        const auto err = reply->error();
+        reply->deleteLater();
+        nam->deleteLater();
+        if (err != QNetworkReply::NoError && data.isEmpty())
+            return; // silent: offline/rate-limited, try in 6 h
+        const auto info = ParseReleaseJson(data);
+        if (!info.ok) return; // silent
+        if (IsUpdateAvailable(info.tag, NKR_VERSION)) {
+            if (!updateGlowActive)
+                show_log_impl(tr("[Update] Update available: %1 "
+                                 "(you have %2) — click Update app")
+                                  .arg(info.tag, QString(NKR_VERSION)));
+            setUpdateAvailableGlow(true, info.tag);
+        } else {
+            setUpdateAvailableGlow(false);
+        }
+    });
+}
+
+void MainWindow::startBackgroundUpdateCheck() {
+    // Test/screenshot hook: force the glow without network.
+    if (qEnvironmentVariableIsSet("NKR_FORCE_UPDATE_GLOW")) {
+        setUpdateAvailableGlow(true, QStringLiteral("2.28-mod99"));
+        return;
+    }
+    if (qEnvironmentVariableIsSet("NKR_DISABLE_UPDATE_CHECK")) return;
+    QTimer::singleShot(UpdateCheckStartupDelayMs, this,
+                       [this] { backgroundUpdateCheckOnce(); });
+    if (updateCheckTimer == nullptr) {
+        updateCheckTimer = new QTimer(this);
+        updateCheckTimer->setInterval(UpdateCheckIntervalMs);
+        connect(updateCheckTimer, &QTimer::timeout, this,
+                [this] { backgroundUpdateCheckOnce(); });
+    }
+    updateCheckTimer->start();
+}
+
 void MainWindow::CheckUpdate() {
     if (updateBusy) {
         show_log_impl(tr("[Update] Already checking/downloading..."));
@@ -181,6 +306,7 @@ void MainWindow::CheckUpdate() {
         show_log_impl(tr("[Update] Current %1, latest release %2")
                           .arg(current, info.tag));
         if (CompareVersions(info.tag, current) <= 0) {
+            setUpdateAvailableGlow(false);
             finishBusy();
             MessageBoxInfo(tr("Update app"),
                            tr("You are up to date.\nCurrent version: %1\n"
@@ -189,6 +315,7 @@ void MainWindow::CheckUpdate() {
             return;
         }
 
+        setUpdateAvailableGlow(true, info.tag);
         auto asset = SelectZipAsset(info);
         if (asset.name.isEmpty()) {
             finishBusy();

@@ -1263,3 +1263,23 @@ to the asked server. Respect off / LAN-only / none detected
 -> 1.1.1.1 old behavior, logged with detected servers.
 Harness test/mod26_harness.cpp (31 checks) + proxifyre 95/95.
 GUI rebuild as section 4.
+
+## 33. mod27: Update available glow
+
+Silent background check: startBackgroundUpdateCheck() from
+MainWindow ctor, first check after 8 s then every 6 h
+(UpdateCheckStartupDelayMs/UpdateCheckIntervalMs in
+main/AppUpdate.hpp), same MakeNam/MakeRequest proxy/TLS as
+manual CheckUpdate, failures silent (no dialog/log), one log
+line when found. IsUpdateAvailable = numeric CompareVersions
+> 0. Glow: label_update_available in mainwindow.ui above
+toolButton_update, row height/width always reserved in
+fixTopBarButtonSizes (no layout shift/clip), text
+"Update available!" + QGraphicsDropShadowEffect (blur 18,
+alpha 170) + stylesheet border/tint, QTimer 50 ms,
+UpdateGlowColorAt over shuffled curated soft palette
+(teal/violet/amber/rose/blue/mint), smoothstep blend,
+2600 ms/colour. Manual check result also sets/clears glow.
+Env hooks for testing: NKR_FORCE_UPDATE_GLOW=1,
+NKR_DISABLE_UPDATE_CHECK=1. Harness test/mod27_harness.cpp.
+GUI rebuild as section 4.

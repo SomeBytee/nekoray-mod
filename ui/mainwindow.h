@@ -18,6 +18,8 @@
 #include <QLabel>
 #include <QCheckBox>
 #include <QToolButton>
+#include <QTimer>
+#include <QVector>
 
 #include <atomic>
 #include <mutex>
@@ -350,6 +352,18 @@ private:
     static void stop_core_daemon();
 
     void CheckUpdate();
+
+    // mod27: silent background update check (startup + 6h) and
+    // gentle random-colour glow + "Update available!" label
+    // above the Update app button (ui/app_update.cpp).
+    void startBackgroundUpdateCheck();
+    void backgroundUpdateCheckOnce();
+    void setUpdateAvailableGlow(bool available, const QString &latestTag = {});
+    QTimer *updateGlowTimer = nullptr;
+    QTimer *updateCheckTimer = nullptr;
+    QVector<int> updateGlowOrder;
+    qint64 updateGlowStartMs = 0;
+    bool updateGlowActive = false;
 
     // mod20: "Downgrade version" hyperlink under Update app —
     // pick any GitHub release and install it (ui/app_update.cpp).

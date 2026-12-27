@@ -17,6 +17,7 @@
 #include <QStringList>
 #include <QUrl>
 #include <QVector>
+#include <QtMath>
 
 namespace NekoRay::appupdate {
 
@@ -204,6 +205,54 @@ namespace NekoRay::appupdate {
     inline bool IsPerfectBuild(const QString &tag) { return ModNumberOf(tag) == 18; }
     inline bool IsCurrentVersion(const QString &tag, const QString &current) {
         return CompareVersions(tag, current) == 0;
+    }
+
+    // mod27: background update check + gentle glow. Pure logic
+    // here so the harness can test it without a GUI.
+    inline bool IsUpdateAvailable(const QString &latestTag, const QString &current) {
+        return !latestTag.trimmed().isEmpty() &&
+               CompareVersions(latestTag, current) > 0;
+    }
+    // Check shortly after startup (let the window/profile settle,
+    // proxy may come up), then every 6 hours. Silent on failure.
+    inline constexpr int UpdateCheckStartupDelayMs = 8000;
+    inline constexpr int UpdateCheckIntervalMs = 6 * 60 * 60 * 1000;
+    inline constexpr int UpdateGlowFadeMs = 2600; // per colour, smooth
+
+    struct GlowRgb { int r, g, b; };
+    // Curated soft colours: teal, violet, amber, rose, blue,
+    // mint. Saturated enough to notice, none neon/eye-blinding.
+    inline QVector<GlowRgb> UpdateGlowPalette() {
+        return {{45, 212, 191},   // soft teal
+                {167, 139, 250},  // soft violet
+                {251, 191, 36},   // warm amber
+                {251, 113, 133},  // soft rose
+                {96, 165, 250},   // soft blue
+                {110, 231, 183}}; // mint
+    }
+    inline GlowRgb BlendGlow(GlowRgb a, GlowRgb b, double t) {
+        t = qBound(0.0, t, 1.0);
+        // smoothstep: slow at both ends, no abrupt steps/flashing
+        const double s = t * t * (3.0 - 2.0 * t);
+        auto mix = [s](int x, int y) { return qRound(x + (y - x) * s); };
+        return {mix(a.r, b.r), mix(a.g, b.g), mix(a.b, b.b)};
+    }
+    // Colour at elapsedMs given a (shuffled) palette order.
+    inline GlowRgb UpdateGlowColorAt(qint64 elapsedMs,
+                                     const QVector<int> &order) {
+        const auto pal = UpdateGlowPalette();
+        if (order.isEmpty() || pal.isEmpty()) return {45, 212, 191};
+        const qint64 cycle = qMax<qint64>(0, elapsedMs) / UpdateGlowFadeMs;
+        const double t = (qMax<qint64>(0, elapsedMs) % UpdateGlowFadeMs) /
+                         double(UpdateGlowFadeMs);
+        const int i = order[int(cycle % order.size())] % pal.size();
+        const int j = order[int((cycle + 1) % order.size())] % pal.size();
+        return BlendGlow(pal[qAbs(i)], pal[qAbs(j)], t);
+    }
+    inline QString GlowCss(GlowRgb c, double alpha) {
+        return QStringLiteral("rgba(%1,%2,%3,%4)")
+            .arg(c.r).arg(c.g).arg(c.b)
+            .arg(qBound(0.0, alpha, 1.0), 0, 'f', 3);
     }
 
     // Prefer the exact bundle name for the tag, then any

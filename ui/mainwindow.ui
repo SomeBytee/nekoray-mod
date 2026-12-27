@@ -144,6 +144,22 @@
          <number>0</number>
         </property>
         <item>
+         <widget class="QLabel" name="label_update_available">
+          <property name="font">
+           <font>
+            <pointsize>8</pointsize>
+            <bold>true</bold>
+           </font>
+          </property>
+          <property name="text">
+           <string></string>
+          </property>
+          <property name="alignment">
+           <set>Qt::AlignCenter</set>
+          </property>
+         </widget>
+        </item>
+        <item>
          <widget class="QToolButton" name="toolButton_update">
         <property name="text">
          <string>Update app</string>

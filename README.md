@@ -1,13 +1,13 @@
-# Nekoray 2.28-mod26 — Windows x64 (portable)
+# Nekoray 2.28-mod27 — Windows x64 (portable)
 
 > **⚠ BUG — mod23: do not download/test.** Split connection
 > fails to start ("could not allocate local ports") and the
-> bottom Split speed is missing. Fixed in mod24; use mod26/mod25/mod24,
+> bottom Split speed is missing. Fixed in mod24; use mod27/mod26/mod25/mod24,
 > mod22, or mod18 ⭐ PERFECT BUILD.
 >
 > **⭐ PERFECT BUILD (2026-12-26): mod18 is marked the perfect
 > build for now** — Split connection (ProxiFyre) + System Proxy
-> conflict fixed and confirmed. mod19-mod26 build on it;
+> conflict fixed and confirmed. mod19-mod27 build on it;
 > mod18 remains the marked perfect build until a newer build
 > is confirmed on Windows.
 
@@ -17,10 +17,23 @@ improvements added on top. Existing profiles and saved settings
 are preserved. Unsigned exe; SmartScreen may warn.
 
 **Download:** see the [Releases](../../releases) page for the
-Windows ZIP (`nekoray-2.28-mod26-windows64.zip`, tag `2.28-mod26`).
+Windows ZIP (`nekoray-2.28-mod27-windows64.zip`, tag `2.28-mod27`).
 Extract fresh and copy your old `config` folder over. Verify the
 ZIP against the release's `SHA256SUMS.txt` (the CI-built ZIP hash
 is published there; it differs from any locally built copy).
+
+New in mod27:
+- **Update app button glows when an update is available.**
+  Nekoray now silently checks GitHub for a newer release
+  shortly after startup and every 6 hours (same proxy/TLS
+  settings as the manual check; failures are silent, no
+  dialog). When a newer version exists, **"Update
+  available!"** appears above the Update app button and the
+  button gently glows, smoothly fading through soft random
+  colours (teal/violet/amber/rose/blue/mint, ~2.6 s per
+  colour — no flashing). Clicking it runs the usual Update
+  app flow; up to date = no label, no glow. The label space
+  is always reserved so the top row never shifts.
 
 New in mod26:
 - **Split DNS respects your system DNS.** With "Route DNS
