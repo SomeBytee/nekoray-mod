@@ -21,7 +21,6 @@
 #include <QDir>
 #include <QFile>
 #include <QJsonArray>
-#include <QHostAddress>
 #include <QJsonObject>
 #include <QString>
 #include <QStringList>
@@ -42,8 +41,7 @@ namespace NekoRay::appmode {
     // main/SplitStats.hpp). Empty apps = no duplicates/rules,
     // everything unattributed on "proxy".
     inline QJsonObject MakeAppModeCoreConfig(QJsonObject cfg, bool isSingBox, int socksPort,
-                                             const QList<AppRoutingEntry> &apps,
-                                             bool dnsPreserveDestination = false) {
+                                             const QList<AppRoutingEntry> &apps) {
         // Duplicate before rewriting rules; if there is no proxy
         // outbound to duplicate, entry rules must not be emitted
         // (they would reference missing outbounds).
@@ -63,7 +61,7 @@ namespace NekoRay::appmode {
                 {QStringLiteral("listen"), QStringLiteral("127.0.0.1")},
                 {QStringLiteral("listen_port"), socksPort},
                 {QStringLiteral("sniff"), true},
-                {QStringLiteral("sniff_override_destination"), !dnsPreserveDestination},
+                {QStringLiteral("sniff_override_destination"), true},
             };
             // mod23 per-entry inbounds (attribution by port).
             for (int i = 0; i < span - 1; i++) {
@@ -74,7 +72,7 @@ namespace NekoRay::appmode {
                     {QStringLiteral("listen_port"),
                      splitstats::SplitEntryPort(socksPort, i)},
                     {QStringLiteral("sniff"), true},
-                    {QStringLiteral("sniff_override_destination"), !dnsPreserveDestination},
+                    {QStringLiteral("sniff_override_destination"), true},
                 };
             }
         } else {
@@ -140,11 +138,7 @@ namespace NekoRay::appmode {
                     rules += rule;
                 }
             }
-            // mod26: preserve-destination DNS must reach the
-            // server the app/system asked (e.g. user's AdGuard)
-            // through the tunnel, so no dns-out hijack: port 53
-            // falls through to final=proxy with destination kept.
-            if (hasDnsOut && !dnsPreserveDestination) {
+            if (hasDnsOut) {
                 rules += QJsonObject{{QStringLiteral("protocol"), QStringLiteral("dns")},
                                      {QStringLiteral("outbound"), QStringLiteral("dns-out")}};
             }
@@ -177,7 +171,7 @@ namespace NekoRay::appmode {
                     rules += rule;
                 }
             }
-            if (hasDnsOut && !dnsPreserveDestination) {
+            if (hasDnsOut) {
                 rules += QJsonObject{{QStringLiteral("type"), QStringLiteral("field")},
                                      {QStringLiteral("port"), QStringLiteral("53")},
                                      {QStringLiteral("inboundTag"), QJsonArray{QStringLiteral("socks-in")}},
@@ -411,77 +405,9 @@ namespace NekoRay::appmode {
 
     struct ProxiFyreOptions {
         bool includeChildren = true; // route descendants of matched apps too
-        // mod28: DEPRECATED/ignored. ProxiFyre DNS Proxy mode is
-        // global (every process, incl. Dnscache) and there is no
-        // per-app port-53 mode, so it is never emitted anymore:
-        // Split must only touch selected apps. Kept so old
-        // settings/harnesses load; BuildProxiFyreConfigJson
-        // ignores it.
-        bool dnsProxy = false;
+        bool dnsProxy = true;        // global port-53 via the tunnel
         bool bypassLan = true;       // LAN destinations stay direct
-        // mod26: respect the DNS server the system/app asked
-        // (adapter DNS, explicit nslookup server) instead of
-        // forcing 1.1.1.1. Default on. dnsServerOverride is the
-        // RESOLVED value written to app-config.json: empty =
-        // omit serverOverride (ProxiFyre asks the proxy for the
-        // originally queried server) and the private core must
-        // not hijack port 53 either. Resolved at Split start
-        // from the detected adapter DNS (see ResolveDnsOverride).
-        bool dnsRespectSystem = true;
-        QString dnsServerOverride;
-        QString dnsDetectedSystem; // for log/UI, may be empty
-        // Applies to DNS that reaches the private core via the
-        // main-core chain (System Proxy/VPN): preserve the asked
-        // server instead of hijacking to core DNS.
-        bool DnsPreserveDestination() const {
-            return dnsRespectSystem && dnsServerOverride.isEmpty();
-        }
     };
-
-    // A DNS server is reachable through the Split tunnel only
-    // if it is a public unicast address. LAN/router/loopback/
-    // link-local/CGNAT/reserved resolvers cannot be reached from
-    // the tunnel exit, so forcing them would break all DNS.
-    inline bool IsDnsServerReachableViaTunnel(const QString &server) {
-        QHostAddress addr(server.trimmed());
-        if (addr.isNull() || addr.isLoopback() || addr.isMulticast()) return false;
-        bool ok = false;
-        const quint32 v4 = addr.toIPv4Address(&ok);
-        if (ok) {
-            const quint32 a = v4 >> 24, b = (v4 >> 16) & 0xff;
-            if (a == 0 || a == 10 || a == 127 || a >= 224) return false;
-            if (a == 100 && b >= 64 && b <= 127) return false;   // CGNAT
-            if (a == 169 && b == 254) return false;              // link-local
-            if (a == 172 && b >= 16 && b <= 31) return false;    // private
-            if (a == 192 && (b == 0 || b == 168)) return false;  // private/reserved
-            if (a == 198 && (b == 18 || b == 19 || b == 51)) return false;
-            if (a == 203 && b == 0) return false;                 // TEST-NET-3
-            return true;
-        }
-        const auto v6 = addr.toIPv6Address();
-        if ((v6[0] & 0xfe) == 0xfc) return false;                // unique-local
-        if (v6[0] == 0xfe && (v6[1] & 0xc0) == 0x80) return false; // link-local
-        if (v6[0] == 0x20 && v6[1] == 0x01 && v6[2] == 0x0d && v6[3] == 0xb8)
-            return false;                                        // documentation
-        return (v6[0] & 0xe0) == 0x20;                           // global unicast
-    }
-
-    // Resolve what serverOverride (if any) Split DNS uses.
-    // Respect on + a public adapter DNS (e.g. user's own
-    // AdGuard) -> empty: no override anywhere, queries go
-    // through the tunnel TO that server (its log sees them,
-    // client = tunnel exit), explicit nslookup servers are
-    // honored exactly. Respect off, no adapter DNS detected,
-    // or only LAN/router DNS -> 1.1.1.1 (mod16-25 behavior),
-    // because a LAN resolver is unreachable through the tunnel.
-    inline QString ResolveDnsOverride(bool respectSystem,
-                                      const QStringList &detectedSystemDns) {
-        if (!respectSystem) return QStringLiteral("1.1.1.1");
-        for (const auto &server: detectedSystemDns) {
-            if (IsDnsServerReachableViaTunnel(server)) return QString();
-        }
-        return QStringLiteral("1.1.1.1");
-    }
 
     inline QString ProxiFyreRuleId() { return QStringLiteral("nekoray-split"); }
     // mod19 partial-protocol rules. Evaluated before the Full
@@ -525,10 +451,9 @@ namespace NekoRay::appmode {
                               "VC_redist.x64.exe");
     }
     inline qint64 VcRedistSizeBytes() { return 25635768; } // ~24.5 MB
-    // Fallback resolver when system DNS cannot be respected
-    // (see ResolveDnsOverride). mod16-25 always forced this,
-    // which silently bypassed the user's own adapter DNS
-    // (e.g. AdGuard Home: no query log while Split ran).
+    // DNS server the DNS Proxy mode forwards to through the
+    // tunnel (serverOverride); without it ProxiFyre would keep
+    // using the system resolver settings for proxied DNS.
     inline QString DnsProxyServerOverride() { return QStringLiteral("1.1.1.1"); }
 
     // Inbound firewall rules for the portable console engine. The
@@ -678,22 +603,25 @@ namespace NekoRay::appmode {
         return out;
     }
 
-    // app-config.json for the portable engine folder. One rule
-    // PER ENTRY (mod23), each to the entry's own private inbound
-    // port, protocols per its TCP/UDP checkboxes; Direct entries
-    // are excludes.
-    //
-    // mod28 DNS: NO global dns section, ever. ProxiFyre's DNS
-    // Proxy mode captures port 53 for EVERY process (Windows
-    // resolves centrally in Dnscache), so with it on, every app
-    // on the PC resolved through the Split config — AdGuard
-    // showed the tunnel exit as client for unrelated apps.
-    // ProxiFyre has no per-app DNS mode and port 53 bypasses
-    // per-app rules in Direct mode, so conventional DNS stays
-    // direct on the adapter/system resolver for split and
-    // non-split apps alike (client = home IP in AdGuard).
-    // DNS that reaches the private core via the main-core chain
-    // (System Proxy/VPN) still honors Respect system DNS.
+    // app-config.json for the portable engine folder. mod19:
+    // up to three rules to the same private-instance SOCKS, in
+    // order: TCP-only entries (supportedProtocols ["TCP"], UDP
+    // never captured = direct own internet, Discord voice),
+    // UDP-only entries (["UDP"], TCP direct, game UDP via
+    // config), Full entries (["TCP","UDP"], historical).
+    // Direct entries (neither checked) are added to excludes.
+    // A rule is emitted only when it has entries, except the
+    // Full rule is also emitted (empty appNames, matches
+    // nothing) when DNS Proxy mode is on: dns.proxyId must name
+    // a TCP+UDP rule. DNS Proxy mode is GLOBAL (every process's
+    // port 53, Windows resolves in Dnscache): on = all DNS via
+    // the Split config regardless of the TCP/UDP checkboxes
+    // (incl. TCP-only apps' DNS and Direct entries'; voice/game
+    // UDP still follows its checkbox), off = all port-53 direct
+    // for every mode (incl. UDP-only apps' DNS). Panel labels it
+    // exactly that way. serverOverride pins the resolver reached
+    // through the tunnel. Known limit: fragmented IPv6 UDP is
+    // not redirected and passes direct.
     inline QJsonObject BuildProxiFyreConfigJson(int socksPort,
                                                 const QList<AppRoutingEntry> &apps,
                                                 const ProxiFyreOptions &options,
@@ -724,7 +652,14 @@ namespace NekoRay::appmode {
             };
         };
         QJsonArray proxies;
-        // mod28: no dedicated DNS rule / dns section (global).
+        // Dedicated DNS rule on the base port (unattributed):
+        // dns.proxyId must name a TCP+UDP rule.
+        if (options.dnsProxy) {
+            proxies += makeRule(ProxiFyreRuleId(), QJsonArray{},
+                                QJsonArray{QStringLiteral("TCP"),
+                                           QStringLiteral("UDP")},
+                                socksPort);
+        }
         for (const int i: SplitEntryRuleOrder(enabled)) {
             const auto &e = enabled[i];
             if (e.mode == SplitAppMode::Direct) continue;
@@ -752,6 +687,13 @@ namespace NekoRay::appmode {
             {QStringLiteral("proxies"), proxies},
             {QStringLiteral("excludes"), excludes},
         };
+        if (options.dnsProxy) {
+            cfg[QStringLiteral("dns")] = QJsonObject{
+                {QStringLiteral("mode"), QStringLiteral("Proxy")},
+                {QStringLiteral("proxyId"), ProxiFyreRuleId()},
+                {QStringLiteral("serverOverride"), DnsProxyServerOverride()},
+            };
+        }
         return cfg;
     }
 

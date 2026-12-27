@@ -1303,3 +1303,17 @@ log states DNS not captured + detected adapter DNS.
 Harness test/mod28_harness.cpp (25 checks, legacy dnsProxy
 true/false x respect true/false); proxifyre 94/94, mod26
 29/29 expectations updated. GUI rebuild as section 4.
+
+## 35. mod29 PRE-RELEASE: restore mod25 Split/DNS
+
+User: mod26-mod28 DNS changes broke Split; stable ground
+mod25; every future build pre-release until user tests and
+says make latest. Reverted exactly to mod25 source:
+main/AppMode.hpp, main/NekoRay.cpp, main/NekoRay_DataStore.hpp,
+main/ProxiFyreWin.hpp, ui/app_mode.cpp, ui/dialog_app_mode.cpp/.h,
+test/proxifyre_harness.cpp, test/mod19_harness.cpp (global DNS
+proxy on, serverOverride 1.1.1.1, Route DNS checkbox back).
+Kept mod27 glow (AppUpdate/mainwindow/app_update).
+IsBugVersion now mod10-16, mod23, mod26-28. Harness
+test/mod29_harness.cpp. Release workflow must publish
+prerelease:true, make_latest:false (see release-workflow/).

@@ -1,4 +1,4 @@
-# Nekoray 2.28-mod28 — Windows x64 (portable) ⚠ BUG
+# Nekoray 2.28-mod29 — Windows x64 (portable) PRE-RELEASE (untested)
 
 > **⚠ BUG — mod26, mod27, mod28: do not download/test.**
 > The DNS changes in mod26–mod28 broke Split connection.
@@ -13,7 +13,7 @@
 >
 > **⭐ PERFECT BUILD (2026-12-26): mod18 is marked the perfect
 > build for now** — Split connection (ProxiFyre) + System Proxy
-> conflict fixed and confirmed. mod19-mod28 build on it;
+> conflict fixed and confirmed. mod19-mod29 build on it;
 > mod18 remains the marked perfect build until a newer build
 > is confirmed on Windows.
 
@@ -23,10 +23,18 @@ improvements added on top. Existing profiles and saved settings
 are preserved. Unsigned exe; SmartScreen may warn.
 
 **Download:** see the [Releases](../../releases) page for the
-Windows ZIP (`nekoray-2.28-mod28-windows64.zip`, tag `2.28-mod28`).
+Windows ZIP (`nekoray-2.28-mod29-windows64.zip`, tag `2.28-mod29`, pre-release until tested).
 Extract fresh and copy your old `config` folder over. Verify the
 ZIP against the release's `SHA256SUMS.txt` (the CI-built ZIP hash
 is published there; it differs from any locally built copy).
+
+New in mod29 (PRE-RELEASE, untested):
+- **Split/DNS restored exactly to mod25** (stable ground).
+  The mod26 respect-system-DNS and mod28 global-DNS-removal
+  changes are reverted; mod27 update glow is kept.
+- **mod26, mod27, mod28 marked BUG** in Downgrade picker.
+- Every build is a pre-release until tested on Windows and
+  promoted to latest by the maintainer.
 
 New in mod28:
 - **Split no longer captures DNS globally.** ProxiFyre's DNS

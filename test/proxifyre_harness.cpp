@@ -95,11 +95,11 @@ int main(int argc, char *argv[]) {
     CHECK(cfg.value("logLevel").toString() == "Info", "logLevel Info");
     CHECK(cfg.value("bypassLan").toBool() == true, "bypassLan default on");
     auto proxies = cfg.value("proxies").toArray();
-    CHECK(proxies.size() == 3, "per-entry rules only, no DNS rule (mod28)");
+    CHECK(proxies.size() == 4, "DNS rule + per-entry rules (mod23)");
     auto rule = proxies.first().toObject();
-    CHECK(rule.value("id").toString().startsWith("nekoray-split-"), "per-entry rule id");
-    CHECK(rule.value("socks5ProxyEndpoint").toString() != "127.0.0.1:20801",
-          "entry endpoint is its own port, not base/DNS port");
+    CHECK(rule.value("id").toString() == "nekoray-split", "rule id");
+    CHECK(rule.value("socks5ProxyEndpoint").toString() == "127.0.0.1:20801",
+          "DNS rule endpoint is private SOCKS base port");
     CHECK(rule.value("includeChildren").toBool() == true,
           "includeChildren default on");
     CHECK((rule.value("supportedProtocols").toArray() ==
@@ -110,8 +110,12 @@ int main(int argc, char *argv[]) {
           "IPv4+IPv6");
     CHECK(AppNamesOf(cfg) == QStringList({R"(D:\Games\**)", "chrome.exe", "CHROME.EXE"}),
           "appNames mapped per entry, disabled skipped");
-    // mod28: global DNS capture removed entirely.
-    CHECK(!cfg.contains("dns"), "no global dns section (mod28)");
+    auto dns = cfg.value("dns").toObject();
+    CHECK(dns.value("mode").toString() == "Proxy" &&
+              dns.value("proxyId").toString() == "nekoray-split",
+          "dns Proxy via rule by default");
+    CHECK(dns.value("serverOverride").toString() == "1.1.1.1",
+          "dns serverOverride 1.1.1.1 (no system-resolver leak)");
 
     // ---- options off ----
     ProxiFyreOptions off;

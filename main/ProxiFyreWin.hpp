@@ -37,21 +37,12 @@
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0601
 #endif
-// mod26: iphlpapi/winsock headers pull urlmon.h, whose
-// IUri::GetQuery collides with Nekoray's GetQuery macro
-// (main/NekoRay_Utils.hpp) depending on include order.
-#pragma push_macro("GetQuery")
-#undef GetQuery
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#include <iphlpapi.h>
 #include <windows.h>
 #include <shellapi.h>
 #include <winsvc.h>
 #include <wincrypt.h>
 #include <wintrust.h>
 #include <softpub.h> // WinVerifyTrust (link wintrust)
-#pragma pop_macro("GetQuery")
 #endif
 
 namespace NekoRay::appmode::win {
@@ -266,75 +257,12 @@ namespace NekoRay::appmode::win {
                       QSettings::NativeFormat);
         return net.value(QStringLiteral("Release")).toInt();
     }
-
-    // mod26: DNS servers configured on the user's adapters, in
-    // preference order (adapters with a gateway first). Used to
-    // decide whether Split DNS can respect the system resolver
-    // (public server, e.g. own AdGuard) or must fall back to
-    // 1.1.1.1 (LAN/router resolver unreachable via the tunnel).
-    // Loopback/TUN/TAP adapters are skipped so a VPN TUN DNS
-    // does not masquerade as the adapter DNS.
-    inline QStringList DetectSystemDnsServers() {
-        QStringList withGateway, withoutGateway;
-        ULONG size = 15000;
-        QByteArray buffer;
-        for (int attempt = 0; attempt < 3; attempt++) {
-            buffer.resize(int(size));
-            const ULONG flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST;
-            const DWORD rc = GetAdaptersAddresses(
-                AF_UNSPEC, flags, nullptr,
-                reinterpret_cast<PIP_ADAPTER_ADDRESSES>(buffer.data()), &size);
-            if (rc == NO_ERROR) break;
-            if (rc != ERROR_BUFFER_OVERFLOW) return {};
-        }
-        auto *adapter =
-            reinterpret_cast<PIP_ADAPTER_ADDRESSES>(buffer.data());
-        for (; adapter != nullptr; adapter = adapter->Next) {
-            if (adapter->OperStatus != IfOperStatusUp) continue;
-            if (adapter->IfType == IF_TYPE_SOFTWARE_LOOPBACK ||
-                adapter->IfType == IF_TYPE_TUNNEL)
-                continue;
-            const QString desc = QString::fromWCharArray(
-                adapter->Description != nullptr ? adapter->Description : L"");
-            if (desc.contains(QStringLiteral("TUN"), Qt::CaseInsensitive) ||
-                desc.contains(QStringLiteral("TAP"), Qt::CaseInsensitive) ||
-                desc.contains(QStringLiteral("WireGuard"), Qt::CaseInsensitive))
-                continue;
-            QStringList &bucket =
-                adapter->FirstGatewayAddress != nullptr ? withGateway
-                                                         : withoutGateway;
-            for (auto *dns = adapter->FirstDnsServerAddress; dns != nullptr;
-                 dns = dns->Next) {
-                char text[64] = {};
-                void *addr = nullptr;
-                if (dns->Address.lpSockaddr->sa_family == AF_INET)
-                    addr = &reinterpret_cast<sockaddr_in *>(
-                                dns->Address.lpSockaddr)
-                                ->sin_addr;
-                else if (dns->Address.lpSockaddr->sa_family == AF_INET6)
-                    addr = &reinterpret_cast<sockaddr_in6 *>(
-                                dns->Address.lpSockaddr)
-                                ->sin6_addr;
-                if (addr == nullptr) continue;
-                if (InetNtopA(dns->Address.lpSockaddr->sa_family, addr, text,
-                              sizeof(text)) == nullptr)
-                    continue;
-                const QString server = QString::fromLatin1(text);
-                if (!bucket.contains(server)) bucket << server;
-            }
-        }
-        QStringList out = withGateway;
-        for (const auto &server: withoutGateway)
-            if (!out.contains(server)) out << server;
-        return out;
-    }
 #else
     inline QString System32Dir() { return QStringLiteral("C:/Windows/System32"); }
     inline DriverStatus QueryDriverStatus() { return DriverStatus(); }
     inline bool IsProxiFyreServiceRunning() { return false; }
     inline bool IsVcRuntimeInstalled() { return false; }
     inline int NetFrameworkRelease() { return 0; }
-    inline QStringList DetectSystemDnsServers() { return {}; }
 #endif
 
     // ---- elevated process launch / stop ----
