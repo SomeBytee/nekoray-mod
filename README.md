@@ -1,8 +1,14 @@
-# Nekoray 2.28-mod28 — Windows x64 (portable)
+# Nekoray 2.28-mod28 — Windows x64 (portable) ⚠ BUG
 
+> **⚠ BUG — mod26, mod27, mod28: do not download/test.**
+> The DNS changes in mod26–mod28 broke Split connection.
+> **Stable ground is mod25** — use mod25 (or mod18 ⭐
+> PERFECT BUILD). From now on every new build is a
+> **pre-release** until tested and promoted to latest.
+>
 > **⚠ BUG — mod23: do not download/test.** Split connection
 > fails to start ("could not allocate local ports") and the
-> bottom Split speed is missing. Fixed in mod24; use mod28/mod27/mod26/mod25/mod24,
+> bottom Split speed is missing. Fixed in mod24; use mod25,
 > mod22, or mod18 ⭐ PERFECT BUILD.
 >
 > **⭐ PERFECT BUILD (2026-12-26): mod18 is marked the perfect
