@@ -1,13 +1,13 @@
-# Nekoray 2.28-mod24 — Windows x64 (portable)
+# Nekoray 2.28-mod25 — Windows x64 (portable)
 
 > **⚠ BUG — mod23: do not download/test.** Split connection
 > fails to start ("could not allocate local ports") and the
-> bottom Split speed is missing. Fixed in mod24; use mod24,
+> bottom Split speed is missing. Fixed in mod24; use mod25/mod24,
 > mod22, or mod18 ⭐ PERFECT BUILD.
 >
 > **⭐ PERFECT BUILD (2026-12-26): mod18 is marked the perfect
 > build for now** — Split connection (ProxiFyre) + System Proxy
-> conflict fixed and confirmed. mod19-mod24 build on it;
+> conflict fixed and confirmed. mod19-mod25 build on it;
 > mod18 remains the marked perfect build until a newer build
 > is confirmed on Windows.
 
@@ -17,10 +17,26 @@ improvements added on top. Existing profiles and saved settings
 are preserved. Unsigned exe; SmartScreen may warn.
 
 **Download:** see the [Releases](../../releases) page for the
-Windows ZIP (`nekoray-2.28-mod24-windows64.zip`, tag `2.28-mod24`).
+Windows ZIP (`nekoray-2.28-mod25-windows64.zip`, tag `2.28-mod25`).
 Extract fresh and copy your old `config` folder over. Verify the
 ZIP against the release's `SHA256SUMS.txt` (the CI-built ZIP hash
 is published there; it differs from any locally built copy).
+
+New in mod25:
+- **Reality configs fixed.** Plain VLESS/Trojan/VMess Reality
+  (security=reality, pbk/sid) on tcp/ws/grpc/httpupgrade/xhttp
+  was routed to the internal V2Ray 5.3.0 core, which has no
+  Reality support at all: it dropped pbk/sid/spx/flow and dialed
+  plain TLS, so Reality servers dropped the connection (EOF,
+  HTTP Unavailable) while the same configs worked in v2rayN.
+  Now every Reality profile runs on the bundled Xray external
+  core through the usual mapping, so routing, TUN/VPN, System
+  Proxy, Split chain, stats, ping and speed test keep working.
+  Reality config/export carries no allowInsecure (authentication
+  is pbk/sid/sni/fingerprint), fingerprint defaults to chrome
+  and is kept on import for every transport, headerType=none is
+  omitted. Note Xray Reality itself only supports RAW (tcp),
+  XHTTP and gRPC transports.
 
 New in mod24:
 - **Split start fixed (mod23 ⚠ BUG).** mod23 required 65

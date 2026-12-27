@@ -1214,3 +1214,32 @@ logged on start. Status bar label_speed always shows Proxy /
 Direct / Split lines (Split 0.00 B/s while off/failed).
 Downgrade picker IsBugVersion includes mod23. Harness:
 test/mod24_harness.cpp. GUI rebuild as §4.
+
+## 31. mod25: Reality profiles on external Xray core
+
+Plain Reality (VLESS/Trojan/VMess, security=reality) on
+tcp/ws/grpc/httpupgrade was routed to the internal V2Ray 5.3.0
+core (only xhttp/httpupgrade/kcp + VLESS encryption were
+external). BuildStreamSettingsV2Ray has no Reality: pbk/sid/spx
+and flow dropped, plain TLS + allowInsecure dialed, server EOF,
+HTTP Unavailable (real-Windows log; same config 193 ms in
+v2rayN/Xray). Fix: V2rayStreamSettings::IsReality() (stored
+security="tls"+pbk, or security="reality"; stale pbk with
+security off is not Reality) included in TrojanVLESSBean::
+NeedXrayExternal and VMessBean::NeedXrayExternal, so
+NeedExternal=1 mapping for every Reality transport; main-core
+routing/TUN/System Proxy/Split chain/stats/ping unchanged.
+BuildXrayExternal: Reality branch for both stored forms, pbk
+required (clear error), no allowInsecure/insecure/alpn in
+Reality config, fingerprint default chrome + V2Ray preset names
+normalized (chrome_100->chrome, randomizedalpn->randomized),
+headerType=none omitted (tcp/kcp), grpc authority/multiMode,
+ws early data. Import keeps fp for every transport (was dropped
+for plain Reality under V2Ray core), grpc authority/mode, tcp
+header path; export drops allowInsecure for Reality and keeps
+fp; Clash VMess reality-opts + client-fingerprint/alpn added.
+Xray Reality supports RAW/XHTTP/gRPC only; ws/httpupgrade
+Reality now fails with that explicit Xray error instead of
+silent unavailable. Harness: test/mod25_harness.cpp (54 checks,
+generated configs validated with xray run -test). GUI rebuild
+as section 4.

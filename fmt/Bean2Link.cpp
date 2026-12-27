@@ -38,9 +38,11 @@ namespace NekoRay::fmt {
         query.addQueryItem("security", security);
 
         if (!stream->sni.isEmpty()) query.addQueryItem("sni", stream->sni);
-        query.addQueryItem("allowInsecure", stream->allow_insecure ? "1" : "0");
+        // Reality has no allowInsecure; exporting 1 misleads other clients.
+        if (security != "reality")
+            query.addQueryItem("allowInsecure", stream->allow_insecure ? "1" : "0");
         if (!stream->alpn.isEmpty()) query.addQueryItem("alpn", stream->alpn);
-        if ((IS_NEKO_BOX || stream->network == "xhttp") && !stream->utlsFingerprint.isEmpty()) {
+        if (!stream->utlsFingerprint.isEmpty()) {
             query.addQueryItem("fp", stream->utlsFingerprint);
         }
         if (!stream->packet_encoding.isEmpty()) query.addQueryItem("packetEncoding", stream->packet_encoding);
@@ -75,10 +77,13 @@ namespace NekoRay::fmt {
             if (!stream->host.isEmpty()) query.addQueryItem("host", stream->host);
         } else if (stream->network == "grpc") {
             if (!stream->path.isEmpty()) query.addQueryItem("serviceName", stream->path);
+            if (!stream->host.isEmpty()) query.addQueryItem("authority", stream->host);
+            if (stream->xhttp_mode == "multi") query.addQueryItem("mode", "multi");
         } else if (stream->network == "tcp") {
             if (stream->header_type == "http") {
                 query.addQueryItem("headerType", "http");
                 query.addQueryItem("host", stream->host);
+                if (!stream->path.isEmpty()) query.addQueryItem("path", stream->path);
             }
         }
 
@@ -129,7 +134,7 @@ namespace NekoRay::fmt {
             {"spx", stream->reality_spx},
             {"mode", stream->xhttp_mode},
             {"extra", stream->xhttp_extra},
-            {"insecure", stream->allow_insecure ? "1" : "0"},
+            {"insecure", (stream->IsReality() || !stream->allow_insecure) ? "0" : "1"},
         };
         return "vmess://" + QJsonObject2QString(N, true).toUtf8().toBase64();
     }

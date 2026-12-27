@@ -679,7 +679,7 @@ namespace NekoRay::sub {
                     bean->stream->network = Node2QString(proxy["network"], "tcp");
                     bean->stream->sni = FIRST_OR_SECOND(Node2QString(proxy["sni"]), Node2QString(proxy["servername"]));
                     bean->stream->allow_insecure = NodeSkipCertVerify(proxy);
-                    if (IS_NEKO_BOX) bean->stream->utlsFingerprint = Node2QString(proxy["client-fingerprint"]);
+                    bean->stream->utlsFingerprint = Node2QString(proxy["client-fingerprint"]);
 
                     // opts
                     auto ws = NodeChild(proxy, {"ws-opts", "ws-opt"});
@@ -776,6 +776,16 @@ namespace NekoRay::sub {
                         bean->stream->host = Node2QString(xhttp["host"]);
                         bean->stream->xhttp_mode = Node2QString(xhttp["mode"]);
                     }
+                    // Clash VMess Reality (same reality-opts as VLESS)
+                    auto reality = NodeChild(proxy, {"reality-opts"});
+                    if (reality.IsMap()) {
+                        bean->stream->security = "tls";
+                        bean->stream->reality_pbk = Node2QString(reality["public-key"]);
+                        bean->stream->reality_sid = Node2QString(reality["short-id"]);
+                    }
+                    bean->stream->utlsFingerprint = Node2QString(proxy["client-fingerprint"]);
+                    auto alpn = Node2QStringList(proxy["alpn"]);
+                    if (!alpn.isEmpty()) bean->stream->alpn = alpn.join(",");
                 } else if (type_clash == "hysteria2") {
                     auto bean = ent->Hysteria2Bean();
                     bean->auth = Node2QString(proxy["password"]);

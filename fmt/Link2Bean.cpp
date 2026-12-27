@@ -84,10 +84,10 @@ namespace NekoRay::fmt {
         stream->pinned_peer_cert_sha256 = GetQueryValue(query, "pcs", "");
         stream->verify_peer_cert_by_name = GetQueryValue(query, "vcn", "");
         stream->ech_config_list = QUrlQuery(url.query()).queryItemValue("ech", QUrl::FullyDecoded);
-        // fp: sing-box internal, or Xray external transports
-        if (IS_NEKO_BOX || stream->network == "xhttp" || stream->network == "httpupgrade") {
-            stream->utlsFingerprint = GetQueryValue(query, "fp", "");
-        }
+        // fp: always keep it. Reality (any transport) and XHTTP run on
+        // the external Xray core and need the fingerprint; dropping it
+        // for plain tcp/ws/grpc Reality was part of the mod24 failure.
+        stream->utlsFingerprint = GetQueryValue(query, "fp", "");
 
         // type
         if (stream->network == "xhttp" || stream->network == "httpupgrade") {
@@ -108,10 +108,14 @@ namespace NekoRay::fmt {
             stream->host = GetQueryValue(query, "host", "").replace("|", ",");
         } else if (stream->network == "grpc") {
             stream->path = GetQueryValue(query, "serviceName", "");
+            stream->host = FIRST_OR_SECOND(GetQueryValue(query, "authority", ""),
+                                           GetQueryValue(query, "host", ""));
+            stream->xhttp_mode = GetQueryValue(query, "mode", ""); // grpc multi
         } else if (stream->network == "tcp") {
             if (GetQueryValue(query, "headerType") == "http") {
                 stream->header_type = "http";
                 stream->host = GetQueryValue(query, "host", "");
+                stream->path = GetQueryValue(query, "path", "");
             }
         }
 
@@ -178,6 +182,7 @@ namespace NekoRay::fmt {
             stream->path = objN["path"].toString();
             stream->sni = objN["sni"].toString();
             stream->header_type = objN["type"].toString();
+            if (stream->header_type == "none") stream->header_type = "";
             auto net = objN["net"].toString().toLower();
             if (net == "splithttp") net = "xhttp";
             if (net == "raw") net = "tcp";
@@ -196,7 +201,7 @@ namespace NekoRay::fmt {
             } else {
                 stream->xhttp_extra = objN["extra"].toString();
             }
-            if (IS_NEKO_BOX || stream->network == "xhttp") stream->utlsFingerprint = objN["fp"].toString();
+            stream->utlsFingerprint = objN["fp"].toString();
             stream->allow_insecure = ParseInsecureDefaultTrue(
                 FIRST_OR_SECOND(objN["insecure"].toVariant().toString(), objN["allowInsecure"].toVariant().toString()));
             // TODO quic & kcp

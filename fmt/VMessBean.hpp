@@ -21,9 +21,14 @@ namespace NekoRay::fmt {
 
         QString DisplayType() override { return "VMess"; };
 
-        // XHTTP runs through the bundled Xray external core
+        // XHTTP and Reality run through the bundled Xray external core
+        bool NeedXrayExternal() const {
+            return stream->IsReality() || stream->network == "xhttp" ||
+                   stream->network == "httpupgrade" || stream->network == "kcp";
+        }
+
         QString DisplayCoreType() override {
-            return (stream->network == "xhttp" || stream->network == "httpupgrade" || stream->network == "kcp") ? "Xray" : software_core_name;
+            return NeedXrayExternal() ? "Xray" : software_core_name;
         };
 
         int NeedExternal(bool isFirstProfile) override;

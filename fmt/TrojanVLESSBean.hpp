@@ -24,9 +24,13 @@ namespace NekoRay::fmt {
 
         QString DisplayType() override { return proxy_type == proxy_VLESS ? "VLESS" : "Trojan"; };
 
-        // XHTTP (and VLESS encryption) run through the bundled Xray external core
+        // XHTTP, VLESS encryption and Reality run through the bundled
+        // Xray external core. The internal V2Ray 5.3.0 core has no Reality
+        // (its stream builder drops pbk/sid/spx/flow and dials plain TLS,
+        // which Reality servers drop: EOF / HTTP Unavailable).
         bool NeedXrayExternal() const {
-            return stream->network == "xhttp" || stream->network == "httpupgrade" || stream->network == "kcp" ||
+            return stream->IsReality() ||
+                   stream->network == "xhttp" || stream->network == "httpupgrade" || stream->network == "kcp" ||
                    (proxy_type == proxy_VLESS && !stream->encryption.isEmpty() && stream->encryption != "none");
         }
 

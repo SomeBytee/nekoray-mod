@@ -35,7 +35,8 @@ namespace NekoRay::fmt {
         // 对应字段 tls
         if (security == "tls") {
             QJsonObject tls{{"enabled", true}};
-            if (allow_insecure || dataStore->skip_cert) tls["insecure"] = true;
+            // Reality authenticates via pbk/sid; insecure must not ride along.
+            if (!IsReality() && (allow_insecure || dataStore->skip_cert)) tls["insecure"] = true;
             if (!sni.trimmed().isEmpty()) tls["server_name"] = sni;
             if (!certificate.trimmed().isEmpty()) {
                 tls["certificate"] = certificate.trimmed();
@@ -44,6 +45,7 @@ namespace NekoRay::fmt {
                 tls["alpn"] = QList2QJsonArray(alpn.split(","));
             }
             auto fp = utlsFingerprint.isEmpty() ? NekoRay::dataStore->utlsFingerprint : utlsFingerprint;
+            if (fp.isEmpty() && IsReality()) fp = "chrome";
             if (!fp.isEmpty()) {
                 tls["utls"] = QJsonObject{
                     {"enabled", true},

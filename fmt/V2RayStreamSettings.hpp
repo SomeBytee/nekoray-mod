@@ -61,6 +61,15 @@ namespace NekoRay::fmt {
             _add(new configItem("ech", &ech_config_list, itemType::string));
         }
 
+        // mod25: Reality is stored as security="tls" + pbk (link import
+        // normalizes security=reality that way); manual/sing-box forms may
+        // carry security="reality" directly. Either is Reality. A stale pbk
+        // with security off/none is not.
+        bool IsReality() const {
+            auto sec = security.trimmed().toLower();
+            return sec == "reality" || (sec == "tls" && !reality_pbk.trimmed().isEmpty());
+        }
+
         QJsonObject BuildStreamSettingsV2Ray();
 
         void BuildStreamSettingsSingBox(QJsonObject *outbound);

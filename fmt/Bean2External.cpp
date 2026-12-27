@@ -299,6 +299,21 @@ namespace NekoRay::fmt {
     // ===== XHTTP / VLESS encryption (external official Xray core) =====
 
     namespace {
+        // Xray Reality/TLS fingerprint names are the short uTLS names.
+        // Profiles imported under the V2Ray core may carry preset names
+        // like chrome_100 / firefox_auto / randomizedalpn; map them to
+        // the Xray name instead of handing Xray an unknown fingerprint.
+        QString NormalizeXrayFingerprint(const QString &fp) {
+            auto f = fp.trimmed().toLower();
+            if (f.isEmpty()) return "chrome";
+            if (f.startsWith("randomized")) return "randomized";
+            if (f == "random") return "random";
+            auto base = f.split('_').first();
+            static const QStringList known = {"chrome", "firefox", "safari", "ios",
+                                              "android", "edge", "360", "qq"};
+            return known.contains(base) ? base : "chrome";
+        }
+
         ExternalBuildResult BuildXrayExternal(AbstractBean *bean, const QString &protocol,
                                               const QString &idOrPassword, const QString &flow,
                                               int vmessAid, const QString &vmessSecurity,
@@ -310,7 +325,7 @@ namespace NekoRay::fmt {
             // so a self-signed server actually connects. Everything else
             // stays on the current Xray.
             bool useLegacyXray = stream->security == "tls" &&
-                                 stream->reality_pbk.trimmed().isEmpty() &&
+                                 !stream->IsReality() &&
                                  (stream->allow_insecure || dataStore->skip_cert) &&
                                  stream->pinned_peer_cert_sha256.trimmed().isEmpty() &&
                                  stream->certificate.trimmed().isEmpty();
@@ -383,24 +398,33 @@ namespace NekoRay::fmt {
                 streamSettings["httpupgradeSettings"] = hu;
             } else if (stream->network == "kcp") {
                 QJsonObject kcp;
-                if (!stream->header_type.isEmpty()) kcp["header"] = QJsonObject{{"type", stream->header_type}};
+                if (!stream->header_type.isEmpty() && stream->header_type != "none")
+                    kcp["header"] = QJsonObject{{"type", stream->header_type}};
                 if (!stream->path.isEmpty()) kcp["seed"] = stream->path;
                 streamSettings["kcpSettings"] = kcp;
             } else if (stream->network == "ws") {
                 QJsonObject ws;
                 if (!stream->path.isEmpty()) ws["path"] = stream->path;
                 if (!stream->host.isEmpty()) ws["headers"] = QJsonObject{{"Host", stream->host}};
+                if (stream->ws_early_data_length > 0) {
+                    ws["maxEarlyData"] = stream->ws_early_data_length;
+                    if (!stream->ws_early_data_name.isEmpty())
+                        ws["earlyDataHeaderName"] = stream->ws_early_data_name;
+                }
                 streamSettings["wsSettings"] = ws;
             } else if (stream->network == "grpc") {
                 QJsonObject grpc;
                 if (!stream->path.isEmpty()) grpc["serviceName"] = stream->path;
+                if (!stream->host.isEmpty()) grpc["authority"] = stream->host;
+                if (stream->xhttp_mode == "multi") grpc["multiMode"] = true;
                 streamSettings["grpcSettings"] = grpc;
             } else if (stream->network == "http") {
                 QJsonObject http;
                 if (!stream->path.isEmpty()) http["path"] = stream->path;
                 if (!stream->host.isEmpty()) http["host"] = QList2QJsonArray(stream->host.split(","));
                 streamSettings["httpSettings"] = http;
-            } else if (stream->network == "tcp" && !stream->header_type.isEmpty()) {
+            } else if (stream->network == "tcp" && !stream->header_type.isEmpty() &&
+                       stream->header_type != "none") {
                 QJsonObject header{{"type", stream->header_type}};
                 if (stream->header_type == "http") {
                     header["request"] = QJsonObject{
@@ -411,14 +435,22 @@ namespace NekoRay::fmt {
                 streamSettings["tcpSettings"] = QJsonObject{{"header", header}};
             }
 
-            if (stream->security == "tls") {
+            if (stream->security == "tls" || stream->IsReality()) {
                 auto serverName = stream->sni;
                 if (serverName.isEmpty() && !IsIpAddress(bean->serverAddress)) serverName = bean->serverAddress;
-                if (!stream->reality_pbk.trimmed().isEmpty()) {
+                if (stream->IsReality()) {
+                    // Reality has no allowInsecure: authentication is the
+                    // pbk/sid handshake. allow_insecure / skip_cert (both
+                    // default-on in this mod) must not leak into the config,
+                    // and alpn is left to the uTLS fingerprint.
+                    if (stream->reality_pbk.trimmed().isEmpty()) {
+                        result.error = "Reality profile is missing its public key (pbk)";
+                        return result;
+                    }
                     streamSettings["security"] = "reality";
                     QJsonObject reality;
                     if (!serverName.isEmpty()) reality["serverName"] = serverName;
-                    reality["fingerprint"] = stream->utlsFingerprint.isEmpty() ? "chrome" : stream->utlsFingerprint;
+                    reality["fingerprint"] = NormalizeXrayFingerprint(stream->utlsFingerprint);
                     reality["publicKey"] = stream->reality_pbk.trimmed();
                     if (!stream->reality_sid.trimmed().isEmpty()) reality["shortId"] = stream->reality_sid.trimmed();
                     reality["spiderX"] = stream->reality_spx.isEmpty() ? "/" : stream->reality_spx;
@@ -492,7 +524,7 @@ namespace NekoRay::fmt {
 
     int VMessBean::NeedExternal(bool isFirstProfile) {
         Q_UNUSED(isFirstProfile)
-        return (stream->network == "xhttp" || stream->network == "httpupgrade" || stream->network == "kcp") ? 1 : 0;
+        return NeedXrayExternal() ? 1 : 0;
     }
 
     ExternalBuildResult VMessBean::BuildExternal(int mapping_port, int socks_port, int external_stat) {

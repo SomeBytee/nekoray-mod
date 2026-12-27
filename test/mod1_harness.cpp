@@ -243,7 +243,7 @@ int main(int argc, char *argv[]) {
                                 "?encryption=none&security=reality&type=tcp&sni=www.microsoft.com&fp=chrome"
                                 "&pbk=ttydHOoTDM830M9UgE4n6Squ-tIAYMLzbnp4yDqlByM&sid=abcd&flow=xtls-rprx-vision#old"),
               "old vless reality tcp parse");
-        CHECK(bean.NeedExternal(true) == 0, "old vless stays internal");
+        CHECK(bean.NeedExternal(true) == 1, "mod25: plain reality tcp external xray");
         CHECK(bean.flow == "xtls-rprx-vision", "old vless flow");
 
         TrojanVLESSBean trojan(TrojanVLESSBean::proxy_Trojan);
