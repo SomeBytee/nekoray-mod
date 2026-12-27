@@ -35,6 +35,7 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QPointer>
+#include <QSettings>
 #include <QProcess>
 #include <QProgressDialog>
 #include <QPushButton>
@@ -46,26 +47,82 @@
 namespace {
     using namespace NekoRay::appupdate;
 
-    // Network manager configured like the subscription updater:
-    // through the running profile when "use proxy for subscription"
-    // is on, ignore-TLS only when sub_insecure is on (GitHub has a
-    // valid certificate; verification is the default).
-    QNetworkAccessManager *MakeNam(QObject *parent) {
+    // mod30: network manager for a chosen route. Direct sets
+    // QNetworkProxy::NoProxy explicitly on the manager, so the
+    // check, every redirect, SHA256SUMS and the ZIP all bypass
+    // any proxy. ThroughProxy uses the connected profile's
+    // local inbound even when "Use proxy for subscription
+    // update" is off (the user just chose it). The silent
+    // background glow check passes background=true and keeps
+    // the old behaviour (proxy only if sub_use_proxy is on).
+    QNetworkAccessManager *MakeNam(QObject *parent, UpdateRoute route,
+                                   bool background = false) {
         auto *nam = new QNetworkAccessManager(parent);
-        if (NekoRay::dataStore->sub_use_proxy && NekoRay::dataStore->started_id >= 0) {
-            QNetworkProxy p;
-            p.setType(IS_NEKO_BOX ? QNetworkProxy::HttpProxy : QNetworkProxy::Socks5Proxy);
-            p.setHostName("127.0.0.1");
-            p.setPort((quint16) NekoRay::dataStore->inbound_socks_port);
-            if (NekoRay::dataStore->inbound_auth->NeedAuth()) {
-                p.setUser(NekoRay::dataStore->inbound_auth->username);
-                p.setPassword(NekoRay::dataStore->inbound_auth->password);
-            }
-            auto cap = p.capabilities();
-            p.setCapabilities(cap | QNetworkProxy::HostNameLookupCapability);
-            nam->setProxy(p);
+        UpdateProxyConfig c;
+        c.route = route;
+        c.profileStarted = NekoRay::dataStore->started_id >= 0;
+        c.useProxySetting = NekoRay::dataStore->sub_use_proxy;
+        c.requireUseProxySetting = background;
+        c.httpProxy = IS_NEKO_BOX;
+        c.port = (quint16) NekoRay::dataStore->inbound_socks_port;
+        if (NekoRay::dataStore->inbound_auth->NeedAuth()) {
+            c.user = NekoRay::dataStore->inbound_auth->username;
+            c.password = NekoRay::dataStore->inbound_auth->password;
         }
+        nam->setProxy(ResolveUpdateProxy(c));
         return nam;
+    }
+
+    QString UpdateRouteLabel(UpdateRoute route) {
+        return route == UpdateRoute::Direct
+                   ? QObject::tr("Direct (no proxy)")
+                   : QObject::tr("Through Nekoray proxy");
+    }
+
+    // mod30: ask before any check/download. Remembers the last
+    // choice in config/update.ini; default Through Nekoray
+    // proxy. Cancel returns false and nothing happens.
+    bool AskUpdateRoute(QWidget *parent, const QString &title,
+                        UpdateRoute *out) {
+        QSettings settings(QApplication::applicationDirPath() +
+                               "/config/update.ini",
+                           QSettings::IniFormat);
+        const UpdateRoute remembered =
+            ParseUpdateRoute(settings.value("route", "proxy").toString());
+        const bool profileStarted = NekoRay::dataStore->started_id >= 0;
+        QMessageBox box(QMessageBox::Question, title,
+                        QObject::tr("How should Nekoray connect to GitHub "
+                                    "for this check and download?\n\n"
+                                    "Through Nekoray proxy: use the profile "
+                                    "connected inside Nekoray.\n"
+                                    "Direct (no proxy): your own internet "
+                                    "connection, no proxy at all.%1")
+                            .arg(profileStarted
+                                     ? QString()
+                                     : QObject::tr("\n\nNo profile is connected "
+                                                   "right now, so Through "
+                                                   "Nekoray proxy is "
+                                                   "unavailable — start a "
+                                                   "profile first, or use "
+                                                   "Direct.")),
+                        QMessageBox::NoButton, parent);
+        auto *btnProxy = box.addButton(QObject::tr("Through Nekoray proxy"),
+                                       QMessageBox::AcceptRole);
+        auto *btnDirect = box.addButton(QObject::tr("Direct (no proxy)"),
+                                        QMessageBox::AcceptRole);
+        box.addButton(QMessageBox::Cancel);
+        btnProxy->setEnabled(profileStarted);
+        box.setDefaultButton(profileStarted &&
+                                     remembered == UpdateRoute::ThroughProxy
+                                 ? btnProxy
+                                 : btnDirect);
+        box.exec();
+        if (box.clickedButton() == btnProxy) *out = UpdateRoute::ThroughProxy;
+        else if (box.clickedButton() == btnDirect) *out = UpdateRoute::Direct;
+        else return false;
+        settings.setValue("route", UpdateRouteName(*out));
+        settings.sync();
+        return true;
     }
 
     QNetworkRequest MakeRequest(const QUrl &url) {
@@ -210,7 +267,7 @@ void MainWindow::setUpdateAvailableGlow(bool available,
 
 void MainWindow::backgroundUpdateCheckOnce() {
     if (updateBusy) return; // manual flow in progress
-    auto *nam = MakeNam(this);
+    auto *nam = MakeNam(this, UpdateRoute::ThroughProxy, true);
     auto *reply = nam->get(MakeRequest(QUrl(RepoApiLatestUrl())));
     auto *timeout = new QTimer(reply);
     timeout->setSingleShot(true);
@@ -260,11 +317,14 @@ void MainWindow::CheckUpdate() {
         show_log_impl(tr("[Update] Already checking/downloading..."));
         return;
     }
+    UpdateRoute route;
+    if (!AskUpdateRoute(this, tr("Update app"), &route)) return;
     updateBusy = true;
     auto finishBusy = [] { updateBusy = false; };
 
-    show_log_impl(tr("[Update] Checking %1 ...").arg(RepoApiLatestUrl()));
-    auto *nam = MakeNam(this);
+    show_log_impl(tr("[Update] Checking %1 (%2) ...")
+                      .arg(RepoApiLatestUrl(), UpdateRouteLabel(route)));
+    auto *nam = MakeNam(this, route);
     auto *reply = nam->get(MakeRequest(QUrl(RepoApiLatestUrl())));
     auto *timeout = new QTimer(reply);
     timeout->setSingleShot(true);
@@ -284,10 +344,8 @@ void MainWindow::CheckUpdate() {
             show_log_impl(tr("[Update] Check failed: %1").arg(errStr));
             MessageBoxWarning(tr("Update app"),
                               tr("Could not check for updates:\n%1\n\n"
-                                 "If GitHub is unreachable directly, start a "
-                                 "profile and enable \"Use proxy for "
-                                 "subscription update\" in Basic Settings, "
-                                 "then try again.")
+                                 "Try again and pick the other connection "
+                                 "option (Through Nekoray proxy / Direct).")
                                   .arg(errStr));
             return;
         }
@@ -357,7 +415,7 @@ void MainWindow::CheckUpdate() {
             return;
         }
 
-        downloadAndInstallRelease(info, tr("Update app"));
+        downloadAndInstallRelease(info, tr("Update app"), route);
     });
 }
 
@@ -370,7 +428,8 @@ void MainWindow::CheckUpdate() {
 // staged bundle replaces the install preserving config/ and
 // proxifyre/ (robocopy without /PURGE) and relaunches.
 void MainWindow::downloadAndInstallRelease(const ReleaseInfo &info,
-                                           const QString &dialogTitle) {
+                                           const QString &dialogTitle,
+                                           UpdateRoute route) {
     auto finishBusy = [] { updateBusy = false; };
     auto asset = SelectZipAsset(info);
     if (asset.name.isEmpty()) {
@@ -390,7 +449,7 @@ void MainWindow::downloadAndInstallRelease(const ReleaseInfo &info,
     const QString zipPath = updateDir + "/" + asset.name;
     const QString partPath = zipPath + ".part";
 
-    auto *dlNam = MakeNam(this);
+    auto *dlNam = MakeNam(this, route);
     auto *dialog = new QProgressDialog(this);
     dialog->setWindowTitle(dialogTitle);
     dialog->setRange(0, 100);
@@ -645,11 +704,14 @@ void MainWindow::DowngradeVersion() {
         show_log_impl(tr("[Update] Already checking/downloading..."));
         return;
     }
-    updateBusy = true;
     const QString title = tr("Downgrade version");
-    show_log_impl(tr("[Update] Loading available versions..."));
+    UpdateRoute route;
+    if (!AskUpdateRoute(this, title, &route)) return;
+    updateBusy = true;
+    show_log_impl(tr("[Update] Loading available versions (%1)...")
+                      .arg(UpdateRouteLabel(route)));
 
-    auto *nam = MakeNam(this);
+    auto *nam = MakeNam(this, route);
     auto *dialog = new QProgressDialog(this);
     dialog->setWindowTitle(title);
     dialog->setLabelText(tr("Loading available versions from GitHub..."));
@@ -827,7 +889,7 @@ void MainWindow::DowngradeVersion() {
             if (answer != QMessageBox::Yes) continue; // back to the list
             show_log_impl(tr("[Update] Installing chosen version %1 (current %2)")
                               .arg(info.tag, current));
-            downloadAndInstallRelease(info, title); // owns updateBusy
+            downloadAndInstallRelease(info, title, route); // owns updateBusy
             return;
         }
     };
@@ -869,10 +931,8 @@ void MainWindow::DowngradeVersion() {
                     MessageBoxWarning(
                         title,
                         tr("Could not load the version list:\n%1\n\n"
-                           "If GitHub is unreachable directly, start a "
-                           "profile and enable \"Use proxy for "
-                           "subscription update\" in Basic Settings, "
-                           "then try again.")
+                           "Try again and pick the other connection "
+                           "option (Through Nekoray proxy / Direct).")
                             .arg(why));
                     return;
                 }

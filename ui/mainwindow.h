@@ -36,6 +36,7 @@ namespace NekoRay::sys {
 }
 namespace NekoRay::appupdate {
     struct ReleaseInfo;
+    enum class UpdateRoute;
 }
 
 QT_BEGIN_NAMESPACE
@@ -371,7 +372,8 @@ private:
     // Shared verified download+install for a chosen release;
     // caller confirmed and set the busy flag.
     void downloadAndInstallRelease(const NekoRay::appupdate::ReleaseInfo &info,
-                                   const QString &dialogTitle);
+                                   const QString &dialogTitle,
+                                   NekoRay::appupdate::UpdateRoute route);
 
     // mod15: Program menu "Install update from ZIP..." — same
     // staging/validation/apply machinery as CheckUpdate, from a

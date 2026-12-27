@@ -12,6 +12,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QNetworkProxy>
 #include <QRegularExpression>
 #include <QString>
 #include <QStringList>
@@ -205,6 +206,54 @@ namespace NekoRay::appupdate {
     inline bool IsPerfectBuild(const QString &tag) { return ModNumberOf(tag) == 18; }
     inline bool IsCurrentVersion(const QString &tag, const QString &current) {
         return CompareVersions(tag, current) == 0;
+    }
+
+    // mod30: manual Update app / Downgrade version route choice.
+    // ThroughProxy = the profile connected inside Nekoray (its
+    // local inbound), regardless of the subscription-proxy
+    // setting; Direct = explicitly no proxy at all, even if a
+    // profile/System Proxy is on. The silent background glow
+    // check keeps its old behaviour (proxy only when
+    // sub_use_proxy is on) via requireUseProxySetting.
+    enum class UpdateRoute { ThroughProxy, Direct };
+    inline QString UpdateRouteName(UpdateRoute r) {
+        return r == UpdateRoute::Direct ? QStringLiteral("direct")
+                                        : QStringLiteral("proxy");
+    }
+    inline UpdateRoute ParseUpdateRoute(const QString &name) {
+        return name.trimmed().compare(QStringLiteral("direct"),
+                                      Qt::CaseInsensitive) == 0
+                   ? UpdateRoute::Direct
+                   : UpdateRoute::ThroughProxy; // default: proxy
+    }
+    struct UpdateProxyConfig {
+        UpdateRoute route = UpdateRoute::ThroughProxy;
+        bool profileStarted = false;
+        bool useProxySetting = false;       // sub_use_proxy
+        bool requireUseProxySetting = false; // background check only
+        bool httpProxy = false;              // nekobox inbound
+        quint16 port = 0;
+        QString user;
+        QString password;
+    };
+    inline QNetworkProxy ResolveUpdateProxy(const UpdateProxyConfig &c) {
+        if (c.route == UpdateRoute::Direct)
+            return QNetworkProxy(QNetworkProxy::NoProxy);
+        if (!c.profileStarted ||
+            (c.requireUseProxySetting && !c.useProxySetting))
+            return QNetworkProxy(QNetworkProxy::NoProxy);
+        QNetworkProxy p;
+        p.setType(c.httpProxy ? QNetworkProxy::HttpProxy
+                              : QNetworkProxy::Socks5Proxy);
+        p.setHostName(QStringLiteral("127.0.0.1"));
+        p.setPort(c.port);
+        if (!c.user.isEmpty() || !c.password.isEmpty()) {
+            p.setUser(c.user);
+            p.setPassword(c.password);
+        }
+        p.setCapabilities(p.capabilities() |
+                          QNetworkProxy::HostNameLookupCapability);
+        return p;
     }
 
     // mod27: background update check + gentle glow. Pure logic

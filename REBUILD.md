@@ -1317,3 +1317,22 @@ Kept mod27 glow (AppUpdate/mainwindow/app_update).
 IsBugVersion now mod10-16, mod23, mod26-28. Harness
 test/mod29_harness.cpp. Release workflow must publish
 prerelease:true, make_latest:false (see release-workflow/).
+
+## 36. mod30 PRE-RELEASE: Update route choice proxy/direct
+
+Clicking Update app (or Downgrade version) first asks:
+Through Nekoray proxy vs Direct (no proxy), Cancel = no-op.
+Choice remembered in config/update.ini (route=proxy|direct,
+default proxy); proxy button disabled when no profile is
+connected. Pure logic in main/AppUpdate.hpp (UpdateRoute,
+ResolveUpdateProxy): Direct => QNetworkProxy::NoProxy set
+explicitly on the QNetworkAccessManager, so check,
+redirects, SHA256SUMS and ZIP all bypass any proxy;
+ThroughProxy => connected profile's local inbound
+(Socks5, Http for nekobox, auth + HostNameLookup) even
+when sub_use_proxy is off. Silent background glow check
+unchanged (proxy only when sub_use_proxy on, via
+requireUseProxySetting). Route threaded CheckUpdate /
+DowngradeVersion -> downloadAndInstallRelease(info,title,
+route). Harness test/mod30_harness.cpp. Split/DNS files
+untouched (mod25 identical). Pre-release until tested.

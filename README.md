@@ -1,4 +1,4 @@
-# Nekoray 2.28-mod29 — Windows x64 (portable) PRE-RELEASE (untested)
+# Nekoray 2.28-mod30 — Windows x64 (portable) PRE-RELEASE (untested)
 
 > **⚠ BUG — mod26, mod27, mod28: do not download/test.**
 > The DNS changes in mod26–mod28 broke Split connection.
@@ -13,7 +13,7 @@
 >
 > **⭐ PERFECT BUILD (2026-12-26): mod18 is marked the perfect
 > build for now** — Split connection (ProxiFyre) + System Proxy
-> conflict fixed and confirmed. mod19-mod29 build on it;
+> conflict fixed and confirmed. mod19-mod30 build on it;
 > mod18 remains the marked perfect build until a newer build
 > is confirmed on Windows.
 
@@ -23,10 +23,21 @@ improvements added on top. Existing profiles and saved settings
 are preserved. Unsigned exe; SmartScreen may warn.
 
 **Download:** see the [Releases](../../releases) page for the
-Windows ZIP (`nekoray-2.28-mod29-windows64.zip`, tag `2.28-mod29`, pre-release until tested).
+Windows ZIP (`nekoray-2.28-mod30-windows64.zip`, tag `2.28-mod30`, pre-release until tested).
 Extract fresh and copy your old `config` folder over. Verify the
 ZIP against the release's `SHA256SUMS.txt` (the CI-built ZIP hash
 is published there; it differs from any locally built copy).
+
+New in mod30 (PRE-RELEASE, untested):
+- **Update app asks how to connect**: "Through Nekoray
+  proxy" (the profile connected inside Nekoray) or
+  "Direct (no proxy)" (your own internet, no proxy at
+  all). The choice covers the check, SHA256SUMS and the
+  ZIP download, is remembered for next time (default:
+  Through Nekoray proxy), and Cancel does nothing. If no
+  profile is connected, Through Nekoray proxy is disabled.
+  Downgrade version asks the same way. Split/DNS are
+  unchanged from mod25 (stable ground).
 
 New in mod29 (PRE-RELEASE, untested):
 - **Split/DNS restored exactly to mod25** (stable ground).
