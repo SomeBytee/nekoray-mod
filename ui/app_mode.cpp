@@ -800,24 +800,15 @@ namespace {
         };
         auto cfgJson = NekoRay::appmode::BuildProxiFyreConfigJson(s->socksPort, params.apps,
                                                                    params.options, params.appDir);
-        if (params.options.dnsProxy) {
-            if (params.options.DnsPreserveDestination()) {
-                ui.log(QObject::tr("[AppMode] Split DNS: respecting system DNS "
-                                   "(adapter DNS: %1); queries go through the "
-                                   "tunnel to the server asked, no 1.1.1.1 override.")
-                           .arg(params.options.dnsDetectedSystem));
-            } else if (params.options.dnsRespectSystem) {
-                ui.log(QObject::tr("[AppMode] Split DNS: system DNS (%1) is "
-                                   "LAN/router or undetected and cannot be "
-                                   "reached through the tunnel; using 1.1.1.1.")
-                           .arg(params.options.dnsDetectedSystem.isEmpty()
-                                    ? QObject::tr("none detected")
-                                    : params.options.dnsDetectedSystem));
-            } else {
-                ui.log(QObject::tr("[AppMode] Split DNS: forced to 1.1.1.1 "
-                                   "(Respect system DNS off)."));
-            }
-        }
+        // mod28: DNS is never captured globally; only selected
+        // apps' traffic is tunneled. Log it plainly so AdGuard
+        // client IPs are never a mystery again.
+        ui.log(QObject::tr("[AppMode] Split DNS: not captured — DNS stays "
+                           "direct on the adapter/system resolver%1; only "
+                           "selected apps' traffic uses the Split config.")
+                   .arg(params.options.dnsDetectedSystem.isEmpty()
+                            ? QString()
+                            : QObject::tr(" (%1)").arg(params.options.dnsDetectedSystem)));
         QString writeError;
         if (!NekoRay::appmode::win::WriteFileAtomically(
                 NekoRay::appmode::win::ProxiFyreConfigPath(params.appDir),
@@ -1508,7 +1499,7 @@ namespace {
         params->ent = ent;
         params->apps = apps;
         params->options.includeChildren = NekoRay::dataStore->appmode_include_children;
-        params->options.dnsProxy = NekoRay::dataStore->appmode_dns_proxy;
+        params->options.dnsProxy = false; // mod28: global DNS capture removed
         params->options.bypassLan = NekoRay::dataStore->appmode_bypass_lan;
         // mod26: resolve Split DNS destination once per start.
         params->options.dnsRespectSystem =

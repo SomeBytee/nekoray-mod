@@ -83,23 +83,19 @@ int main(int argc, char *argv[]) {
     ProxiFyreOptions respect;
     respect.dnsServerOverride = ResolveDnsOverride(true, {"185.154.155.160"});
     auto cfg = BuildProxiFyreConfigJson(20801, apps, respect, "C:/Nekoray");
-    auto dns = cfg.value("dns").toObject();
-    CHECK(dns.value("mode").toString() == "Proxy", "dns still Proxy (no leak)");
-    CHECK(!dns.contains("serverOverride"), "serverOverride omitted when respecting");
+    CHECK(!cfg.contains("dns"), "mod28: no global dns section");
     CHECK(respect.DnsPreserveDestination(), "preserve-destination derived");
     // forced: override present
     ProxiFyreOptions forced;
     forced.dnsRespectSystem = false;
     forced.dnsServerOverride = ResolveDnsOverride(false, {"185.154.155.160"});
     auto cfgF = BuildProxiFyreConfigJson(20801, apps, forced, "C:/Nekoray");
-    CHECK(cfgF.value("dns").toObject().value("serverOverride").toString() == "1.1.1.1",
-          "forced mode writes serverOverride 1.1.1.1");
+    CHECK(!cfgF.contains("dns"), "mod28: forced mode still no global dns");
     CHECK(!forced.DnsPreserveDestination(), "forced mode not preserve");
     // dns off: no dns section regardless
     ProxiFyreOptions off; off.dnsProxy = false;
     CHECK(!BuildProxiFyreConfigJson(20801, apps, off, "C:/N").contains("dns"),
           "dns off omits dns section");
-    CHECK(!off.DnsPreserveDestination(), "dns off not preserve");
 
     // private core: preserve -> no dns-out hijack, both cores
     auto vPreserve = MakeAppModeCoreConfig(V2Cfg(), false, 32000, apps, true);

@@ -411,7 +411,13 @@ namespace NekoRay::appmode {
 
     struct ProxiFyreOptions {
         bool includeChildren = true; // route descendants of matched apps too
-        bool dnsProxy = true;        // global port-53 via the tunnel
+        // mod28: DEPRECATED/ignored. ProxiFyre DNS Proxy mode is
+        // global (every process, incl. Dnscache) and there is no
+        // per-app port-53 mode, so it is never emitted anymore:
+        // Split must only touch selected apps. Kept so old
+        // settings/harnesses load; BuildProxiFyreConfigJson
+        // ignores it.
+        bool dnsProxy = false;
         bool bypassLan = true;       // LAN destinations stay direct
         // mod26: respect the DNS server the system/app asked
         // (adapter DNS, explicit nslookup server) instead of
@@ -424,8 +430,11 @@ namespace NekoRay::appmode {
         bool dnsRespectSystem = true;
         QString dnsServerOverride;
         QString dnsDetectedSystem; // for log/UI, may be empty
+        // Applies to DNS that reaches the private core via the
+        // main-core chain (System Proxy/VPN): preserve the asked
+        // server instead of hijacking to core DNS.
         bool DnsPreserveDestination() const {
-            return dnsProxy && dnsRespectSystem && dnsServerOverride.isEmpty();
+            return dnsRespectSystem && dnsServerOverride.isEmpty();
         }
     };
 
@@ -669,25 +678,22 @@ namespace NekoRay::appmode {
         return out;
     }
 
-    // app-config.json for the portable engine folder. mod19:
-    // up to three rules to the same private-instance SOCKS, in
-    // order: TCP-only entries (supportedProtocols ["TCP"], UDP
-    // never captured = direct own internet, Discord voice),
-    // UDP-only entries (["UDP"], TCP direct, game UDP via
-    // config), Full entries (["TCP","UDP"], historical).
-    // Direct entries (neither checked) are added to excludes.
-    // A rule is emitted only when it has entries, except the
-    // Full rule is also emitted (empty appNames, matches
-    // nothing) when DNS Proxy mode is on: dns.proxyId must name
-    // a TCP+UDP rule. DNS Proxy mode is GLOBAL (every process's
-    // port 53, Windows resolves in Dnscache): on = all DNS via
-    // the Split config regardless of the TCP/UDP checkboxes
-    // (incl. TCP-only apps' DNS and Direct entries'; voice/game
-    // UDP still follows its checkbox), off = all port-53 direct
-    // for every mode (incl. UDP-only apps' DNS). Panel labels it
-    // exactly that way. serverOverride pins the resolver reached
-    // through the tunnel. Known limit: fragmented IPv6 UDP is
-    // not redirected and passes direct.
+    // app-config.json for the portable engine folder. One rule
+    // PER ENTRY (mod23), each to the entry's own private inbound
+    // port, protocols per its TCP/UDP checkboxes; Direct entries
+    // are excludes.
+    //
+    // mod28 DNS: NO global dns section, ever. ProxiFyre's DNS
+    // Proxy mode captures port 53 for EVERY process (Windows
+    // resolves centrally in Dnscache), so with it on, every app
+    // on the PC resolved through the Split config — AdGuard
+    // showed the tunnel exit as client for unrelated apps.
+    // ProxiFyre has no per-app DNS mode and port 53 bypasses
+    // per-app rules in Direct mode, so conventional DNS stays
+    // direct on the adapter/system resolver for split and
+    // non-split apps alike (client = home IP in AdGuard).
+    // DNS that reaches the private core via the main-core chain
+    // (System Proxy/VPN) still honors Respect system DNS.
     inline QJsonObject BuildProxiFyreConfigJson(int socksPort,
                                                 const QList<AppRoutingEntry> &apps,
                                                 const ProxiFyreOptions &options,
@@ -718,14 +724,7 @@ namespace NekoRay::appmode {
             };
         };
         QJsonArray proxies;
-        // Dedicated DNS rule on the base port (unattributed):
-        // dns.proxyId must name a TCP+UDP rule.
-        if (options.dnsProxy) {
-            proxies += makeRule(ProxiFyreRuleId(), QJsonArray{},
-                                QJsonArray{QStringLiteral("TCP"),
-                                           QStringLiteral("UDP")},
-                                socksPort);
-        }
+        // mod28: no dedicated DNS rule / dns section (global).
         for (const int i: SplitEntryRuleOrder(enabled)) {
             const auto &e = enabled[i];
             if (e.mode == SplitAppMode::Direct) continue;
@@ -753,18 +752,6 @@ namespace NekoRay::appmode {
             {QStringLiteral("proxies"), proxies},
             {QStringLiteral("excludes"), excludes},
         };
-        if (options.dnsProxy) {
-            QJsonObject dns{
-                {QStringLiteral("mode"), QStringLiteral("Proxy")},
-                {QStringLiteral("proxyId"), ProxiFyreRuleId()},
-            };
-            // mod26: omit serverOverride when respecting system
-            // DNS — ProxiFyre then asks the proxy for the server
-            // Windows/the app originally queried.
-            if (!options.dnsServerOverride.isEmpty())
-                dns[QStringLiteral("serverOverride")] = options.dnsServerOverride;
-            cfg[QStringLiteral("dns")] = dns;
-        }
         return cfg;
     }
 

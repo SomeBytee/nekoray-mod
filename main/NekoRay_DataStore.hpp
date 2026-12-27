@@ -175,7 +175,7 @@ namespace NekoRay {
         QString appmode_apps = "";
         // mod16 ProxiFyre options (all default on).
         bool appmode_include_children = true;
-        bool appmode_dns_proxy = true;
+        bool appmode_dns_proxy = false; // mod28 deprecated: global DNS capture removed, ignored
         // mod26: respect system/adapter DNS (default on) instead
         // of forcing 1.1.1.1 for Split DNS.
         bool appmode_dns_respect_system = true;

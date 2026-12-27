@@ -167,8 +167,8 @@ int main(int argc, char *argv[]) {
         opt.bypassLan = true;
         auto cfg = appmode::BuildProxiFyreConfigJson(23456, apps, opt, "C:\\Nekoray");
         auto proxies = cfg["proxies"].toArray();
-        // mod23: DNS rule + one rule per entry to its own port.
-        CHECK(proxies.count() == 5, "proxifyre: DNS + per-entry rules");
+        // mod28: one rule per entry, no global DNS rule.
+        CHECK(proxies.count() == 4, "proxifyre: per-entry rules only");
         QMap<QString, QJsonObject> byId;
         for (const auto &v: proxies) byId[v.toObject()["id"].toString()] = v.toObject();
         CHECK(byId["nekoray-split-0"]["supportedProtocols"].toArray() == QJsonArray{"TCP"} &&
@@ -181,9 +181,8 @@ int main(int argc, char *argv[]) {
         CHECK(byId["nekoray-split-3"]["supportedProtocols"].toArray() == (QJsonArray{"TCP", "UDP"}) &&
                   byId["nekoray-split-3"]["socks5ProxyEndpoint"].toString() == "127.0.0.1:23460",
               "proxifyre: full entry own port TCP+UDP");
-        CHECK(cfg["dns"].toObject()["proxyId"].toString() == "nekoray-split" &&
-                  byId["nekoray-split"]["appNames"].toArray().isEmpty(),
-              "proxifyre: DNS proxyId names base DNS rule");
+        CHECK(!cfg.contains("dns") && !byId.contains("nekoray-split"),
+              "proxifyre: no global DNS section/rule (mod28)");
         CHECK(cfg["excludes"].toArray().contains("nekoray.exe") &&
                   cfg["excludes"].toArray().contains("ProxiFyre.exe") &&
                   cfg["excludes"].toArray().contains("tool.exe"),
@@ -192,9 +191,8 @@ int main(int argc, char *argv[]) {
         QList<AppRoutingEntry> onlyPartial{{"Discord.exe", true, SplitAppMode::TcpOnly},
                                            {"game.exe", true, SplitAppMode::UdpOnly}};
         auto cfgDns = appmode::BuildProxiFyreConfigJson(23456, onlyPartial, opt, "C:\\Nekoray");
-        CHECK(cfgDns["proxies"].toArray().count() == 3 &&
-                  cfgDns["dns"].toObject()["proxyId"].toString() == "nekoray-split",
-              "proxifyre: only-partial + DNS on -> DNS rule + entry rules");
+        CHECK(cfgDns["proxies"].toArray().count() == 2 && !cfgDns.contains("dns"),
+              "proxifyre: only-partial -> entry rules, DNS direct (mod28)");
         opt.dnsProxy = false;
         auto cfgNoDns = appmode::BuildProxiFyreConfigJson(23456, onlyPartial, opt, "C:\\Nekoray");
         CHECK(cfgNoDns["proxies"].toArray().count() == 2 && !cfgNoDns.contains("dns"),

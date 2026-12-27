@@ -1283,3 +1283,23 @@ UpdateGlowColorAt over shuffled curated soft palette
 Env hooks for testing: NKR_FORCE_UPDATE_GLOW=1,
 NKR_DISABLE_UPDATE_CHECK=1. Harness test/mod27_harness.cpp.
 GUI rebuild as section 4.
+
+## 34. mod28: remove global Split DNS capture
+
+ProxiFyre dns Proxy mode captures port 53 for every process
+(Windows resolves centrally in Dnscache); upstream docs:
+"all conventional DNS ... including the Windows DNS
+Client's" and port 53 bypasses per-app rules in Direct mode.
+No per-app DNS mechanism exists in app-config.json. Real-
+Windows: Discord TCP-only in Split, AdGuard log showed all
+PC requests with client = Split exit. Fix: BuildProxiFyre-
+ConfigJson never emits dns section or empty-appNames DNS
+rule (options.dnsProxy deprecated/ignored, default false,
+appmode_dns_proxy migrated false on panel save, forced false
+at start); Route DNS checkbox removed, note label added;
+Respect system DNS retained for chained DNS destination
+(DnsPreserveDestination no longer gated on dnsProxy); start
+log states DNS not captured + detected adapter DNS.
+Harness test/mod28_harness.cpp (25 checks, legacy dnsProxy
+true/false x respect true/false); proxifyre 94/94, mod26
+29/29 expectations updated. GUI rebuild as section 4.
