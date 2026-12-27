@@ -57,6 +57,8 @@ env:
   OPENSSL_SHA256: 82fc564efc673be043dac12baefc5f4d3276a7e11b222d0f948a70c7367dd162
   PYTHON_EMBED_URL: https://www.python.org/ftp/python/3.12.8/python-3.12.8-embed-amd64.zip
   PYTHON_EMBED_SHA256: 8d3f33be9eb810f23c102f08475af2854e50484b8e4e06275e937be61ce3d2fb
+  WINDIVERT_URL: https://reqrypt.org/download/WinDivert-2.2.2-A.zip
+  WINDIVERT_ZIP_SHA256: 63cb41763bb4b20f600b6de04e991a9c2be73279e317d4d82f237b150c5f3f15
 
 jobs:
   build-release:
@@ -274,7 +276,7 @@ jobs:
           GOOS=windows GOARCH=amd64 bash libs/build_go.sh
           ls -lh deployment/windows64/
 
-      - name: Build sshcore + wgcore + dnstt-client
+      - name: Build sshcore + wgcore + appcore + dnstt-client
         shell: bash
         run: |
           set -euo pipefail
@@ -287,6 +289,9 @@ jobs:
           (cd build-root/nekoray/go/cmd/wgcore && \
             GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
             go build -trimpath -ldflags "-s -w" -o "$GITHUB_WORKSPACE/extra-cores/wgcore.exe" .)
+          (cd build-root/nekoray/go/cmd/appcore && \
+            GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
+            go build -trimpath -ldflags "-s -w" -o "$GITHUB_WORKSPACE/extra-cores/appcore.exe" .)
           git clone https://www.bamsoftware.com/git/dnstt.git dnstt-src
           git -C dnstt-src checkout -q v1.20260501.0
           (cd dnstt-src && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
@@ -308,17 +313,22 @@ jobs:
           dl official228.zip      "$OFFICIAL228_URL"   "$OFFICIAL228_SHA256"
           dl openssl.exe          "$OPENSSL_URL"       "$OPENSSL_SHA256"
           dl python-embed.zip     "$PYTHON_EMBED_URL"  "$PYTHON_EMBED_SHA256"
+          dl windivert.zip        "$WINDIVERT_URL"     "$WINDIVERT_ZIP_SHA256"
           unzip -q -o dl/xray.zip xray.exe -d dl/xray
           unzip -q -o dl/xray-legacy.zip xray.exe -d dl/xray-legacy
           unzip -q -o dl/sing-box.zip -d dl/sing-box
           unzip -q -o dl/official228.zip -d dl/official228
           unzip -q -o dl/python-embed.zip vcruntime140.dll -d dl/python
+          unzip -q -o dl/windivert.zip -d dl/windivert
           innoextract -q -d dl/openssl dl/openssl.exe
           cp dl/hysteria2.exe dl/slipstream-client.exe bundle/nekoray/
           cp dl/xray/xray.exe bundle/nekoray/xray.exe
           cp dl/xray-legacy/xray.exe bundle/nekoray/xray-legacy.exe
           cp "$(find dl/sing-box -name sing-box.exe | head -1)" bundle/nekoray/ovpncore.exe
           cp dl/python/vcruntime140.dll bundle/nekoray/
+          cp dl/windivert/WinDivert-2.2.2-A/x64/WinDivert.dll \
+             dl/windivert/WinDivert-2.2.2-A/x64/WinDivert64.sys bundle/nekoray/
+          cp dl/windivert/WinDivert-2.2.2-A/LICENSE bundle/nekoray/WinDivert-LICENSE.txt
           cp dl/openssl/app/bin/libssl-1_1-x64.dll dl/openssl/app/bin/libcrypto-1_1-x64.dll bundle/nekoray/
           # geo data + icons + translation: unchanged from official 2.28 ZIP
           OFF="$(find dl/official228 -name geoip.dat | head -1 | xargs dirname)"
@@ -336,7 +346,7 @@ jobs:
           cp build-root/nekoray/deployment/windows64/nekoray_core.exe \
              build-root/nekoray/deployment/windows64/nekobox_core.exe \
              build-root/nekoray/deployment/windows64/updater.exe "$B/"
-          cp extra-cores/sshcore.exe extra-cores/wgcore.exe extra-cores/dnstt-client.exe "$B/"
+          cp extra-cores/sshcore.exe extra-cores/wgcore.exe extra-cores/appcore.exe extra-cores/dnstt-client.exe "$B/"
           QT=toolchain/qt/5.15.2/mingw81_64
           cp "$QT"/bin/Qt5Core.dll "$QT"/bin/Qt5Gui.dll "$QT"/bin/Qt5Widgets.dll \
              "$QT"/bin/Qt5Network.dll "$QT"/bin/Qt5Svg.dll \
@@ -359,7 +369,8 @@ jobs:
           cp build-root/nekoray/README.md "$B/README-${V}.md"
           # completeness gate: every file the shipped ZIP has must exist
           for f in nekoray.exe nekoray_core.exe nekobox_core.exe updater.exe \
-                   sshcore.exe wgcore.exe dnstt-client.exe slipstream-client.exe \
+                   sshcore.exe wgcore.exe appcore.exe WinDivert.dll WinDivert64.sys \
+                   WinDivert-LICENSE.txt dnstt-client.exe slipstream-client.exe \
                    hysteria2.exe xray.exe xray-legacy.exe ovpncore.exe \
                    geoip.dat geosite.dat geoip.db geosite.db \
                    nekoray.png nekobox.png qtbase_zh_CN.qm \
@@ -384,13 +395,15 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.ver.outputs.tag }}
-          name: Nekoray ${{ steps.ver.outputs.version }} (Windows x64)
+          name: Nekoray ${{ steps.ver.outputs.version }} (Windows x64) PRE-RELEASE
+          prerelease: true
+          make_latest: false
           fail_on_unmatched_files: true
           files: |
             ${{ steps.pack.outputs.zip }}
             SHA256SUMS.txt
           body: |
-            Our modded Nekoray ${{ steps.ver.outputs.version }} for Windows x64 (portable).
+            PRE-RELEASE (untested): modded Nekoray ${{ steps.ver.outputs.version }} for Windows x64 (portable). Stable ground is mod25; promote to latest only after Windows test.
             Original look and behavior kept, with modern protocol support
             and UI/routing improvements added.
 
