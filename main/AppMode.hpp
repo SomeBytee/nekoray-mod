@@ -21,6 +21,7 @@
 #include <QDir>
 #include <QFile>
 #include <QJsonArray>
+#include <QHostAddress>
 #include <QJsonObject>
 #include <QString>
 #include <QStringList>
@@ -41,7 +42,8 @@ namespace NekoRay::appmode {
     // main/SplitStats.hpp). Empty apps = no duplicates/rules,
     // everything unattributed on "proxy".
     inline QJsonObject MakeAppModeCoreConfig(QJsonObject cfg, bool isSingBox, int socksPort,
-                                             const QList<AppRoutingEntry> &apps) {
+                                             const QList<AppRoutingEntry> &apps,
+                                             bool dnsPreserveDestination = false) {
         // Duplicate before rewriting rules; if there is no proxy
         // outbound to duplicate, entry rules must not be emitted
         // (they would reference missing outbounds).
@@ -61,7 +63,7 @@ namespace NekoRay::appmode {
                 {QStringLiteral("listen"), QStringLiteral("127.0.0.1")},
                 {QStringLiteral("listen_port"), socksPort},
                 {QStringLiteral("sniff"), true},
-                {QStringLiteral("sniff_override_destination"), true},
+                {QStringLiteral("sniff_override_destination"), !dnsPreserveDestination},
             };
             // mod23 per-entry inbounds (attribution by port).
             for (int i = 0; i < span - 1; i++) {
@@ -72,7 +74,7 @@ namespace NekoRay::appmode {
                     {QStringLiteral("listen_port"),
                      splitstats::SplitEntryPort(socksPort, i)},
                     {QStringLiteral("sniff"), true},
-                    {QStringLiteral("sniff_override_destination"), true},
+                    {QStringLiteral("sniff_override_destination"), !dnsPreserveDestination},
                 };
             }
         } else {
@@ -138,7 +140,11 @@ namespace NekoRay::appmode {
                     rules += rule;
                 }
             }
-            if (hasDnsOut) {
+            // mod26: preserve-destination DNS must reach the
+            // server the app/system asked (e.g. user's AdGuard)
+            // through the tunnel, so no dns-out hijack: port 53
+            // falls through to final=proxy with destination kept.
+            if (hasDnsOut && !dnsPreserveDestination) {
                 rules += QJsonObject{{QStringLiteral("protocol"), QStringLiteral("dns")},
                                      {QStringLiteral("outbound"), QStringLiteral("dns-out")}};
             }
@@ -171,7 +177,7 @@ namespace NekoRay::appmode {
                     rules += rule;
                 }
             }
-            if (hasDnsOut) {
+            if (hasDnsOut && !dnsPreserveDestination) {
                 rules += QJsonObject{{QStringLiteral("type"), QStringLiteral("field")},
                                      {QStringLiteral("port"), QStringLiteral("53")},
                                      {QStringLiteral("inboundTag"), QJsonArray{QStringLiteral("socks-in")}},
@@ -407,7 +413,66 @@ namespace NekoRay::appmode {
         bool includeChildren = true; // route descendants of matched apps too
         bool dnsProxy = true;        // global port-53 via the tunnel
         bool bypassLan = true;       // LAN destinations stay direct
+        // mod26: respect the DNS server the system/app asked
+        // (adapter DNS, explicit nslookup server) instead of
+        // forcing 1.1.1.1. Default on. dnsServerOverride is the
+        // RESOLVED value written to app-config.json: empty =
+        // omit serverOverride (ProxiFyre asks the proxy for the
+        // originally queried server) and the private core must
+        // not hijack port 53 either. Resolved at Split start
+        // from the detected adapter DNS (see ResolveDnsOverride).
+        bool dnsRespectSystem = true;
+        QString dnsServerOverride;
+        QString dnsDetectedSystem; // for log/UI, may be empty
+        bool DnsPreserveDestination() const {
+            return dnsProxy && dnsRespectSystem && dnsServerOverride.isEmpty();
+        }
     };
+
+    // A DNS server is reachable through the Split tunnel only
+    // if it is a public unicast address. LAN/router/loopback/
+    // link-local/CGNAT/reserved resolvers cannot be reached from
+    // the tunnel exit, so forcing them would break all DNS.
+    inline bool IsDnsServerReachableViaTunnel(const QString &server) {
+        QHostAddress addr(server.trimmed());
+        if (addr.isNull() || addr.isLoopback() || addr.isMulticast()) return false;
+        bool ok = false;
+        const quint32 v4 = addr.toIPv4Address(&ok);
+        if (ok) {
+            const quint32 a = v4 >> 24, b = (v4 >> 16) & 0xff;
+            if (a == 0 || a == 10 || a == 127 || a >= 224) return false;
+            if (a == 100 && b >= 64 && b <= 127) return false;   // CGNAT
+            if (a == 169 && b == 254) return false;              // link-local
+            if (a == 172 && b >= 16 && b <= 31) return false;    // private
+            if (a == 192 && (b == 0 || b == 168)) return false;  // private/reserved
+            if (a == 198 && (b == 18 || b == 19 || b == 51)) return false;
+            if (a == 203 && b == 0) return false;                 // TEST-NET-3
+            return true;
+        }
+        const auto v6 = addr.toIPv6Address();
+        if ((v6[0] & 0xfe) == 0xfc) return false;                // unique-local
+        if (v6[0] == 0xfe && (v6[1] & 0xc0) == 0x80) return false; // link-local
+        if (v6[0] == 0x20 && v6[1] == 0x01 && v6[2] == 0x0d && v6[3] == 0xb8)
+            return false;                                        // documentation
+        return (v6[0] & 0xe0) == 0x20;                           // global unicast
+    }
+
+    // Resolve what serverOverride (if any) Split DNS uses.
+    // Respect on + a public adapter DNS (e.g. user's own
+    // AdGuard) -> empty: no override anywhere, queries go
+    // through the tunnel TO that server (its log sees them,
+    // client = tunnel exit), explicit nslookup servers are
+    // honored exactly. Respect off, no adapter DNS detected,
+    // or only LAN/router DNS -> 1.1.1.1 (mod16-25 behavior),
+    // because a LAN resolver is unreachable through the tunnel.
+    inline QString ResolveDnsOverride(bool respectSystem,
+                                      const QStringList &detectedSystemDns) {
+        if (!respectSystem) return QStringLiteral("1.1.1.1");
+        for (const auto &server: detectedSystemDns) {
+            if (IsDnsServerReachableViaTunnel(server)) return QString();
+        }
+        return QStringLiteral("1.1.1.1");
+    }
 
     inline QString ProxiFyreRuleId() { return QStringLiteral("nekoray-split"); }
     // mod19 partial-protocol rules. Evaluated before the Full
@@ -451,9 +516,10 @@ namespace NekoRay::appmode {
                               "VC_redist.x64.exe");
     }
     inline qint64 VcRedistSizeBytes() { return 25635768; } // ~24.5 MB
-    // DNS server the DNS Proxy mode forwards to through the
-    // tunnel (serverOverride); without it ProxiFyre would keep
-    // using the system resolver settings for proxied DNS.
+    // Fallback resolver when system DNS cannot be respected
+    // (see ResolveDnsOverride). mod16-25 always forced this,
+    // which silently bypassed the user's own adapter DNS
+    // (e.g. AdGuard Home: no query log while Split ran).
     inline QString DnsProxyServerOverride() { return QStringLiteral("1.1.1.1"); }
 
     // Inbound firewall rules for the portable console engine. The
@@ -688,11 +754,16 @@ namespace NekoRay::appmode {
             {QStringLiteral("excludes"), excludes},
         };
         if (options.dnsProxy) {
-            cfg[QStringLiteral("dns")] = QJsonObject{
+            QJsonObject dns{
                 {QStringLiteral("mode"), QStringLiteral("Proxy")},
                 {QStringLiteral("proxyId"), ProxiFyreRuleId()},
-                {QStringLiteral("serverOverride"), DnsProxyServerOverride()},
             };
+            // mod26: omit serverOverride when respecting system
+            // DNS — ProxiFyre then asks the proxy for the server
+            // Windows/the app originally queried.
+            if (!options.dnsServerOverride.isEmpty())
+                dns[QStringLiteral("serverOverride")] = options.dnsServerOverride;
+            cfg[QStringLiteral("dns")] = dns;
         }
         return cfg;
     }

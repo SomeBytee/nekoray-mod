@@ -800,6 +800,24 @@ namespace {
         };
         auto cfgJson = NekoRay::appmode::BuildProxiFyreConfigJson(s->socksPort, params.apps,
                                                                    params.options, params.appDir);
+        if (params.options.dnsProxy) {
+            if (params.options.DnsPreserveDestination()) {
+                ui.log(QObject::tr("[AppMode] Split DNS: respecting system DNS "
+                                   "(adapter DNS: %1); queries go through the "
+                                   "tunnel to the server asked, no 1.1.1.1 override.")
+                           .arg(params.options.dnsDetectedSystem));
+            } else if (params.options.dnsRespectSystem) {
+                ui.log(QObject::tr("[AppMode] Split DNS: system DNS (%1) is "
+                                   "LAN/router or undetected and cannot be "
+                                   "reached through the tunnel; using 1.1.1.1.")
+                           .arg(params.options.dnsDetectedSystem.isEmpty()
+                                    ? QObject::tr("none detected")
+                                    : params.options.dnsDetectedSystem));
+            } else {
+                ui.log(QObject::tr("[AppMode] Split DNS: forced to 1.1.1.1 "
+                                   "(Respect system DNS off)."));
+            }
+        }
         QString writeError;
         if (!NekoRay::appmode::win::WriteFileAtomically(
                 NekoRay::appmode::win::ProxiFyreConfigPath(params.appDir),
@@ -883,7 +901,8 @@ namespace {
         }
         *resultOut = result;
         *coreConfigOut = NekoRay::appmode::MakeAppModeCoreConfig(
-            result->coreConfig, params.isNekoBox, socksPort, params.apps);
+            result->coreConfig, params.isNekoBox, socksPort, params.apps,
+            params.options.DnsPreserveDestination());
         return true;
     }
 
@@ -965,6 +984,8 @@ namespace {
                 NekoRay::SerializeAppRoutingEntries(newParams.apps) ||
             params.options.includeChildren != newParams.options.includeChildren ||
             params.options.dnsProxy != newParams.options.dnsProxy ||
+            params.options.dnsRespectSystem != newParams.options.dnsRespectSystem ||
+            params.options.dnsServerOverride != newParams.options.dnsServerOverride ||
             params.options.bypassLan != newParams.options.bypassLan;
         QString err;
         if (engineRestart && !PrecheckEngine(newParams, &err)) return failKept(err);
@@ -1489,6 +1510,16 @@ namespace {
         params->options.includeChildren = NekoRay::dataStore->appmode_include_children;
         params->options.dnsProxy = NekoRay::dataStore->appmode_dns_proxy;
         params->options.bypassLan = NekoRay::dataStore->appmode_bypass_lan;
+        // mod26: resolve Split DNS destination once per start.
+        params->options.dnsRespectSystem =
+            NekoRay::dataStore->appmode_dns_respect_system;
+        {
+            const auto detected =
+                NekoRay::appmode::win::DetectSystemDnsServers();
+            params->options.dnsDetectedSystem = detected.join(QStringLiteral(", "));
+            params->options.dnsServerOverride = NekoRay::appmode::ResolveDnsOverride(
+                params->options.dnsRespectSystem, detected);
+        }
         params->appDir = QApplication::applicationDirPath();
         params->coreToken = NekoRay::dataStore->core_token;
         params->isNekoBox = IS_NEKO_BOX;
@@ -1504,12 +1535,14 @@ namespace {
     }
 
     QString SplitConfigKey(const StartParams &params) {
-        return QStringLiteral("%1|%2|%3%4%5")
+        return QStringLiteral("%1|%2|%3%4%5%6|%7")
             .arg(params.ent != nullptr ? params.ent->id : -1919)
             .arg(NekoRay::SerializeAppRoutingEntries(params.apps))
             .arg(params.options.includeChildren ? 1 : 0)
             .arg(params.options.dnsProxy ? 1 : 0)
-            .arg(params.options.bypassLan ? 1 : 0);
+            .arg(params.options.bypassLan ? 1 : 0)
+            .arg(params.options.dnsRespectSystem ? 1 : 0)
+            .arg(params.options.dnsServerOverride);
     }
 
     // Zeroed stats rows for the enabled snapshot, not running:

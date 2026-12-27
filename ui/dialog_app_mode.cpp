@@ -112,7 +112,11 @@ void ShowSplitConnectionHelp(QWidget *parent) {
             "tunnel</b> on (default), DNS lookups also go through the "
             "tunnel so they do not leak; Windows resolves names centrally, "
             "so that one switch covers every app's DNS, not only the "
-            "selected ones.</li>"
+            "selected ones. With <b>Respect system DNS</b> on "
+            "(default) those queries still go through the tunnel, "
+            "but to the DNS server Windows/the app asked (your "
+            "adapter DNS, e.g. AdGuard, or an explicit nslookup "
+            "server) instead of 1.1.1.1.</li>"
             "<li>Everything else is unchanged: other apps keep following the "
             "main connection / System Proxy / VPN mode, exactly as before. "
             "No virtual adapter is created and no routes are changed. "
@@ -284,6 +288,27 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
            "that breaks local name resolution; then all DNS is direct, "
            "including UDP-only apps' DNS."));
     vbox->addWidget(dnsProxyCheck);
+    // mod26: sub-option, indented. Default on: Split DNS goes
+    // through the tunnel TO the DNS server the system/app asked
+    // (adapter DNS / explicit nslookup server, e.g. own AdGuard
+    // Home, whose query log then sees the lookups). Off = old
+    // behavior, all Split DNS forced to 1.1.1.1. LAN/router DNS
+    // automatically falls back to 1.1.1.1 (unreachable via
+    // tunnel) and the log says so.
+    dnsRespectCheck = new QCheckBox(
+        tr("    Respect system DNS (use my adapter DNS, e.g. AdGuard)"), this);
+    dnsRespectCheck->setChecked(NekoRay::dataStore->appmode_dns_respect_system);
+    dnsRespectCheck->setToolTip(
+        tr("On (default): DNS still goes through the Split tunnel "
+           "(no leak), but to the DNS server Windows or the app "
+           "asked — your adapter DNS or an explicit nslookup "
+           "server — instead of forcing 1.1.1.1, so your own DNS "
+           "(AdGuard etc.) sees and logs the queries. If your "
+           "adapter DNS is a LAN/router address it cannot be "
+           "reached through the tunnel, so 1.1.1.1 is used "
+           "automatically and logged. Off: always force 1.1.1.1."));
+    dnsRespectCheck->setEnabled(dnsProxyCheck->isChecked());
+    vbox->addWidget(dnsRespectCheck);
     bypassLanCheck = new QCheckBox(
         tr("Keep LAN destinations direct"), this);
     bypassLanCheck->setChecked(NekoRay::dataStore->appmode_bypass_lan);
@@ -430,12 +455,15 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
         refreshStatus();
     });
     connect(closeBtn, &QPushButton::clicked, this, &QDialog::accept);
-    for (auto *check: {includeChildrenCheck, dnsProxyCheck, bypassLanCheck}) {
+    for (auto *check: {includeChildrenCheck, dnsProxyCheck, dnsRespectCheck, bypassLanCheck}) {
         connect(check, &QCheckBox::toggled, this, [this](bool) {
             saveSettings();
             refreshStatus();
         });
     }
+    connect(dnsProxyCheck, &QCheckBox::toggled, this, [this](bool checked) {
+        if (dnsRespectCheck != nullptr) dnsRespectCheck->setEnabled(checked);
+    });
     connect(noMainRefreshCheck, &QCheckBox::toggled, this, [this](bool checked) {
         NekoRay::dataStore->appmode_no_main_refresh = checked;
         NekoRay::dataStore->Save();
@@ -668,6 +696,8 @@ void DialogAppMode::saveSettings() {
         NekoRay::dataStore->appmode_include_children = includeChildrenCheck->isChecked();
     if (dnsProxyCheck != nullptr)
         NekoRay::dataStore->appmode_dns_proxy = dnsProxyCheck->isChecked();
+    if (dnsRespectCheck != nullptr)
+        NekoRay::dataStore->appmode_dns_respect_system = dnsRespectCheck->isChecked();
     if (bypassLanCheck != nullptr)
         NekoRay::dataStore->appmode_bypass_lan = bypassLanCheck->isChecked();
     if (noMainRefreshCheck != nullptr)
@@ -713,12 +743,13 @@ void DialogAppMode::refreshStatus() {
             // not spam the log every second; startAppMode() while
             // Running no-ops when nothing actually changed and
             // otherwise calls restartAppModeForConfigChange().
-            const QString key = QStringLiteral("%1|%2|%3%4%5")
+            const QString key = QStringLiteral("%1|%2|%3%4%5%6")
                                     .arg(NekoRay::dataStore->appmode_profile_id)
                                     .arg(NekoRay::dataStore->appmode_apps)
                                     .arg(NekoRay::dataStore->appmode_include_children ? 1 : 0)
                                     .arg(NekoRay::dataStore->appmode_dns_proxy ? 1 : 0)
-                                    .arg(NekoRay::dataStore->appmode_bypass_lan ? 1 : 0);
+                                    .arg(NekoRay::dataStore->appmode_bypass_lan ? 1 : 0)
+                                    .arg(NekoRay::dataStore->appmode_dns_respect_system ? 1 : 0);
             if (key != lastAutoApplyKey) {
                 lastAutoApplyKey = key;
                 QString err;

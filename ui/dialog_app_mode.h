@@ -47,6 +47,7 @@ private:
     // mod16: engine options + driver row.
     QCheckBox *includeChildrenCheck = nullptr;
     QCheckBox *dnsProxyCheck = nullptr;
+    QCheckBox *dnsRespectCheck = nullptr; // mod26
     QCheckBox *bypassLanCheck = nullptr;
     QCheckBox *noMainRefreshCheck = nullptr; // mod22
     QLabel *noMainRefreshNote = nullptr;     // mod22: restart-needed note

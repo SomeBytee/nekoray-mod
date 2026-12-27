@@ -114,8 +114,9 @@ int main(int argc, char *argv[]) {
     CHECK(dns.value("mode").toString() == "Proxy" &&
               dns.value("proxyId").toString() == "nekoray-split",
           "dns Proxy via rule by default");
-    CHECK(dns.value("serverOverride").toString() == "1.1.1.1",
-          "dns serverOverride 1.1.1.1 (no system-resolver leak)");
+    // mod26: default options respect system DNS -> no override.
+    CHECK(!dns.contains("serverOverride"),
+          "dns serverOverride omitted by default (respect system DNS)");
 
     // ---- options off ----
     ProxiFyreOptions off;

@@ -1243,3 +1243,23 @@ Reality now fails with that explicit Xray error instead of
 silent unavailable. Harness: test/mod25_harness.cpp (54 checks,
 generated configs validated with xray run -test). GUI rebuild
 as section 4.
+
+## 32. mod26: Split DNS respects system DNS
+
+Cause: ProxiFyre dns Proxy mode with serverOverride=1.1.1.1
+rewrote every port-53 destination, and the private core's
+base-inbound port-53 -> dns-out rule hijacked again to core
+DNS. User's adapter AdGuard got no queries/log while Split
+ran; explicit nslookup server ignored. Fix: sub-option
+appmode_dns_respect_system (default on). At Split start,
+DetectSystemDnsServers (GetAdaptersAddresses, gateway
+adapters first, loopback/TUN/TAP skipped) +
+ResolveDnsOverride: respect + any public adapter DNS -> omit
+serverOverride (ProxiFyre asks proxy for originally queried
+server) AND MakeAppModeCoreConfig(dnsPreserveDestination)
+drops dns-out rule both cores + sing-box
+sniff_override_destination off, so port 53 exits via profile
+to the asked server. Respect off / LAN-only / none detected
+-> 1.1.1.1 old behavior, logged with detected servers.
+Harness test/mod26_harness.cpp (31 checks) + proxifyre 95/95.
+GUI rebuild as section 4.

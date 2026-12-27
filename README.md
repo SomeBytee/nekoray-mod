@@ -1,13 +1,13 @@
-# Nekoray 2.28-mod25 — Windows x64 (portable)
+# Nekoray 2.28-mod26 — Windows x64 (portable)
 
 > **⚠ BUG — mod23: do not download/test.** Split connection
 > fails to start ("could not allocate local ports") and the
-> bottom Split speed is missing. Fixed in mod24; use mod25/mod24,
+> bottom Split speed is missing. Fixed in mod24; use mod26/mod25/mod24,
 > mod22, or mod18 ⭐ PERFECT BUILD.
 >
 > **⭐ PERFECT BUILD (2026-12-26): mod18 is marked the perfect
 > build for now** — Split connection (ProxiFyre) + System Proxy
-> conflict fixed and confirmed. mod19-mod25 build on it;
+> conflict fixed and confirmed. mod19-mod26 build on it;
 > mod18 remains the marked perfect build until a newer build
 > is confirmed on Windows.
 
@@ -17,10 +17,28 @@ improvements added on top. Existing profiles and saved settings
 are preserved. Unsigned exe; SmartScreen may warn.
 
 **Download:** see the [Releases](../../releases) page for the
-Windows ZIP (`nekoray-2.28-mod25-windows64.zip`, tag `2.28-mod25`).
+Windows ZIP (`nekoray-2.28-mod26-windows64.zip`, tag `2.28-mod26`).
 Extract fresh and copy your old `config` folder over. Verify the
 ZIP against the release's `SHA256SUMS.txt` (the CI-built ZIP hash
 is published there; it differs from any locally built copy).
+
+New in mod26:
+- **Split DNS respects your system DNS.** With "Route DNS
+  through tunnel" on, mod16-mod25 forced every DNS query to
+  1.1.1.1 (ProxiFyre serverOverride + private-core hijack), so
+  a user's own adapter DNS (e.g. AdGuard Home) never saw or
+  logged lookups while Split ran, and explicit nslookup servers
+  were ignored. New sub-option **"Respect system DNS" (default
+  on)**: queries still go through the Split tunnel (no leak),
+  but to the DNS server Windows/the app asked — adapter DNS or
+  explicit nslookup server — so AdGuard sees/logs them (client
+  shown is the tunnel exit). If adapter DNS is a LAN/router
+  address (unreachable through the tunnel) or none is detected,
+  1.1.1.1 is used automatically and logged. Turn the option off
+  for the old always-1.1.1.1 behavior. Note ProxiFyre DNS mode
+  is global (Windows resolves centrally), so all apps' DNS uses
+  the Split tunnel while it runs; only the destination server
+  is now respected.
 
 New in mod25:
 - **Reality configs fixed.** Plain VLESS/Trojan/VMess Reality

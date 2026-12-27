@@ -176,6 +176,9 @@ namespace NekoRay {
         // mod16 ProxiFyre options (all default on).
         bool appmode_include_children = true;
         bool appmode_dns_proxy = true;
+        // mod26: respect system/adapter DNS (default on) instead
+        // of forcing 1.1.1.1 for Split DNS.
+        bool appmode_dns_respect_system = true;
         bool appmode_bypass_lan = true;
         // mod22: no-refresh Split option (default off = mod18-21
         // behavior exactly: main/sidecar reload on Split
