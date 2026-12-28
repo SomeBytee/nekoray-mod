@@ -1,8 +1,12 @@
-# Nekoray 2.28-mod39 — Windows x64 (portable) PRE-RELEASE
+# Nekoray 2.28-mod40 — Windows x64 (portable) PRE-RELEASE
 
-> **⚠ BUG — mod38: do not download/test.** VPN mode
-> deadlocks (sidecar DNS loops through the main core),
-> killing VPN and HTTP ping. Fixed in mod39.
+> **⚠ BUG — mod38, mod39: do not download/test.**
+> mod40 = mod37 ⭐ base + glow only for higher Latest stable
+> + VPN DNS real answers via profile (core processes excluded
+> first, no deadlock, no poisoned resolver).
+> **VPN Adapter / Engine choice** (VPN settings): Standard
+> sing-tun (default, mod37 perfect) / Alternative gVisor+strict /
+> sing-box 1.14.11 (singbox_core.exe) — switch and test each.
 >
 > **⚠ BUG — mod26, mod27, mod28: do not download/test.**
 > The DNS changes in mod26–mod28 broke Split connection.
@@ -20,6 +24,7 @@
 
 | Release | Status |
 |---|---|
+| mod40 | PRE-RELEASE (glow Latest-only + VPN DNS fix) |
 | mod39 | ⚠ BUG (pre-release) |
 | mod38 | ⚠ BUG (pre-release, VPN DNS deadlock) |
 | mod37 | ⭐ PERFECT BUILD — Latest / stable ground |

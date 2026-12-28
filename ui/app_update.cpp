@@ -364,10 +364,10 @@ void MainWindow::setUpdateAvailableGlow(bool available,
 
 void MainWindow::backgroundUpdateCheckOnce() {
     if (updateBusy) return; // manual flow in progress
-    // mod31: the silent glow check respects the remembered
-    // update channel (read fresh each time, so a change in the
-    // Update app dialog applies from the next check).
-    const UpdateChannel channel = LoadUpdateChannel(UpdateIniPath());
+    // mod40: glow ONLY for a Latest stable release higher than
+    // installed. Background check always releases/latest,
+    // whatever channel the manual dialog remembers.
+    const UpdateChannel channel = UpdateChannel::Stable;
     auto *nam = MakeNam(this, UpdateRoute::ThroughProxy, true);
     auto *reply = nam->get(MakeRequest(QUrl(UpdateChannelUrl(channel))));
     auto *timeout = new QTimer(reply);

@@ -6,6 +6,9 @@
 #include "ui/mainwindow_interface.h"
 
 #include <QMessageBox>
+#include <QComboBox>
+#include <QLabel>
+#include <QVBoxLayout>
 
 DialogVPNSettings::DialogVPNSettings(QWidget *parent) : QDialog(parent), ui(new Ui::DialogVPNSettings) {
     ui->setupUi(this);
@@ -38,6 +41,20 @@ DialogVPNSettings::DialogVPNSettings(QWidget *parent) : QDialog(parent), ui(new 
         }
     });
     ui->whitelist_mode->setChecked(NekoRay::dataStore->vpn_rule_white);
+    // mod40: VPN adapter/engine choice (default Standard).
+    {
+        auto *combo = new QComboBox(this);
+        combo->setObjectName("vpn_adapter_mode");
+        combo->addItem(tr("Standard — sing-tun (System stack, mod37 perfect)"));
+        combo->addItem(tr("Alternative — sing-tun (gVisor stack + strict route)"));
+        combo->addItem(tr("sing-box 1.14.11 — new core (singbox_core.exe)"));
+        combo->setCurrentIndex(qBound(0, NekoRay::dataStore->vpn_adapter_mode, 2));
+        auto *label = new QLabel(tr("VPN Adapter / Engine"), this);
+        if (auto *lay = qobject_cast<QVBoxLayout *>(layout())) {
+            lay->insertWidget(0, combo);
+            lay->insertWidget(0, label);
+        }
+    }
     MakeDialogResizableScrollable(this, "vpn-settings");
 }
 
@@ -50,6 +67,8 @@ void DialogVPNSettings::accept() {
     auto mtu = ui->vpn_mtu->currentText().toInt();
     if (mtu > 10000 || mtu < 1000) mtu = 9000;
     NekoRay::dataStore->vpn_implementation = ui->vpn_implementation->currentIndex();
+    if (auto *combo = findChild<QComboBox *>("vpn_adapter_mode"))
+        NekoRay::dataStore->vpn_adapter_mode = combo->currentIndex(); // mod40
     NekoRay::dataStore->fake_dns = ui->fake_dns->isChecked();
     NekoRay::dataStore->vpn_mtu = mtu;
     NekoRay::dataStore->vpn_ipv6 = ui->vpn_ipv6->isChecked();
@@ -67,7 +86,7 @@ void DialogVPNSettings::accept() {
 
 void DialogVPNSettings::on_troubleshooting_clicked() {
     auto r = QMessageBox::information(this, tr("Troubleshooting"),
-                                      tr("If you have trouble starting VPN, you can force reset singbox_core process here.\n\n"
+                                      tr("If you have trouble starting VPN, you can force reset nekobox_core process here.\n\n"
                                          "If still not working, see documentation for more information.\n"
                                          "https://matsuridayo.github.io/n-configuration/#vpn-tun"),
                                       tr("Reset"), tr("Cancel"), "",

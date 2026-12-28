@@ -575,8 +575,7 @@ namespace NekoRay::appmode {
                 QStringLiteral("xray.exe"), QStringLiteral("xray-legacy.exe"),
                 QStringLiteral("sshcore.exe"), QStringLiteral("wgcore.exe"),
                 QStringLiteral("dnstt-client.exe"), QStringLiteral("slipstream-client.exe"),
-                QStringLiteral("ovpncore.exe"), QStringLiteral("singbox_core.exe"),
-                QStringLiteral("naive.exe"),
+                QStringLiteral("ovpncore.exe"), QStringLiteral("naive.exe"),
                 QStringLiteral("updater.exe"), QStringLiteral("launcher.exe")};
     }
 

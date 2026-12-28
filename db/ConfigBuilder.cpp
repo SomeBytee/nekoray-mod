@@ -1416,7 +1416,8 @@ namespace NekoRay {
             QString exclusion_rules;
             for (const auto &rule: SplitExclusionRulesSingBoxEntries(LoadSplitExclusionEntries(),
                                                               QJsonArray(),
-                                                              QStringLiteral("direct"), true)) {
+                                                              QStringLiteral("direct"),
+                                                              dataStore->vpn_adapter_mode == 2)) { // mod40
                 exclusion_rules += "," + QJsonObject2QString(rule.toObject(), false);
             }
             process_name_rule = exclusion_rules + process_name_rule;
@@ -1450,32 +1451,30 @@ namespace NekoRay {
         // auth
         QString socks_user_pass;
         if (dataStore->inbound_auth->NeedAuth()) {
-            socks_user_pass = R"(, "username": "%1", "password": "%2")";
+            socks_user_pass = dataStore->vpn_adapter_mode == 2
+                ? R"(, "username": "%1", "password": "%2")"
+                : R"( "username": "%1", "password": "%2", )"; // mod40
             socks_user_pass = socks_user_pass.arg(dataStore->inbound_auth->username, dataStore->inbound_auth->password);
         }
         // gen config
-        auto configFn = ":/neko/vpn/sing-box-vpn.json";
-        if (QFile::exists("vpn/sing-box-vpn.json")) {
-            // mod39: sidecar is sing-box 1.14.11 (singbox_core.exe);
-            // a pre-mod39 user override is old-format and crashes
-            // it instantly -- ignore it loudly, use bundled template.
-            auto overrideText = ReadFileText("vpn/sing-box-vpn.json");
-            if (overrideText.contains("inet4_address") ||
-                overrideText.contains("\"type\": \"dns\"") ||
-                overrideText.contains("dns-out")) {
-                MW_show_log("[VPN] WARNING: vpn/sing-box-vpn.json override is old sing-box format (pre-mod39) and would crash singbox_core 1.14.11 -- ignoring it, using bundled template. Update or delete the override.");
-            } else {
-                configFn = "vpn/sing-box-vpn.json";
-            }
-        }
+        // mod40 adapter choice: 0 Standard, 1 Alternative
+        // gVisor+strict, 2 sing-box 1.14.11 new template.
+        const int adapterMode = qBound(0, dataStore->vpn_adapter_mode, 2);
+        auto configFn = adapterMode == 2 ? ":/neko/vpn/sing-box-vpn-new.json"
+                                         : ":/neko/vpn/sing-box-vpn.json";
+        if (adapterMode != 2 && QFile::exists("vpn/sing-box-vpn.json")) configFn = "vpn/sing-box-vpn.json";
+        MW_show_log(QString("[VPN] adapter/engine: %1").arg(
+            adapterMode == 2 ? "sing-box 1.14.11 (singbox_core.exe)"
+            : adapterMode == 1 ? "Alternative sing-tun (gVisor + strict route)"
+                               : "Standard sing-tun (System stack)"));
         auto config = ReadFileText(configFn)
-                          .replace("%IPV6_ADDRESS%", dataStore->vpn_ipv6 ? R"(, "fdfe:dcba:9876::1/126")" : "")
+                          .replace("%IPV6_ADDRESS%", dataStore->vpn_ipv6 ? (adapterMode == 2 ? R"(, "fdfe:dcba:9876::1/126")" : R"("inet6_address": "fdfe:dcba:9876::1/126",)") : "")
                           .replace("%MTU%", Int2String(dataStore->vpn_mtu))
-                          .replace("%STACK%", Preset::SingBox::VpnImplementation.value(dataStore->vpn_implementation))
+                          .replace("%STACK%", adapterMode == 1 ? "gvisor" : Preset::SingBox::VpnImplementation.value(dataStore->vpn_implementation))
                           .replace("%PROCESS_NAME_RULE%", process_name_rule)
                           .replace("%CIDR_RULE%", cidr_rule)
                           .replace("%TUN_NAME%", genTunName())
-                          .replace("%STRICT_ROUTE%", dataStore->vpn_strict_route ? "true" : "false")
+                          .replace("%STRICT_ROUTE%", (adapterMode == 1 || dataStore->vpn_strict_route) ? "true" : "false")
                           .replace("%SOCKS_USER_PASS%", socks_user_pass)
                           .replace("%FINAL_OUT%", no_match_out)
                           .replace("%DNS_ADDRESS%", BOX_UNDERLYING_DNS)
@@ -1529,7 +1528,7 @@ namespace NekoRay {
         auto scriptFn = ":/neko/vpn/vpn-run-root.sh";
         if (QFile::exists("vpn/vpn-run-root.sh")) scriptFn = "vpn/vpn-run-root.sh";
         auto script = ReadFileText(scriptFn)
-                          .replace("./nekobox_core", QApplication::applicationDirPath() + "/singbox_core")
+                          .replace("./nekobox_core", QApplication::applicationDirPath() + "/nekobox_core")
                           .replace("$PROTECT_LISTEN_PATH", protectPath)
                           .replace("$CONFIG_PATH", configPath)
                           .replace("$TABLE_FWMARK", "514");

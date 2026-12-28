@@ -1,31 +1,26 @@
 {
-    "log": {
-        "level": "info",
-        "timestamp": true
-    },
     "dns": {
         "servers": [
             {
-                "type": "udp",
                 "tag": "dns-remote",
-                "server": "8.8.8.8",
+                "address": "8.8.8.8",
                 "detour": "nekoray-socks"
             }
-        ],
-        "final": "dns-remote"
+        ]
     },
     "inbounds": [
         {
             "type": "tun",
-            "tag": "tun-in",
             "interface_name": "%TUN_NAME%",
-            "address": [
-                "172.19.0.1/28"%IPV6_ADDRESS%
-            ],
+            "inet4_address": "172.19.0.1/28",
+            %IPV6_ADDRESS%
             "mtu": %MTU%,
             "auto_route": true,
             "strict_route": %STRICT_ROUTE%,
-            "stack": "%STACK%"
+            "stack": "%STACK%",
+            "endpoint_independent_nat": true,
+            "sniff": %SNIFF%,
+            "sniff_override_destination": %SNIFF_OVERRIDE%
         }
     ],
     "outbounds": [
@@ -33,54 +28,50 @@
         {
             "type": "socks",
             "tag": "nekoray-socks",
+            "udp_fragment": true,
+            %SOCKS_USER_PASS%
             "server": "127.0.0.1",
-            "server_port": %PORT%%SOCKS_USER_PASS%
+            "server_port": %PORT%
+        },
+        {
+            "type": "block",
+            "tag": "block"
         },
         {
             "type": "direct",
             "tag": "direct"
+        },
+        {
+            "type": "dns",
+            "tag": "dns-out"
         }
     ],
     "route": {
         "final": "%FINAL_OUT%",
         "auto_detect_interface": true,
-        "default_domain_resolver": "dns-remote",
         "rules": [
             {
-                "action": "sniff"
+                "inbound": "dns-in",
+                "outbound": "dns-out"
             },
             {
                 "process_name": [
-                    "nekoray_core",
-                    "nekoray_core.exe",
-                    "nekobox_core",
-                    "nekobox_core.exe",
-                    "hysteria2",
-                    "hysteria2.exe",
-                    "xray",
-                    "xray.exe",
-                    "xray-legacy",
-                    "xray-legacy.exe",
-                    "wgcore",
-                    "wgcore.exe",
-                    "sshcore",
-                    "sshcore.exe",
-                    "dnstt-client",
-                    "dnstt-client.exe",
-                    "slipstream-client",
-                    "slipstream-client.exe",
-                    "ovpncore",
-                    "ovpncore.exe",
-                    "singbox_core",
-                    "singbox_core.exe",
-                    "nekoray",
-                    "nekoray.exe"
+                    "nekoray_core", "nekoray_core.exe",
+                    "nekobox_core", "nekobox_core.exe",
+                    "hysteria2", "hysteria2.exe",
+                    "xray", "xray.exe", "xray-legacy", "xray-legacy.exe",
+                    "wgcore", "wgcore.exe",
+                    "sshcore", "sshcore.exe",
+                    "dnstt-client", "dnstt-client.exe",
+                    "slipstream-client", "slipstream-client.exe",
+                    "ovpncore", "ovpncore.exe",
+                    "nekoray", "nekoray.exe"
                 ],
                 "outbound": "direct"
             },
             {
                 "protocol": "dns",
-                "action": "hijack-dns"
+                "outbound": "dns-out"
             },
             {
                 "network": "udp",
@@ -91,22 +82,22 @@
                     139,
                     5353
                 ],
-                "action": "reject"
+                "outbound": "block"
             },
             {
                 "ip_cidr": [
                     "224.0.0.0/3",
                     "ff00::/8"
                 ],
-                "action": "reject"
+                "outbound": "block"
             },
             {
                 "source_ip_cidr": [
                     "224.0.0.0/3",
                     "ff00::/8"
                 ],
-                "action": "reject"
-            }
+                "outbound": "block"
+            },
             %PROCESS_NAME_RULE%
             %CIDR_RULE%
         ]

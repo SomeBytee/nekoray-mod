@@ -1488,3 +1488,6 @@ nekobox fallback), early-exit <10s [VPN] error log;
 StopVPNProcess taskkill singbox_core only; Linux script/pkill
 singbox_core; BundledCoreExeNames + updater wait +=
 singbox_core.exe. Harness 26 checks both trees.
+
+## §46 mod40
+Base mod37 perfect. Glow: background check always releases/latest, glow only if higher than installed. VPN: sidecar template core-process direct exclusion before protocol=dns rule; dns-remote 8.8.8.8 detour nekoray-socks. No singbox_core.

@@ -2736,17 +2736,6 @@ bool MainWindow::StartVPNProcess() {
     }
     //
     auto protectPath = QDir::currentPath() + "/protect";
-#ifdef Q_OS_WIN
-    // mod39: VPN sidecar is sing-box 1.14.11 as singbox_core.exe
-    // (separate from old nekobox_core main/private core, whose
-    // config format is unchanged). Missing file = clear error,
-    // never fall back to nekobox_core (new config crashes it).
-    if (!QFile::exists(QApplication::applicationDirPath() + "/singbox_core.exe")) {
-        MW_show_log("[VPN] ERROR: singbox_core.exe is missing next to nekoray.exe -- VPN mode cannot start. Re-extract the full mod39 ZIP (do not copy only nekoray.exe).");
-        MessageBoxWarning("Error", "singbox_core.exe is missing next to nekoray.exe. Re-extract the full ZIP.");
-        return false;
-    }
-#endif
     auto configPath = NekoRay::WriteVPNSingBoxConfig();
     auto scriptPath = NekoRay::WriteVPNLinuxScript(protectPath, configPath);
     // Generation guard: a sidecar stopped for a restart (Split
@@ -2757,17 +2746,19 @@ bool MainWindow::StartVPNProcess() {
 #ifdef Q_OS_WIN
     vpn_pid = 1; // TODO get pid? (set now, not in the thread, so
                  // an immediate Stop cannot miss the process)
-    const auto vpnStartedAt = QDateTime::currentMSecsSinceEpoch();
+    const bool useSingBoxNew = NekoRay::dataStore->vpn_adapter_mode == 2; // mod40
+    if (useSingBoxNew && !QFile::exists(QApplication::applicationDirPath() + "/singbox_core.exe")) {
+        MW_show_log("[VPN] ERROR: singbox_core.exe missing -- choose Standard adapter or re-extract full ZIP.");
+        MessageBoxWarning("Error", "singbox_core.exe is missing next to nekoray.exe. Re-extract the full ZIP or choose Standard adapter.");
+        return false;
+    }
     runOnNewThread([=] {
-        WinCommander::runProcessElevated(QApplication::applicationDirPath() + "/singbox_core.exe",
+        WinCommander::runProcessElevated(QApplication::applicationDirPath() + (useSingBoxNew ? "/singbox_core.exe" : "/nekobox_core.exe"),
                                          {"--disable-color", "run", "-c", configPath}, "",
                                          NekoRay::dataStore->vpn_hide_console ? WinCommander::SW_HIDE : WinCommander::SW_SHOWMINIMIZED); // blocking
         runOnUiThread([=] {
             if (gen != vpnProcessGeneration) return; // superseded
             vpn_pid = 0;
-            if (QDateTime::currentMSecsSinceEpoch() - vpnStartedAt < 10000) {
-                MW_show_log("[VPN] ERROR: singbox_core (sing-box 1.14.11) exited within 10s of starting -- VPN mode failed. Unhide the VPN console in VPN settings and check its last lines (config error / TUN adapter / admin).");
-            }
             neko_set_spmode_vpn(false);
         });
     });
@@ -2809,19 +2800,26 @@ bool MainWindow::StopVPNProcess(bool unconditional) {
         bool ok;
         core_process->processId();
 #ifdef Q_OS_WIN
-        // mod39: sidecar is singbox_core.exe only; main/private
-        // nekobox_core.exe is never touched here.
-        QStringList taskkillArgs{"/IM", "singbox_core.exe"};
+        QStringList taskkillArgs{"/IM", NekoRay::dataStore->vpn_adapter_mode == 2 ? "singbox_core.exe" : "nekobox_core.exe", // mod40
+                                 "/FI", "PID ne " + Int2String(core_process->processId())};
+        // Never kill the private Split instance daemon: in
+        // sing-box mode it is also nekobox_core.exe. (mod22
+        // no-refresh: the permanent instance counts too; its pid
+        // is published atomically by the worker.)
+        const qint64 splitDaemonPid = appModeDaemonPid.load();
+        if (splitDaemonPid > 0 && splitDaemonPid != core_process->processId()) {
+            taskkillArgs << "/FI" << "PID ne " + Int2String(splitDaemonPid);
+        }
         auto ret = WinCommander::runProcessElevated("taskkill", taskkillArgs);
         ok = ret == 0;
 #else
         QProcess p;
 #ifdef Q_OS_MACOS
         p.start("osascript", {"-e", QString("do shell script \"%1\" with administrator privileges")
-                                         .arg("pkill -2 -U 0 singbox_core")});
+                                        .arg("pkill -2 -U 0 nekobox_core")});
 #else
         if (unconditional) {
-            p.start("pkexec", {"killall", "-2", "singbox_core"});
+            p.start("pkexec", {"killall", "-2", "nekobox_core"});
         } else {
             p.start("pkexec", {"pkill", "-2", "-P", Int2String(vpn_pid)});
         }
