@@ -243,6 +243,12 @@ cp dl/hysteria2.exe dl/slipstream-client.exe bundle/nekoray/
 cp dl/xray/xray.exe bundle/nekoray/xray.exe
 cp dl/xray-legacy/xray.exe bundle/nekoray/xray-legacy.exe
 cp "$(find dl/sing-box -name sing-box.exe | head -1)" bundle/nekoray/ovpncore.exe
+# mod39: VPN sidecar = same official sing-box 1.14.11 as its own
+# exe (main/private nekobox_core stays old format). libcronet is
+# its dynamically-loaded companion from the same verified ZIP.
+cp "$(find dl/sing-box -name sing-box.exe | head -1)" bundle/nekoray/singbox_core.exe
+cp "$(find dl/sing-box -name libcronet.dll | head -1)" bundle/nekoray/libcronet.dll
+cp "$(find dl/sing-box -name LICENSE | head -1)" bundle/nekoray/LICENSE-sing-box.txt
 cp dl/python/vcruntime140.dll bundle/nekoray/
 cp dl/windivert/WinDivert-2.2.2-A/x64/WinDivert.dll \
    dl/windivert/WinDivert-2.2.2-A/x64/WinDivert64.sys bundle/nekoray/
@@ -284,7 +290,8 @@ cp build-root/nekoray/README.md "$B/README-${V}.md"
 for f in nekoray.exe nekoray_core.exe nekobox_core.exe updater.exe \
          sshcore.exe wgcore.exe appcore.exe WinDivert.dll WinDivert64.sys \
          WinDivert-LICENSE.txt dnstt-client.exe slipstream-client.exe \
-         hysteria2.exe xray.exe xray-legacy.exe ovpncore.exe \
+         hysteria2.exe xray.exe xray-legacy.exe ovpncore.exe singbox_core.exe \
+         libcronet.dll LICENSE-sing-box.txt \
          geoip.dat geosite.dat geoip.db geosite.db \
          nekoray.png nekobox.png qtbase_zh_CN.qm \
          Qt5Core.dll Qt5Gui.dll Qt5Widgets.dll Qt5Network.dll Qt5Svg.dll \
