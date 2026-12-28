@@ -54,6 +54,25 @@
 //                     (Firewalla target list above). Voice audio is
 //                     UDP and never used the system proxy; this only
 //                     keeps its HTTPS signalling direct too.
+// mod35 (user report: VAL 59 with System Proxy on a Hysteria2
+// profile, fine on VMess): the mod31 list missed Riot hosts the
+// client also uses, so those calls entered the proxy and exited
+// through the selected config -- Riot's login queue rejects some
+// exits (datacenter/region) and accepts others, which is why it
+// looked config-dependent. Added from the v2fly domain-list-
+// community "riot" list and Valorant blocklists (checked
+// 2026-12-28): riotgames.net, riotcdn.com, riotstatic.net,
+// rstatic.net, valorant.com, leagueoflegends.com, rgpub.io,
+// rdatasrv.net, plus apex entries (WinINET "*.domain" does not
+// match the apex). Defence in depth in db/ConfigBuilder.cpp:
+// while this option is on, the main core (V2Ray and sing-box,
+// internal and external/mapping profiles alike) also routes
+// Riot domains AND Riot process names direct and resolves Riot
+// domains via direct DNS (never FakeDNS), so a host that misses
+// the WinINET bypass -- or an app that ignores it -- still never
+// exits through the config. Split chain rules keep precedence
+// (a Split-selected Riot app still uses the Split profile) and
+// the private Split instance gets no such rule.
 // Wildcard form "*.domain" is the documented WinINET/WinHTTP bypass
 // syntax (Microsoft Learn, "Working with Proxy Servers": "*.example.com"
 // bypasses entries ending in .example.com); the apex is listed
@@ -74,6 +93,13 @@ namespace NekoRay::games {
 
     // The bypass entries merged in while the option is active.
     QStringList RiotBypassEntries();
+    // mod35: same hosts as core routing domains ("domain:" suffix
+    // form, apex included) for the direct rule + direct DNS in
+    // db/ConfigBuilder.cpp.
+    QStringList RiotDirectDomains();
+    // mod35: Riot executable names routed direct by process in
+    // the main core (covers IP-literal / unlisted hosts).
+    QStringList RiotProcessNames();
 
     // Pure bypass-list helpers (unit-tested in the harness).
     // Lists are semicolon-separated, as WinINET/WinHTTP store them.

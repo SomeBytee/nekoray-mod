@@ -23,13 +23,33 @@ int main(int argc, char **argv) {
     const auto entries = RiotBypassEntries();
 
     // ---- domain list sanity ----
-    CHECK(entries.size() == 6, "tight list: 6 entries");
+    CHECK(entries.size() == 26, "mod35 list: 13 suffixes apex+wildcard");
     CHECK(entries.contains("*.riotgames.com"), "riotgames wildcard");
     CHECK(entries.contains("*.pvp.net"), "pvp.net wildcard");
     CHECK(entries.contains("*.riotcdn.net"), "riotcdn wildcard");
     CHECK(entries.contains("playvalorant.com"), "playvalorant apex");
     CHECK(entries.contains("*.playvalorant.com"), "playvalorant wildcard");
     CHECK(entries.contains("*.vivox.com"), "vivox wildcard");
+    // mod35 additions (missed hosts caused config-dependent VAL 59)
+    for (const char *e: {"riotgames.com", "*.riotgames.net", "riotgames.net",
+                         "*.riotcdn.com", "*.riotstatic.net", "*.rstatic.net",
+                         "valorant.com", "*.valorant.com",
+                         "leagueoflegends.com", "*.leagueoflegends.com",
+                         "*.rgpub.io", "*.rdatasrv.net"}) {
+        CHECK(entries.contains(e), e);
+    }
+    {
+        auto domains = RiotDirectDomains();
+        CHECK(domains.size() == 13, "13 core direct domains");
+        CHECK(domains.contains("domain:riotgames.com"), "core domain form");
+        CHECK(domains.contains("domain:valorant.com"), "core valorant domain");
+        for (const auto &d: domains) CHECK(d.startsWith("domain:"), "domain: prefix");
+        auto procs = RiotProcessNames();
+        CHECK(procs.contains("riotclientservices.exe"), "riot client process");
+        CHECK(procs.contains("valorant-win64-shipping.exe"), "valorant process");
+        CHECK(procs.contains("vgc.exe"), "vanguard process");
+        for (const auto &n: procs) CHECK(n == n.toLower() && n.endsWith(".exe"), "process name form");
+    }
     {
         auto copy = entries;
         copy.removeDuplicates();
@@ -67,7 +87,12 @@ int main(int argc, char **argv) {
                             "valorant.secure.dyn.riotcdn.net",
                             "playvalorant.com",
                             "www.playvalorant.com",
-                            "tts.vivox.com"}) {
+                            "tts.vivox.com",
+                            "riotgames.com", "auth.riotgames.net",
+                            "valorant.com", "www.valorant.com",
+                            "leagueoflegends.com", "acs.leagueoflegends.com",
+                            "cdn.riotcdn.com", "x.riotstatic.net",
+                            "x.rstatic.net", "x.rgpub.io", "x.rdatasrv.net"}) {
         CHECK(BypassListMatchesHost(mergedEmpty, host), host);
     }
     // ---- hosts that must stay proxied ----
@@ -110,8 +135,9 @@ int main(int argc, char **argv) {
         const QString existing = "*.RIOTGAMES.COM;*.pvp.net";
         auto merged = MergeBypassList(existing, entries);
         CHECK(merged.startsWith(existing + ";"), "pre-existing riot entries kept verbatim");
-        CHECK(merged.count("riotgames.com", Qt::CaseInsensitive) == 1,
-              "no duplicate riotgames entry");
+        CHECK(merged.count("*.riotgames.com", Qt::CaseInsensitive) == 1,
+              "no duplicate riotgames wildcard");
+        CHECK(merged.contains(";riotgames.com;"), "apex added beside wildcard");
         CHECK(merged.count("*.pvp.net") == 1, "no duplicate pvp entry");
         CHECK(BypassListContainsAll(merged, {"*.riotcdn.net", "*.vivox.com"}),
               "missing entries still added");
@@ -120,7 +146,7 @@ int main(int argc, char **argv) {
         // User already bypasses everything under .com: our .com
         // entries are covered, only the .net entries are appended.
         auto broad = MergeBypassList("*.com", entries);
-        CHECK(broad == "*.com;*.pvp.net;*.riotcdn.net",
+        CHECK(broad == "*.com;riotgames.net;*.riotgames.net;pvp.net;*.pvp.net;riotcdn.net;*.riotcdn.net;riotstatic.net;*.riotstatic.net;rstatic.net;*.rstatic.net;rgpub.io;*.rgpub.io;rdatasrv.net;*.rdatasrv.net",
               "broader user wildcard covers .com entries");
         CHECK(BypassListMatchesHost(broad, "auth.riotgames.com"),
               "covered host still direct");
@@ -128,6 +154,12 @@ int main(int argc, char **argv) {
         auto exact = MergeBypassList("playvalorant.com", entries);
         CHECK(exact.contains("*.playvalorant.com"), "exact apex does not cover wildcard");
         CHECK(exact.count("playvalorant.com") == 2, "apex once + wildcard once");
+        // mod35 upgrade: old mod31-34 merged list gains only new entries
+        const QString oldList = "<local>;*.riotgames.com;*.pvp.net;*.riotcdn.net;"
+                                "playvalorant.com;*.playvalorant.com;*.vivox.com";
+        auto upgraded = MergeBypassList(oldList, entries);
+        CHECK(BypassListContainsAll(upgraded, entries), "upgrade merge complete");
+        CHECK(upgraded.count("*.riotgames.com") == 1, "upgrade no duplicates");
     }
     {
         // Remove only ours, case-insensitive, keep the rest exact.
@@ -146,7 +178,7 @@ int main(int argc, char **argv) {
         auto apply = BuildWinHttpApplyScript("127.0.0.1:2081", merged, "C:\\cfg\\games-compat.log");
         CHECK(apply.contains("netsh winhttp set proxy proxy-server=\"127.0.0.1:2081\""),
               "apply script keeps existing proxy value");
-        CHECK(apply.contains("bypass-list=\"<local>;localhost;127.0.0.1;*.riotgames.com;"),
+        CHECK(apply.contains("bypass-list=\"<local>;localhost;127.0.0.1;riotgames.com;*.riotgames.com;"),
               "apply script merged bypass, existing first");
         CHECK(apply.contains("netsh winhttp set advproxy"), "apply script advproxy");
         CHECK(apply.contains("NEKORAY_GAMES_DONE"), "apply script done marker");
@@ -172,10 +204,9 @@ int main(int argc, char **argv) {
             2081, {"Microsoft.WindowsStore_8wekyb3d8bbwe"}, "C:\\cfg\\ms-services.log",
             entries);
         CHECK(withGames.contains(
-                  "bypass-list=\"<local>;localhost;127.0.0.1;*.riotgames.com;*.pvp.net;"
-                  "*.riotcdn.net;playvalorant.com;*.playvalorant.com;*.vivox.com\""),
+                  "bypass-list=\"<local>;localhost;127.0.0.1;" + entries.join(';') + "\""),
               "ms apply merges riot entries after local defaults");
-        CHECK(withGames.contains("\"ProxyBypass\":\"<local>;localhost;127.0.0.1;*.riotgames.com;"),
+        CHECK(withGames.contains("\"ProxyBypass\":\"<local>;localhost;127.0.0.1;riotgames.com;*.riotgames.com;"),
               "ms advproxy bypass carries riot entries too");
         // The Games module recognises that merged list as its own and
         // derives the exact restore value (Microsoft base list).

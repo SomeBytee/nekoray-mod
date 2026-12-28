@@ -3,6 +3,7 @@
 #include "fmt/includes.h"
 #include "fmt/Preset.hpp"
 #include "main/QJS.hpp"
+#include "main/GamesCompat.hpp"
 #include "main/SplitExclusion.hpp"
 #include "main/SplitStats.hpp"
 #include "main/VpnToggle.hpp"
@@ -189,6 +190,27 @@ namespace NekoRay {
 
     inline bool MicrosoftRulesActive() {
         return dataStore->ms_services_proxy;
+    }
+
+    // mod35: Games compatibility direct rules in the MAIN core.
+    // User report (mod34): VAL 59 with System Proxy on Hysteria2,
+    // fine on VMess. The WinINET bypass list missed Riot hosts,
+    // so those platform calls entered the proxy and exited
+    // through the selected config; Riot's login queue rejects
+    // some exits and accepts others, hence config-dependent.
+    // While the option is on (same gating pattern as Microsoft
+    // above), Riot domains + Riot process names route direct in
+    // both main cores -- internal (VMess/VLESS) and external
+    // mapping profiles (Hysteria2/WG/AWG/...) alike, since the
+    // rule sits before the proxy outbound either way -- and Riot
+    // domains resolve via direct DNS, never FakeDNS/remote.
+    // Split chain rules are prepended before these, so a
+    // Split-selected app still uses the Split profile; the
+    // private Split instance (excludeSplit=false) and profile
+    // tests/exports get no rule. VPN sidecar template untouched.
+    inline bool GamesRulesActive(const QSharedPointer<BuildConfigStatus> &status) {
+        return dataStore->games_compat_proxy && !status->forTest &&
+               !status->forExport && status->excludeSplit;
     }
 
     void MergeJson(const QJsonObject &custom, QJsonObject &outbound) {
@@ -449,6 +471,10 @@ namespace NekoRay {
             if (MicrosoftRulesActive() && dataStore->dns_routing) {
                 status->domainListDNSRemote += MicrosoftServiceDomains();
             }
+            // mod35: Riot domains resolve direct (never FakeDNS)
+            if (GamesRulesActive(status)) {
+                status->domainListDNSDirect += games::RiotDirectDomains();
+            }
         }
 
         // final add DNS
@@ -515,6 +541,25 @@ namespace NekoRay {
         // Direct app-list entry) for split apps.
         if (SplitExclusionApplies(status)) {
             status->splitExclusionRules = SplitExclusionRulesV2RayEntries(SplitEntries(status));
+        }
+        if (GamesRulesActive(status)) {
+            // mod35: Riot direct by domain and by process, before
+            // app/Microsoft/user rules (Split chain still first).
+            status->routingRules += QJsonObject{
+                {"type", "field"},
+                {"inboundTag", QJsonArray{"socks-in", "http-in"}},
+                {"domain", QList2QJsonArray<QString>(games::RiotDirectDomains())},
+                {"outboundTag", "bypass"},
+            };
+            auto riotJson = QString::fromUtf8(
+                QJsonDocument(QJsonArray::fromStringList(games::RiotProcessNames()))
+                    .toJson(QJsonDocument::Compact));
+            status->routingRules += QJsonObject{
+                {"type", "field"},
+                {"inboundTag", QJsonArray{"socks-in", "http-in"}},
+                {"attrs", QString("attrs.get(\"process_name\",\"\") in %1").arg(riotJson)},
+                {"outboundTag", "bypass"},
+            };
         }
         if (!status->forTest) {
             auto appRules = LoadAppProcessRules();
@@ -1041,6 +1086,10 @@ namespace NekoRay {
             if (MicrosoftRulesActive() && dataStore->dns_routing) {
                 status->domainListDNSRemote += MicrosoftServiceDomains();
             }
+            // mod35: Riot domains resolve direct (never FakeDNS)
+            if (GamesRulesActive(status)) {
+                status->domainListDNSDirect += games::RiotDirectDomains();
+            }
         }
 
         // sing-box common rule object
@@ -1175,6 +1224,17 @@ namespace NekoRay {
             if (IS_NEKO_BOX_INTERNAL_TUN && dataStore->spmode_vpn) userInbounds += "tun-in";
             status->splitExclusionRules =
                 SplitExclusionRulesSingBoxEntries(SplitEntries(status), userInbounds);
+        }
+        if (GamesRulesActive(status)) {
+            // mod35: Riot direct by domain and by process, before
+            // app/Microsoft/user rules (Split chain still first;
+            // DNS-hijack rule above only captures port 53).
+            add_rule_route(games::RiotDirectDomains(), false, "bypass");
+            QJsonArray gamesInbounds{"mixed-in", "http-in"};
+            if (IS_NEKO_BOX_INTERNAL_TUN && dataStore->spmode_vpn) gamesInbounds += "tun-in";
+            QJsonObject riotProc{{"inbound", gamesInbounds}, {"outbound", "bypass"}};
+            riotProc["process_name"] = QJsonArray::fromStringList(games::RiotProcessNames());
+            status->routingRules += riotProc;
         }
         if (!status->forTest) {
             auto appRules = LoadAppProcessRules();

@@ -525,6 +525,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWi
                                         "while System Proxy is on, so the game does not fail "
                                         "at startup (VAL 59). Adds Riot bypass entries to the "
                                         "Windows proxy exceptions and the WinHTTP bypass list, "
+                                        "and routes Riot domains/processes direct in the core "
+                                        "for every config type (Hysteria2/WireGuard included), "
                                         "keeping your existing entries; restored exactly when "
                                         "unchecked, when System Proxy is turned off, and on "
                                         "exit. If Riot Client / VALORANT is already running, "
@@ -545,7 +547,9 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWi
                 NekoRay::games::Restore(&err);
             }
         }
-        // Bypass lists only: no profile restart needed.
+        // mod35: Riot direct rules are in the generated config;
+        // restart the running profile so toggling takes effect.
+        if (NekoRay::dataStore->started_id >= 0) neko_start(NekoRay::dataStore->started_id);
         refresh_status();
     });
     fixTopBarButtonSizes(); // mod6: now updateSubButton/MS checkbox exist

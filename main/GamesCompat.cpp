@@ -25,16 +25,44 @@
 
 namespace NekoRay::games {
 
+    // mod35: apex + wildcard pairs (WinINET "*.domain" does not
+    // match the apex). See GamesCompat.hpp for sources.
+    static const QStringList &RiotHostSuffixes() {
+        static const QStringList suffixes = {
+            "riotgames.com", "riotgames.net", "pvp.net",
+            "riotcdn.net", "riotcdn.com", "riotstatic.net",
+            "rstatic.net", "playvalorant.com", "valorant.com",
+            "leagueoflegends.com", "rgpub.io", "rdatasrv.net",
+            "vivox.com",
+        };
+        return suffixes;
+    }
+
     QStringList RiotBypassEntries() {
-        // See GamesCompat.hpp for what each domain is and the
-        // sources. Tight on purpose: Riot platform hosts only.
+        QStringList entries;
+        for (const auto &suffix: RiotHostSuffixes()) {
+            entries << suffix << ("*." + suffix);
+        }
+        return entries;
+    }
+
+    QStringList RiotDirectDomains() {
+        QStringList domains;
+        for (const auto &suffix: RiotHostSuffixes()) {
+            domains << ("domain:" + suffix);
+        }
+        return domains;
+    }
+
+    QStringList RiotProcessNames() {
+        // Lowercase exe names (core process matching is
+        // case-insensitive). Riot Client + its CEF/UI helpers,
+        // VALORANT shipping exe, Vanguard service/tray.
         return {
-            "*.riotgames.com",
-            "*.pvp.net",
-            "*.riotcdn.net",
-            "playvalorant.com",
-            "*.playvalorant.com",
-            "*.vivox.com",
+            "riotclientservices.exe", "riotclientux.exe",
+            "riotclientuxrender.exe", "riotclientcrashhandler.exe",
+            "valorant-win64-shipping.exe", "valorant.exe",
+            "vgc.exe", "vgtray.exe",
         };
     }
 
@@ -56,8 +84,14 @@ namespace NekoRay::games {
         if (e == a) return true;
         if (!e.startsWith("*.")) return false;
         auto eSuffix = e.mid(2);
-        auto aSuffix = a.startsWith("*.") ? a.mid(2) : a;
-        return aSuffix == eSuffix || aSuffix.endsWith("." + eSuffix);
+        // mod35: "*.d" covers subdomains of d, never the apex d
+        // itself (WinINET semantics), so an apex entry must still
+        // be merged beside an existing wildcard.
+        if (a.startsWith("*.")) {
+            auto aSuffix = a.mid(2);
+            return aSuffix == eSuffix || aSuffix.endsWith("." + eSuffix);
+        }
+        return a.endsWith("." + eSuffix);
     }
 
     QString MergeBypassList(const QString &existing, const QStringList &add) {

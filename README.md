@@ -1,4 +1,4 @@
-# Nekoray 2.28-mod34 — Windows x64 (portable) PRE-RELEASE
+# Nekoray 2.28-mod35 — Windows x64 (portable) PRE-RELEASE
 
 > **⚠ BUG — mod26, mod27, mod28: do not download/test.**
 > The DNS changes in mod26–mod28 broke Split connection.
@@ -14,6 +14,7 @@
 
 | Release | Status |
 |---|---|
+| mod35 | PRE-RELEASE (games fix for external configs) |
 | mod34 | PRE-RELEASE (VPN reverted to mod30) |
 | mod33 | Latest / stable ground (identical to mod31, CI fixed) |
 | mod32 | PRE-RELEASE (Split = mod30) |
@@ -32,10 +33,22 @@ improvements added on top. Existing profiles and saved settings
 are preserved. Unsigned exe; SmartScreen may warn.
 
 **Download:** see the [Releases](../../releases) page for the
-Windows ZIP (`nekoray-2.28-mod34-windows64.zip`, tag `2.28-mod34`, pre-release until tested).
+Windows ZIP (`nekoray-2.28-mod35-windows64.zip`, tag `2.28-mod35`, pre-release until tested).
 Extract fresh and copy your old `config` folder over. Verify the
 ZIP against the release's `SHA256SUMS.txt` (the CI-built ZIP hash
 is published there; it differs from any locally built copy).
+
+New in mod35 (PRE-RELEASE): **Games compatibility now works
+for every config type.** VAL 59 with System Proxy on Hysteria2
+(fine on VMess) happened because the Riot bypass list missed
+hosts (riotgames.net, valorant.com, leagueoflegends.com,
+riotcdn.com, ...), so those calls exited through the selected
+config and Riot's login queue rejected that exit. The bypass
+list is expanded (apex + wildcard) and the main core now also
+routes Riot domains/processes direct and resolves them via
+direct DNS, internal and external (Hysteria2/WG/AWG) profiles
+alike. Split-selected apps still use the Split profile; VPN
+unchanged from mod30/mod34. Restart Riot Client after updating.
 
 New in mod34 (PRE-RELEASE): **VPN mode reverted byte-identical
 to mod30** (ConfigBuilder + sing-box-vpn.json template;

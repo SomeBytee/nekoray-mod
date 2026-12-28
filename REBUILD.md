@@ -1404,3 +1404,19 @@ res/vpn/sing-box-vpn.json byte-identical to mod30, deletes
 main/VpnTun.hpp + test/mod31_vpn_harness.cpp, removes
 CheckWinHttpForVpn. Split/games/delete-group/channel/ZIP
 cleanup unchanged from mod33. Latest/stable = mod33.
+
+## §41 mod35: games direct for external configs
+VAL 59 System Proxy + Hysteria2, fine VMess: mod31 bypass list
+missed riotgames.net/valorant.com/leagueoflegends.com/
+riotcdn.com/riotstatic.net/rstatic.net/rgpub.io/rdatasrv.net
+(+ apexes), so platform calls exited via the config and Riot
+login queue rejected that exit. mod35 expands
+RiotBypassEntries (13 suffixes apex+wildcard; EntryCovers fixed:
+*.d never covers apex d), adds RiotDirectDomains/
+RiotProcessNames, and ConfigBuilder GamesRulesActive (option on,
+main config only, not test/export/Split-private) emits direct
+domain+process rules before app/Microsoft/user rules in both
+V2Ray and sing-box builders + direct DNS for Riot domains.
+Split chain prepended still wins; VPN sidecar untouched.
+Games toggle restarts running profile. Harness
+test/mod31_games_harness.cpp 201 checks. Latest = mod33.
