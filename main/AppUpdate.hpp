@@ -202,7 +202,7 @@ namespace NekoRay::appupdate {
     }
     inline bool IsBugVersion(const QString &tag) {
         const int n = ModNumberOf(tag);
-        return (n >= 10 && n <= 16) || n == 23 || (n >= 26 && n <= 28);
+        return (n >= 10 && n <= 16) || n == 23 || (n >= 26 && n <= 28) || n == 38;
     }
     inline bool IsPerfectBuild(const QString &tag) { return ModNumberOf(tag) == 18; }
     inline bool IsCurrentVersion(const QString &tag, const QString &current) {
@@ -742,6 +742,8 @@ namespace NekoRay::appupdate {
         bat += "tasklist /FI \"IMAGENAME eq nekoray_core.exe\" 2>nul | find /I \"nekoray_core.exe\" >nul\r\n";
         bat += "if not errorlevel 1 goto stillrunning\r\n";
         bat += "tasklist /FI \"IMAGENAME eq nekobox_core.exe\" 2>nul | find /I \"nekobox_core.exe\" >nul\r\n";
+        bat += "if not errorlevel 1 goto stillrunning\r\n";
+        bat += "tasklist /FI \"IMAGENAME eq singbox_core.exe\" 2>nul | find /I \"singbox_core.exe\" >nul\r\n";
         bat += "if not errorlevel 1 goto stillrunning\r\n";
         bat += "goto copyfiles\r\n";
         bat += ":stillrunning\r\n";

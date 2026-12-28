@@ -1,5 +1,9 @@
-# Nekoray 2.28-mod38 — Windows x64 (portable) PRE-RELEASE
+# Nekoray 2.28-mod39 — Windows x64 (portable) PRE-RELEASE
 
+> **⚠ BUG — mod38: do not download/test.** VPN mode
+> deadlocks (sidecar DNS loops through the main core),
+> killing VPN and HTTP ping. Fixed in mod39.
+>
 > **⚠ BUG — mod26, mod27, mod28: do not download/test.**
 > The DNS changes in mod26–mod28 broke Split connection.
 > **Stable ground / Latest is mod36.** Every new build is a
@@ -14,7 +18,8 @@
 
 | Release | Status |
 |---|---|
-| mod38 | PRE-RELEASE (VPN sidecar DNS 8.8.8.8 via profile) |
+| mod39 | PRE-RELEASE (VPN DNS deadlock fix + sing-box 1.14.11 sidecar) |
+| mod38 | ⚠ BUG (pre-release, VPN DNS deadlock) |
 | mod37 | PRE-RELEASE (VPN sidecar DNS hijack, direct) |
 | mod36 | Latest / stable ground (VPN TUN adapter DNS 8.8.8.8) |
 | mod35 | PRE-RELEASE (games fix for external configs) |
@@ -36,12 +41,45 @@ improvements added on top. Existing profiles and saved settings
 are preserved. Unsigned exe; SmartScreen may warn.
 
 **Download:** see the [Releases](../../releases) page for the
-Windows ZIP (`nekoray-2.28-mod38-windows64.zip`, tag `2.28-mod38`, pre-release until tested).
+Windows ZIP (`nekoray-2.28-mod39-windows64.zip`, tag `2.28-mod39`, pre-release until tested).
 Extract fresh and copy your old `config` folder over. Verify the
 ZIP against the release's `SHA256SUMS.txt` (the CI-built ZIP hash
 is published there; it differs from any locally built copy).
 
-New in mod38 (PRE-RELEASE): **VPN sidecar DNS via profile.** Log proof on mod37: hijack worked but underlying resolver returned poisoned answers (catalog.gamepass.com -> resolver itself), Store still failed. One change: sidecar DNS server is now 8.8.8.8 detour nekoray-socks (through the selected profile, real answers, no FakeDNS), protocol dns rule kept. Everything else unchanged from mod37.
+New in mod39 (PRE-RELEASE): **VPN DNS deadlock fix.**
+Mod38 BUG (user log 2026-12-28): sidecar DNS 8.8.8.8 detour
+nekoray-socks looped the main core's own DNS queries through
+itself (protocol=dns matched nekoray_core.exe), deadlocking
+VPN alone / +Split / +System Proxy and HTTP ping. Fix: in
+`res/vpn/sing-box-vpn.json`, a process_name rule for all
+bundled cores (nekoray_core, nekobox_core, hysteria2, xray,
+xray-legacy, wgcore, sshcore, dnstt-client, slipstream-client,
+ovpncore, nekoray; with/without .exe) -> direct now sits
+BEFORE the protocol=dns rule, so cores resolve direct on the
+underlying connection while app DNS still goes through the
+selected profile to 8.8.8.8. Mod38 marked BUG (also in the
+Downgrade picker / update channel).
+**Plus: VPN sidecar core upgraded to latest sing-box
+1.14.11** (official SagerNet windows-amd64, hash-verified),
+bundled as its own `singbox_core.exe` (+ `libcronet.dll`,
+`LICENSE-sing-box.txt`) used ONLY for VPN TUN mode. The main
+and Split-private cores (`nekoray_core.exe` /
+`nekobox_core.exe`) are unchanged -- their config format is
+not migrated, so nothing else can break from the upgrade.
+Sidecar config migrated to the new format (TUN `address`
+array, DNS server `type: udp` 8.8.8.8 detour via profile,
+`hijack-dns` action, sniff action, reject actions, Split
+folder rules as `process_path_regex`) and validated with
+sing-box 1.14.11 `check` on generated variants (base,
+IPv6/strict/gVisor, auth, Split chain, final direct).
+A pre-mod39 `vpn/sing-box-vpn.json` override is old-format:
+it is detected, logged as a warning and ignored (bundled
+template used) instead of crashing the new core. Missing
+`singbox_core.exe` or exit within 10s logs a clear [VPN]
+error. ZIP is larger (new core ~74 MB exe). Everything else
+unchanged from mod38. Latest/stable stays mod36.
+
+New in mod38 (⚠ BUG, do not download/test): **VPN sidecar DNS via profile.** Log proof on mod37: hijack worked but underlying resolver returned poisoned answers (catalog.gamepass.com -> resolver itself), Store still failed. One change: sidecar DNS server is now 8.8.8.8 detour nekoray-socks (through the selected profile, real answers, no FakeDNS), protocol dns rule kept. Everything else unchanged from mod37.
 
 New in mod37: **VPN sidecar DNS hijack,
 direct.** One change only: the VPN TUN sidecar template

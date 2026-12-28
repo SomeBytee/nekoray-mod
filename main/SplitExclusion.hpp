@@ -529,9 +529,21 @@ namespace NekoRay {
         }
         return rules;
     }
+    // mod39: sing-box 1.14 removed process_path_prefix; the VPN
+    // sidecar (singbox_core) needs process_path_regex instead.
+    // Main/private old nekobox_core keeps prefix (default false).
+    inline QString ProcessPathPrefixRegex(const QString &folder) {
+        QString esc;
+        for (const QChar c: folder) {
+            if (QStringLiteral("\\.+*?()|[]{}^$").contains(c)) esc += '\\';
+            esc += c;
+        }
+        return QStringLiteral("(?i)^") + esc + QStringLiteral(".*");
+    }
     inline QJsonArray SplitExclusionRulesSingBoxEntries(
         const QList<AppRoutingEntry> &entries, const QJsonArray &inbounds,
-        const QString &directTag = QStringLiteral("bypass")) {
+        const QString &directTag = QStringLiteral("bypass"),
+        bool newSingBoxFormat = false) {
         QJsonArray rules;
         auto addRule = [&](const QStringList &list, const QString &field,
                            const QString &outbound, const QString &network) {
@@ -563,7 +575,12 @@ namespace NekoRay {
             });
             for (const auto &folder: OrderedExclusionFolders(set.folders)) {
                 emitRules([&](const QString &out, const QString &net) {
+                    if (newSingBoxFormat) {
+                    addRule({ProcessPathPrefixRegex(folder)},
+                            "process_path_regex", out, net);
+                } else {
                     addRule({folder}, "process_path_prefix", out, net);
+                }
                 });
             }
             emitRules([&](const QString &out, const QString &net) {

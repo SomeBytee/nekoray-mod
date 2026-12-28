@@ -1451,3 +1451,40 @@ test/mod37_harness.cpp. Latest/stable = mod36.
 
 ## §44 mod38: VPN sidecar DNS 8.8.8.8 via profile
 Mod37 log: hijack worked, underlying resolver 185.154.155.160 poisoned answers, Store still 0x800704cf. One change: res/vpn/sing-box-vpn.json dns server dns-remote 8.8.8.8 detour nekoray-socks; protocol dns rule kept. Harness test/mod38_harness.cpp. Latest/stable = mod36.
+
+## §45 mod39: VPN DNS deadlock fix (mod38 BUG)
+Mod38 user log 2026-12-28 22:44 Tehran: VPN completely broken
+alone/+Split/+System Proxy, HTTP ping killed. Cause: sidecar
+dns-remote 8.8.8.8 detour nekoray-socks + protocol=dns rule
+captured nekoray_core.exe's own DNS (server domain) entering
+TUN, looping DNS through the profile that needs that DNS.
+Fix one rule: res/vpn/sing-box-vpn.json (both trees) gains
+process_name [all bundled cores +/- .exe] -> direct BEFORE
+protocol=dns; app DNS unchanged dns-out -> 8.8.8.8 via
+profile. IsBugVersion += 38. Harness test/mod39_harness.cpp
+20 checks both trees. Latest/stable = mod36.
+Plus user-directed sing-box upgrade: sidecar only, official
+SagerNet sing-box 1.14.11 windows-amd64 ZIP sha256
+8cccfc8e6c8f1fe5c52095f62140b86c0b507a94b94010db4281b7dec7c27405
+(matches GitHub digest; same pinned download CI already used
+for ovpncore.exe, exe sha256 221a7ecb...), bundled as
+singbox_core.exe + libcronet.dll + LICENSE-sing-box.txt; CI
+copies from verified dl/sing-box + completeness gate. Main/
+private nekobox_core unchanged (IS_NEKO_BOX + Split daemon).
+Template migrated: log, dns type udp 8.8.8.8 detour
+nekoray-socks final dns-remote, tun address[]/tag, socks
+auth placeholder now leading-comma, sniff action, core
+process direct, protocol dns hijack-dns, reject actions,
+default_domain_resolver dns-remote; Split folder rules via
+SplitExclusionRulesSingBoxEntries(newSingBoxFormat=true) ->
+process_path_regex (?i)^escaped.* (prefix field removed in
+1.14); external-core bypass + user process/CIDR + final as
+before. Validated linux sing-box 1.14.11 check: base,
+ipv6/strict/gvisor/mtu1400, mixed/auth/final-direct, split
+chain+cidr (after regex fix). Old user override detected
+(inet4_address/type dns/dns-out) -> warning log + bundled.
+StartVPNProcess requires singbox_core.exe (clear error, no
+nekobox fallback), early-exit <10s [VPN] error log;
+StopVPNProcess taskkill singbox_core only; Linux script/pkill
+singbox_core; BundledCoreExeNames + updater wait +=
+singbox_core.exe. Harness 26 checks both trees.
