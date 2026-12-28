@@ -1,0 +1,12 @@
+# Nekoray release channel for the NEXT build. One word, first
+# non-comment line wins:
+#   prerelease  -> title "Nekoray 2.28-mod<N> — PRE-RELEASE",
+#                  prerelease=true, make_latest=false (default)
+#   stable      -> title "Nekoray 2.28-mod<N>", prerelease=false,
+#                  make_latest=true
+# Normal flow: leave this as "prerelease". After testing a build,
+# promote it via release_admin.txt (no rebuild). Only set "stable"
+# here if a build must publish straight to latest — change it in the
+# same push as the nekoray_version.txt bump, then set it back to
+# "prerelease" afterwards (a channel-only push builds nothing).
+prerelease

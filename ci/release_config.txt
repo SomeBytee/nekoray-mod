@@ -1,0 +1,33 @@
+# Nekoray CI release config — EDITABLE by Muse (plain repo file).
+# The frozen workflow shell (.github/workflows/release.yml) only
+# triggers and runs ci/*.sh; every variable below lives here or in
+# ci/build_release.sh / ci/release_admin.sh / release_channel.txt /
+# release_admin.txt, so the workflow file never needs editing again.
+# Format: KEY=value, sourced by ci/build_release.sh (bash).
+
+HYSTERIA_URL="https://github.com/HyNetworks/hysteria/releases/download/app%2Fv2.14.1/hysteria-windows-amd64.exe"
+HYSTERIA_SHA256="e7548e893a8af8e50126595795641201433ba820907ba63e8fd931899b39b84a"
+XRAY_URL="https://github.com/XTLS/Xray-core/releases/download/v26.12.22/Xray-windows-64.zip"
+XRAY_ZIP_SHA256="911102b2e68f91e38c44a54081657c25c586a1f4119a809b68e24c2e382a369d"
+XRAY_LEGACY_URL="https://github.com/XTLS/Xray-core/releases/download/v26.1.23/Xray-windows-64.zip"
+XRAY_LEGACY_ZIP_SHA256="4a5e110939e2ab80f82c5605e92f16b7dc0f62b8e703f8635f81695bcdb9aa26"
+SINGBOX_URL="https://github.com/SagerNet/sing-box/releases/download/v1.14.11/sing-box-1.14.11-windows-amd64.zip"
+SINGBOX_ZIP_SHA256="8cccfc8e6c8f1fe5c52095f62140b86c0b507a94b94010db4281b7dec7c27405"
+SLIPSTREAM_URL="https://github.com/AliRezaBeigy/slipstream-rust-deploy/releases/download/42e3e75/slipstream-client-windows-amd64.exe"
+SLIPSTREAM_SHA256="63988d9566ad3d7ceead07a5b75bbc9e62ed71a15056afeca9650e432330dbea"
+OFFICIAL228_URL="https://github.com/MatsuriDayo/nekoray/releases/download/2.28/nekoray-2.28-2023-05-03-windows64.zip"
+OFFICIAL228_SHA256="5550ac7aa864bd1b650746abad9a4d61829c6626119fa1ddb3fc0ab49f8b8864"
+OPENSSL_URL="https://slproweb.com/download/Win64OpenSSL_Light-1_1_1w.exe"
+OPENSSL_SHA256="82fc564efc673be043dac12baefc5f4d3276a7e11b222d0f948a70c7367dd162"
+PYTHON_EMBED_URL="https://www.python.org/ftp/python/3.12.8/python-3.12.8-embed-amd64.zip"
+PYTHON_EMBED_SHA256="8d3f33be9eb810f23c102f08475af2854e50484b8e4e06275e937be61ce3d2fb"
+WINDIVERT_URL="https://reqrypt.org/download/WinDivert-2.2.2-A.zip"
+WINDIVERT_ZIP_SHA256="63cb41763bb4b20f600b6de04e991a9c2be73279e317d4d82f237b150c5f3f15"
+
+# apt packages for the cross toolchain (runner)
+APT_PACKAGES="mingw-w64 qtbase5-dev qttools5-dev-tools ninja-build p7zip-full innoextract zip unzip curl git"
+GO_OLD="1.20.14"
+GO_NEW="1.23.4"
+# Release title/body templates (V = version, e.g. 2.28-mod31)
+TITLE_PRERELEASE='Nekoray $V — PRE-RELEASE'
+TITLE_STABLE='Nekoray $V'
