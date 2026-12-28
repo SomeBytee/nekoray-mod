@@ -57,34 +57,34 @@ int main(int argc, char **argv) {
 
     // ---- newest-prerelease pick + glow/manual gate ----
     // GitHub order is newest-first, but pick must be by version,
-    // not position: list deliberately shuffled, draft mod32 and
+    // not position: list deliberately shuffled, draft mod33 and
     // BUG mod28 present.
-    QVector<ReleaseInfo> list = {Rel("2.28-mod29"), Rel("2.28-mod32", true, true),
-                                 Rel("2.28-mod31", true), Rel("2.28-mod30"),
+    QVector<ReleaseInfo> list = {Rel("2.28-mod29"), Rel("2.28-mod33", true, true),
+                                 Rel("2.28-mod32", true), Rel("2.28-mod30"),
                                  Rel("2.28-mod28", true)};
     auto pre = PickReleaseForChannel(list, UpdateChannel::Prerelease);
-    CHECK(pre.ok && pre.tag == "2.28-mod31" && pre.prerelease,
-          "prerelease picks highest non-draft mod31");
+    CHECK(pre.ok && pre.tag == "2.28-mod32" && pre.prerelease,
+          "prerelease picks highest non-draft mod32");
     auto stable = PickReleaseForChannel(list, UpdateChannel::Stable);
     CHECK(stable.ok && stable.tag == "2.28-mod30" && !stable.prerelease,
           "stable picks newest full release mod30");
     // The headline case: on mod30, prerelease channel offers
-    // mod31, stable does not; glow uses this same gate.
+    // mod32, stable does not; glow uses this same gate.
     CHECK(IsUpdateAvailableForChannel(pre, UpdateChannel::Prerelease, "2.28-mod30"),
-          "prerelease offers mod31 over mod30");
+          "prerelease offers mod32 over mod30");
     CHECK(!IsUpdateAvailableForChannel(stable, UpdateChannel::Stable, "2.28-mod30"),
           "stable does not offer over mod30");
     CHECK(!IsUpdateAvailableForChannel(pre, UpdateChannel::Stable, "2.28-mod30"),
           "stable gate refuses a pre-release outright");
     CHECK(IsUpdateAvailableForChannel(stable, UpdateChannel::Stable, "2.28-mod29"),
           "stable offers mod30 over mod29");
-    CHECK(!IsUpdateAvailableForChannel(pre, UpdateChannel::Prerelease, "2.28-mod31"),
+    CHECK(!IsUpdateAvailableForChannel(pre, UpdateChannel::Prerelease, "2.28-mod32"),
           "no offer when already on newest prerelease");
-    CHECK(!IsUpdateAvailableForChannel(stable, UpdateChannel::Stable, "2.28-mod31"),
-          "stable never offers downgrade to mod30 from mod31");
+    CHECK(!IsUpdateAvailableForChannel(stable, UpdateChannel::Stable, "2.28-mod32"),
+          "stable never offers downgrade to mod30 from mod32");
     // Newer stable beats older pre-release on prerelease channel.
-    QVector<ReleaseInfo> list2 = {Rel("2.28-mod31", true), Rel("2.28-mod32")};
-    CHECK(PickReleaseForChannel(list2, UpdateChannel::Prerelease).tag == "2.28-mod32",
+    QVector<ReleaseInfo> list2 = {Rel("2.28-mod32", true), Rel("2.28-mod33")};
+    CHECK(PickReleaseForChannel(list2, UpdateChannel::Prerelease).tag == "2.28-mod33",
           "prerelease channel still gets newer stable");
     // Known BUG versions are offered on neither channel.
     QVector<ReleaseInfo> bugOnly = {Rel("2.28-mod28", true), Rel("2.28-mod25")};
@@ -97,10 +97,10 @@ int main(int argc, char **argv) {
 
     // ---- channel response parsing (what manual + glow fetch) ----
     const QByteArray listJson =
-        "[{\"tag_name\":\"2.28-mod31\",\"prerelease\":true,\"draft\":false,\"assets\":[]},"
+        "[{\"tag_name\":\"2.28-mod32\",\"prerelease\":true,\"draft\":false,\"assets\":[]},"
         "{\"tag_name\":\"2.28-mod30\",\"prerelease\":false,\"draft\":false,\"assets\":[]}]";
     auto fromList = ParseChannelResponse(listJson, UpdateChannel::Prerelease);
-    CHECK(fromList.ok && fromList.tag == "2.28-mod31", "list response picks mod31");
+    CHECK(fromList.ok && fromList.tag == "2.28-mod32", "list response picks mod32");
     const QByteArray latestJson =
         "{\"tag_name\":\"2.28-mod30\",\"prerelease\":false,\"draft\":false,\"assets\":[]}";
     auto fromLatest = ParseChannelResponse(latestJson, UpdateChannel::Stable);
@@ -108,7 +108,7 @@ int main(int argc, char **argv) {
     // Defensive: if releases/latest ever returned a pre-release,
     // the stable gate still refuses it.
     const QByteArray latestPreJson =
-        "{\"tag_name\":\"2.28-mod31\",\"prerelease\":true,\"draft\":false,\"assets\":[]}";
+        "{\"tag_name\":\"2.28-mod32\",\"prerelease\":true,\"draft\":false,\"assets\":[]}";
     auto fromLatestPre = ParseChannelResponse(latestPreJson, UpdateChannel::Stable);
     CHECK(fromLatestPre.ok &&
               !IsUpdateAvailableForChannel(fromLatestPre, UpdateChannel::Stable,

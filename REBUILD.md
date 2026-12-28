@@ -1367,3 +1367,20 @@ release_channel.txt (prerelease) + release_admin.txt
 (rename-all, BUG mod10-16/23/26-28, prerelease mod29,
 promote mod30). Stable ground mod25, mod30 promotion
 pending. Pre-release until Windows-tested and promoted.
+
+## 38. mod32 PRE-RELEASE: Split restored to mod30, CI path fix
+
+mod31 CI run #33 failed: ci/build_release.sh cd build-root
+then used repo-root paths (cache, GUI build dir, extra-cores)
+and deps-cache hit exited the script. Fixed in ci/ only
+(cd "$ROOT" after sibling fetch, skip-block not exit, Go
+cores in subshell, extra-cores under $ROOT); workflow shell
+unchanged. Split selection/usage/UI/DNS restored byte-
+identical to mod30 (ui/app_mode.cpp, ui/dialog_app_mode.*,
+main/AppMode.hpp, main/ProxiFyreWin.hpp, main/SplitStats.hpp,
+translations); capture-then-sniff reverted, mod31 = BUG in
+IsBugVersion + release_admin.txt run 2. DNS tradeoff as
+mod30: Route DNS on = global, off = direct adapter DNS.
+Kept mod31 games/delete-group/channel/ZIP-cleanup/VPN.
+Stable/Latest = mod30. Pre-release until tested/promoted.
+Split downloads always include JoinParts.bat.

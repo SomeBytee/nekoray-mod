@@ -11,11 +11,7 @@
 // service: a service install requires a protected Program Files
 // location and would clobber a user's own ProxiFyre installation
 // and config. Console mode reads app-config.json beside
-// ProxiFyre.exe and logs to logs/ beside it. mod31: that config
-// (BuildProxiFyreConfigJson in main/AppMode.hpp) never contains
-// a dns section and always has bypassLan:false -- Split captures
-// no app's DNS and selected apps' private destinations are
-// captured for hostname-sniff rescue in the private core.
+// ProxiFyre.exe and logs to logs/ beside it.
 
 #include <QCryptographicHash>
 #include <QDir>

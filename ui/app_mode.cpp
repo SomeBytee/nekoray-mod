@@ -882,12 +882,8 @@ namespace {
             return false;
         }
         *resultOut = result;
-        // mod31: options carry the LAN checkbox into the
-        // private core (LAN-direct there, engine bypassLan is
-        // always false); DNS is never captured.
         *coreConfigOut = NekoRay::appmode::MakeAppModeCoreConfig(
-            result->coreConfig, params.isNekoBox, socksPort, params.apps,
-            params.options);
+            result->coreConfig, params.isNekoBox, socksPort, params.apps);
         return true;
     }
 
@@ -964,15 +960,12 @@ namespace {
             if (errorOut != nullptr) *errorOut = msg;
             return ReloadResult::KeptOld;
         };
-        // mod31: only apps/includeChildren change the engine
-        // config. The LAN checkbox now lives in the private
-        // core config (reloaded below either way), and the old
-        // DNS option is gone, so neither restarts the engine
-        // (no second UAC for a LAN toggle).
         const bool engineRestart =
             NekoRay::SerializeAppRoutingEntries(params.apps) !=
                 NekoRay::SerializeAppRoutingEntries(newParams.apps) ||
-            params.options.includeChildren != newParams.options.includeChildren;
+            params.options.includeChildren != newParams.options.includeChildren ||
+            params.options.dnsProxy != newParams.options.dnsProxy ||
+            params.options.bypassLan != newParams.options.bypassLan;
         QString err;
         if (engineRestart && !PrecheckEngine(newParams, &err)) return failKept(err);
         QSharedPointer<NekoRay::BuildConfigResult> result;
@@ -1494,10 +1487,7 @@ namespace {
         params->ent = ent;
         params->apps = apps;
         params->options.includeChildren = NekoRay::dataStore->appmode_include_children;
-        // mod31: dataStore->appmode_dns_proxy is a legacy stored
-        // value and is deliberately not read -- Split never
-        // captures DNS (see main/AppMode.hpp). The stored value
-        // stays in the config file, harmless.
+        params->options.dnsProxy = NekoRay::dataStore->appmode_dns_proxy;
         params->options.bypassLan = NekoRay::dataStore->appmode_bypass_lan;
         params->appDir = QApplication::applicationDirPath();
         params->coreToken = NekoRay::dataStore->core_token;
@@ -1514,12 +1504,11 @@ namespace {
     }
 
     QString SplitConfigKey(const StartParams &params) {
-        // mod31: no DNS digit (option removed/ignored); LAN
-        // digit stays because it changes the private config.
-        return QStringLiteral("%1|%2|%3%4")
+        return QStringLiteral("%1|%2|%3%4%5")
             .arg(params.ent != nullptr ? params.ent->id : -1919)
             .arg(NekoRay::SerializeAppRoutingEntries(params.apps))
             .arg(params.options.includeChildren ? 1 : 0)
+            .arg(params.options.dnsProxy ? 1 : 0)
             .arg(params.options.bypassLan ? 1 : 0);
     }
 
@@ -1594,9 +1583,6 @@ bool MainWindow::startAppMode(QString *errorOut) {
                       .arg(params.noRefresh
                                ? tr("; no-refresh: main connection will not be reloaded")
                                : QString()));
-    show_log_impl(tr("[Split] DNS is not captured: other apps keep your adapter "
-                     "DNS untouched; selected apps are re-resolved by hostname "
-                     "through the Split config."));
 
     int exclusionCount = 0;
     const QString exclusionSnapshot =

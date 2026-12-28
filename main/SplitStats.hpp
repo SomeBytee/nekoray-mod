@@ -48,35 +48,8 @@
 // system-proxy-chained and VPN-chained traffic alike, child
 // processes included (they inherit the entry's engine rule).
 // Process rules remain only as a fallback on the base inbound.
-// Unattributed is now just base-port traffic matching no entry
-// (HTTP ping, headroom ports, core DNS dials).
-//
-// mod31 capture-then-sniff DNS fix: Split never captures DNS.
-// ProxiFyre's dns Proxy mode is global (every process incl.
-// Dnscache, mod25 BUG: non-selected apps' DNS went through the
-// Split config and never reached the adapter/AdGuard resolver),
-// and with no dns section port 53 bypasses per-app rules
-// entirely (mod28 BUG: selected apps resolve through Dnscache
-// direct, a filtered/poisoned private-range answer is then
-// never captured because engine bypassLan skips private
-// destinations, so Discord stayed dead in every mode). There
-// is no per-app conventional-DNS mode in the ProxiFyre schema,
-// so mod31 captures the selected apps' connections instead:
-// engine bypassLan is always false (private destinations of
-// selected apps ARE captured; non-selected apps are untouched
-// because no rule matches them), the private core sniffs the
-// hostname (TLS SNI / HTTP Host / QUIC) and overrides the
-// destination with it, and the sniffed-domain rules below send
-// it to the entry outbound, which dials by hostname and
-// re-resolves through the tunnel with a remote-only resolver
-// (see main/AppMode.hpp). LAN-direct is reimplemented here in
-// the private core: a private destination with NO sniffed
-// domain goes direct (when the LAN checkbox is on), while a
-// sniffed domain always wins over the private IP it arrived
-// with -- that ordering is the poisoned-answer rescue. Limits:
-// an adapter answer of NXDOMAIN/no-answer means the app never
-// connects, so there is nothing to capture or rescue; a
-// no-SNI / IP-literal connection keeps its IP as-is.
+// Unattributed is now just DNS-proxy traffic, HTTP ping, and
+// anything arriving on the base port matching no entry.
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -409,12 +382,9 @@ namespace NekoRay::splitstats {
     // protocols arriving on split-in-<i> go to split-entry-<i>;
     // extra headroom inbounds (>= enabled count) and Direct
     // entries' inbounds go to the plain proxy (unattributed) so
-    // nothing is connection-refused. mod31 caller places these
-    // after the DNS-port / always-direct / sniffed-domain / LAN
-    // rules (see the mod31 rule order above); attribution of
-    // ordinary entry traffic is unchanged because those earlier
-    // rules either target the same entry outbound or are the
-    // deliberate direct exceptions.
+    // nothing is connection-refused. Caller places these before
+    // the DNS rule so entry DNS is attributed too (it still
+    // exits through the selected profile).
     inline QJsonArray SplitEntryInboundRulesV2Ray(const QList<AppRoutingEntry> &apps,
                                                   int span) {
         QJsonArray rules;
@@ -468,188 +438,6 @@ namespace NekoRay::splitstats {
                 rules += rule;
             }
         }
-        return rules;
-    }
-
-    // ---- mod31 capture-then-sniff rule builders ----
-    //
-    // Rule order in the private profile config (both cores,
-    // wired in main/AppMode.hpp MakeAppModeCoreConfig):
-    //   1. chain-mapping rules (unchanged, highest precedence)
-    //   2. V2Ray only: core-internal DNS dials (inboundTag
-    //      "dns") -> proxy, so DoH never falls to a default
-    //   3. port 53 on every Split inbound -> dns-out (only a
-    //      selected app's OWN DNS query can arrive here, via
-    //      capture or the main-core chain; Dnscache traffic of
-    //      any app is never captured)
-    //   4. loopback/link-local/multicast -> bypass, always:
-    //      proxying the user's own loopback is meaningless and
-    //      mod25 kept it direct at the engine; a poisoned
-    //      answer is private-range (10/8 etc.), not loopback
-    //   5. sniffed domain -> split-entry-<i> (network per the
-    //      entry's TCP/UDP checkboxes), base/headroom -> proxy
-    //   6. private/LAN CIDR, no sniffed domain (rule 5 already
-    //      took every domain) -> bypass, only when the LAN
-    //      checkbox is on; off = private destinations are
-    //      proxied like everything else (rule 4 still direct)
-    //   7. per-entry inbound rules (mod23, attribution)
-    //   8. process fallback on the base inbound (mod22)
-    //   9. final -> proxy
-
-    // Destinations that stay direct even for selected apps,
-    // whatever the LAN checkbox says.
-    inline QStringList SplitAlwaysDirectCidrs() {
-        return {QStringLiteral("127.0.0.0/8"), QStringLiteral("::1/128"),
-                QStringLiteral("169.254.0.0/16"), QStringLiteral("fe80::/10"),
-                QStringLiteral("224.0.0.0/4"), QStringLiteral("ff00::/8")};
-    }
-    // Private/LAN destinations: direct only while the LAN
-    // checkbox is on, and only when no domain was sniffed
-    // (rule order above). CGNAT included: carrier/filter
-    // answers land there too, and a genuine CGNAT service is
-    // reached by IP literal, i.e. without a sniffed domain.
-    inline QStringList SplitLanDirectCidrs() {
-        return {QStringLiteral("10.0.0.0/8"), QStringLiteral("172.16.0.0/12"),
-                QStringLiteral("192.168.0.0/16"), QStringLiteral("100.64.0.0/10"),
-                QStringLiteral("fc00::/7")};
-    }
-
-    // Every inbound tag of the private instance: base first,
-    // then split-in-<i> for i in [0, span-1) (entry ports plus
-    // headroom). baseTag is "socks-in" (V2Ray) / "mixed-in"
-    // (sing-box).
-    inline QJsonArray SplitAllInboundTags(const QString &baseTag, int span) {
-        QJsonArray tags{baseTag};
-        for (int i = 0; i < span - 1; i++) tags += SplitEntryInboundTag(i);
-        return tags;
-    }
-
-    // Port 53 arriving on any Split inbound -> dns-out. No
-    // network restriction: UDP and TCP DNS both. This does NOT
-    // capture DNS of any app by itself -- the engine has no dns
-    // section (mod31), so only traffic already captured/chained
-    // as a selected app can reach these inbounds.
-    inline QJsonObject SplitDnsPortRuleV2Ray(int span) {
-        return QJsonObject{
-            {QStringLiteral("type"), QStringLiteral("field")},
-            {QStringLiteral("port"), QStringLiteral("53")},
-            {QStringLiteral("inboundTag"),
-             SplitAllInboundTags(QStringLiteral("socks-in"), span)},
-            {QStringLiteral("outboundTag"), QStringLiteral("dns-out")},
-        };
-    }
-    inline QJsonObject SplitDnsPortRuleSingBox(int span) {
-        return QJsonObject{
-            {QStringLiteral("inbound"),
-             SplitAllInboundTags(QStringLiteral("mixed-in"), span)},
-            {QStringLiteral("port"), QJsonArray{53}},
-            {QStringLiteral("outbound"), QStringLiteral("dns-out")},
-        };
-    }
-
-    inline QJsonObject SplitCidrDirectRuleV2Ray(const QStringList &cidrs, int span) {
-        return QJsonObject{
-            {QStringLiteral("type"), QStringLiteral("field")},
-            {QStringLiteral("inboundTag"),
-             SplitAllInboundTags(QStringLiteral("socks-in"), span)},
-            {QStringLiteral("ip"), QJsonArray::fromStringList(cidrs)},
-            {QStringLiteral("outboundTag"), QStringLiteral("bypass")},
-        };
-    }
-    inline QJsonObject SplitCidrDirectRuleSingBox(const QStringList &cidrs, int span) {
-        return QJsonObject{
-            {QStringLiteral("inbound"),
-             SplitAllInboundTags(QStringLiteral("mixed-in"), span)},
-            {QStringLiteral("ip_cidr"), QJsonArray::fromStringList(cidrs)},
-            {QStringLiteral("outbound"), QStringLiteral("bypass")},
-        };
-    }
-
-    // Sniffed-domain rules. "A domain was sniffed" is expressed
-    // as a match-any-domain pattern (V2Ray domain regexp:.+,
-    // sing-box domain_regex .+): with no sniffed domain the
-    // destination is a bare IP and these rules do not match, so
-    // the LAN rule below still sees genuine LAN traffic; with a
-    // sniffed domain they match whatever IP the app arrived
-    // with (including a poisoned private-range answer), and
-    // sniff_override_destination / destOverride has already
-    // replaced the destination with the hostname, so the entry
-    // outbound re-resolves it through the tunnel.
-    // Per entry: restricted to the checked protocols, exactly
-    // like the per-entry inbound rules (TCP-only entry: sniffed
-    // UDP keeps following its checkbox, i.e. direct). Base,
-    // headroom and Direct entries' inbounds -> plain proxy
-    // (unattributed rescue; Direct traffic should never arrive,
-    // but if chained it must not fall into the LAN rule with a
-    // poisoned IP). entryOutbounds=false (no "proxy" outbound
-    // to duplicate): one rule, everything -> proxy.
-    inline QJsonArray SplitSniffedDomainRulesV2Ray(const QList<AppRoutingEntry> &apps,
-                                                   int span, bool entryOutbounds) {
-        QJsonArray rules;
-        const auto enabled = SplitEnabledEntries(apps);
-        QJsonArray unattributed{QStringLiteral("socks-in")};
-        for (int i = 0; i < span - 1; i++) {
-            const bool entryRule = entryOutbounds && i < enabled.size() &&
-                                   !SplitEntryNetworks(enabled[i]).isEmpty();
-            if (!entryRule) {
-                unattributed += SplitEntryInboundTag(i);
-                continue;
-            }
-            const auto networks = SplitEntryNetworks(enabled[i]);
-            const QStringList ruleNetworks =
-                networks.size() == 2 ? QStringList{QString()} : networks;
-            for (const auto &network: ruleNetworks) {
-                QJsonObject rule{
-                    {QStringLiteral("type"), QStringLiteral("field")},
-                    {QStringLiteral("inboundTag"),
-                     QJsonArray{SplitEntryInboundTag(i)}},
-                    {QStringLiteral("domain"),
-                     QJsonArray{QStringLiteral("regexp:.+")}},
-                    {QStringLiteral("outboundTag"), SplitEntryTag(i)},
-                };
-                if (!network.isEmpty()) rule[QStringLiteral("network")] = network;
-                rules += rule;
-            }
-        }
-        rules += QJsonObject{
-            {QStringLiteral("type"), QStringLiteral("field")},
-            {QStringLiteral("inboundTag"), unattributed},
-            {QStringLiteral("domain"), QJsonArray{QStringLiteral("regexp:.+")}},
-            {QStringLiteral("outboundTag"), SplitProxyTag()},
-        };
-        return rules;
-    }
-    inline QJsonArray SplitSniffedDomainRulesSingBox(const QList<AppRoutingEntry> &apps,
-                                                     int span, bool entryOutbounds) {
-        QJsonArray rules;
-        const auto enabled = SplitEnabledEntries(apps);
-        QJsonArray unattributed{QStringLiteral("mixed-in")};
-        for (int i = 0; i < span - 1; i++) {
-            const bool entryRule = entryOutbounds && i < enabled.size() &&
-                                   !SplitEntryNetworks(enabled[i]).isEmpty();
-            if (!entryRule) {
-                unattributed += SplitEntryInboundTag(i);
-                continue;
-            }
-            const auto networks = SplitEntryNetworks(enabled[i]);
-            const QStringList ruleNetworks =
-                networks.size() == 2 ? QStringList{QString()} : networks;
-            for (const auto &network: ruleNetworks) {
-                QJsonObject rule{
-                    {QStringLiteral("inbound"),
-                     QJsonArray{SplitEntryInboundTag(i)}},
-                    {QStringLiteral("domain_regex"), QJsonArray{QStringLiteral(".+")}},
-                    {QStringLiteral("outbound"), SplitEntryTag(i)},
-                };
-                if (!network.isEmpty()) rule[QStringLiteral("network")] = network;
-                rules += rule;
-            }
-        }
-        rules += QJsonObject{
-            {QStringLiteral("inbound"), unattributed},
-            {QStringLiteral("domain_regex"), QJsonArray{QStringLiteral(".+")}},
-            {QStringLiteral("outbound"), SplitProxyTag()},
-        };
         return rules;
     }
 
