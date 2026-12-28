@@ -1,4 +1,4 @@
-# Nekoray 2.28-mod35 — Windows x64 (portable) PRE-RELEASE
+# Nekoray 2.28-mod36 — Windows x64 (portable) PRE-RELEASE
 
 > **⚠ BUG — mod26, mod27, mod28: do not download/test.**
 > The DNS changes in mod26–mod28 broke Split connection.
@@ -14,6 +14,7 @@
 
 | Release | Status |
 |---|---|
+| mod36 | PRE-RELEASE (VPN TUN adapter DNS 8.8.8.8) |
 | mod35 | PRE-RELEASE (games fix for external configs) |
 | mod34 | PRE-RELEASE (VPN reverted to mod30) |
 | mod33 | Latest / stable ground (identical to mod31, CI fixed) |
@@ -33,10 +34,21 @@ improvements added on top. Existing profiles and saved settings
 are preserved. Unsigned exe; SmartScreen may warn.
 
 **Download:** see the [Releases](../../releases) page for the
-Windows ZIP (`nekoray-2.28-mod35-windows64.zip`, tag `2.28-mod35`, pre-release until tested).
+Windows ZIP (`nekoray-2.28-mod36-windows64.zip`, tag `2.28-mod36`, pre-release until tested).
 Extract fresh and copy your old `config` folder over. Verify the
 ZIP against the release's `SHA256SUMS.txt` (the CI-built ZIP hash
 is published there; it differs from any locally built copy).
+
+New in mod36 (PRE-RELEASE): **VPN TUN adapter gets its own
+DNS.** While VPN mode is on, the `nekoray-tun` adapter is set
+to DNS 8.8.8.8 + 8.8.4.4 (elevated netsh, validate=no; one UAC
+prompt if Nekoray is not admin -- declining only logs a
+`[VPN] dns` warning, VPN keeps running). Previous adapter DNS
+is snapshotted and restored on VPN stop/exit and after a
+crash. Target: Microsoft Store / Xbox login `0x800704cf` in
+VPN mode (adapter had no DNS, system queries went to the LAN
+resolver through the tunnel). Nothing else in VPN changed
+(mod30/mod34 behaviour otherwise); Split/games unchanged.
 
 New in mod35 (PRE-RELEASE): **Games compatibility now works
 for every config type.** VAL 59 with System Proxy on Hysteria2

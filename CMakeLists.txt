@@ -150,6 +150,7 @@ set(PROJECT_SOURCES
         main/ProfileTools.cpp
         main/MsServices.cpp
         main/GamesCompat.cpp
+        main/VpnTunDns.cpp
 
         3rdparty/base64.cpp
         3rdparty/qrcodegen.cpp

@@ -64,6 +64,8 @@ namespace NekoRay {
         _add(new configItem("games_winhttp_via_ms", &games_winhttp_via_ms, itemType::boolean));
         _add(new configItem("games_prev_winhttp_proxy", &games_prev_winhttp_proxy, itemType::string));
         _add(new configItem("games_prev_winhttp_bypass", &games_prev_winhttp_bypass, itemType::string));
+        _add(new configItem("vpn_tun_dns_applied", &vpn_tun_dns_applied, itemType::boolean));
+        _add(new configItem("vpn_tun_dns_prev", &vpn_tun_dns_prev, itemType::string));
         _add(new configItem("mux_cool", &mux_cool, itemType::integer));
         _add(new configItem("traffic_loop_interval", &traffic_loop_interval, itemType::integer));
         _add(new configItem("dns_routing", &dns_routing, itemType::boolean));

@@ -12,6 +12,7 @@
 #include "main/GamesCompat.hpp"
 #include "main/TabMenu.hpp"
 #include "main/VpnToggle.hpp"
+#include "main/VpnTunDns.hpp"
 
 #include "ui/ThemeManager.hpp"
 #include "ui/Icon.hpp"
@@ -674,6 +675,12 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWi
             QString err;
             NekoRay::ms::Restore(&err);
         }
+        // mod36: previous run left TUN adapter DNS applied and
+        // VPN will not be restored this run.
+        if (!(NekoRay::dataStore->remember_enable &&
+              NekoRay::dataStore->remember_spmode.contains("vpn"))) {
+            NekoRay::vpntundns::RecoverOnStartup();
+        }
     }
 
     // Start last
@@ -1119,8 +1126,13 @@ void MainWindow::neko_set_spmode_vpn(bool enable, bool save, bool restartProfile
                 }
             }
         }
+        if (wasEnabled) NekoRay::vpntundns::ApplyAsync();
         refresh_status();
     };
+
+    // mod36: restore TUN adapter DNS while the adapter still
+    // exists (before the sidecar/internal TUN goes away).
+    if (!enable && wasEnabled) NekoRay::vpntundns::Restore();
 
     using Step = NekoRay::vpntoggle::Step;
     for (auto step: plan.steps) {
@@ -1142,6 +1154,7 @@ void MainWindow::neko_set_spmode_vpn(bool enable, bool save, bool restartProfile
             if (!StopVPNProcess()) {
                 // Nothing changed yet; keep VPN on.
                 show_log_impl(tr("[VPN] VPN (TUN) process could not be stopped; VPN mode stays on."));
+                NekoRay::vpntundns::ApplyAsync(); // mod36: DNS was restored above
                 refresh_status();
                 return;
             }
@@ -1157,6 +1170,9 @@ void MainWindow::neko_set_spmode_vpn(bool enable, bool save, bool restartProfile
     }
 
     show_log_impl(enable ? tr("[VPN] VPN mode on.") : tr("[VPN] VPN mode off."));
+    // mod36: TUN adapter gets 8.8.8.8/8.8.4.4 DNS (async poll
+    // for the adapter; decline only warns, VPN keeps running).
+    if (enable) NekoRay::vpntundns::ApplyAsync();
     refresh_status();
 }
 

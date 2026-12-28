@@ -203,6 +203,13 @@ namespace NekoRay {
         bool games_winhttp_via_ms = false;
         QString games_prev_winhttp_proxy = "";
         QString games_prev_winhttp_bypass = "";
+        // mod36: VPN TUN adapter (nekoray-tun) DNS set to
+        // 8.8.8.8/8.8.4.4 while VPN is on; previous servers
+        // snapshotted here (semicolon list, empty = automatic)
+        // so stop/exit/crash recovery restore them exactly
+        // (see main/VpnTunDns.hpp).
+        bool vpn_tun_dns_applied = false;
+        QString vpn_tun_dns_prev = "";
         QString custom_route_global = "{\"rules\": []}";
         QString active_routing = "Default";
 

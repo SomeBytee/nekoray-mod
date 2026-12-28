@@ -1420,3 +1420,19 @@ V2Ray and sing-box builders + direct DNS for Riot domains.
 Split chain prepended still wins; VPN sidecar untouched.
 Games toggle restarts running profile. Harness
 test/mod31_games_harness.cpp 201 checks. Latest = mod33.
+
+## §42 mod36: VPN TUN adapter DNS 8.8.8.8
+Store/Xbox login 0x800704cf in VPN mode; WinHTTP reset was not
+the cause (user-tested). User-directed fix: sing-tun adapter
+itself gets 8.8.8.8. New main/VpnTunDns.hpp/.cpp: ApplyAsync
+polls for nekoray-tun (172.19.0.1/28) after VPN on, snapshots
+previous DNS to DataStore vpn_tun_dns_applied/prev (persisted
+before change), elevated netsh set/add dnsservers static
+8.8.8.8 primary + 8.8.4.4 index=2 validate=no, verify, log
+[VPN] dns; UAC decline = warning only, VPN continues.
+Restore() before sidecar stop / on exit puts back snapshot
+(empty = dhcp/automatic), adapter gone = clear state;
+RecoverOnStartup() crash recovery when VPN not remembered.
+Hooks only in neko_set_spmode_vpn + startup recovery block.
+No other VPN changes. Harness test/mod36_harness.cpp 12 checks.
+Latest/stable = mod33.
