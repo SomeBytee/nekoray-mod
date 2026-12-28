@@ -1436,3 +1436,15 @@ RecoverOnStartup() crash recovery when VPN not remembered.
 Hooks only in neko_set_spmode_vpn + startup recovery block.
 No other VPN changes. Harness test/mod36_harness.cpp 12 checks.
 Latest/stable = mod33.
+
+## §43 mod37: VPN sidecar DNS hijack (direct)
+Store/Xbox login 0x800704cf still on mod36 (TUN adapter DNS
+8.8.8.8 confirmed via ipconfig). One change only:
+res/vpn/sing-box-vpn.json route rules gain
+{"protocol":"dns","outbound":"dns-out"} right after the
+dns-in rule. dns-out uses existing dns-direct server
+(%DNS_ADDRESS% = underlying://0.0.0.0 by default, detour
+direct), so app DNS entering TUN resolves via adapter
+resolver directly, never remote-via-SOCKS (mod31 mistake).
+No MTU/bypass/main-core/Split changes. Harness
+test/mod37_harness.cpp. Latest/stable = mod36.

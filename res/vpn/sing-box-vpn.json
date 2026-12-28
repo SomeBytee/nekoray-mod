@@ -55,6 +55,10 @@
                 "outbound": "dns-out"
             },
             {
+                "protocol": "dns",
+                "outbound": "dns-out"
+            },
+            {
                 "network": "udp",
                 "port": [
                     135,

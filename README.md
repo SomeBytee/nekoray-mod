@@ -1,8 +1,8 @@
-# Nekoray 2.28-mod36 — Windows x64 (portable) PRE-RELEASE
+# Nekoray 2.28-mod37 — Windows x64 (portable) PRE-RELEASE
 
 > **⚠ BUG — mod26, mod27, mod28: do not download/test.**
 > The DNS changes in mod26–mod28 broke Split connection.
-> **Stable ground / Latest is mod33.** Every new build is a
+> **Stable ground / Latest is mod36.** Every new build is a
 > **pre-release** until tested and promoted to latest.
 >
 > **⚠ BUG — mod23: do not download/test.** Split connection
@@ -14,10 +14,11 @@
 
 | Release | Status |
 |---|---|
-| mod36 | PRE-RELEASE (VPN TUN adapter DNS 8.8.8.8) |
+| mod37 | PRE-RELEASE (VPN sidecar DNS hijack, direct) |
+| mod36 | Latest / stable ground (VPN TUN adapter DNS 8.8.8.8) |
 | mod35 | PRE-RELEASE (games fix for external configs) |
 | mod34 | PRE-RELEASE (VPN reverted to mod30) |
-| mod33 | Latest / stable ground (identical to mod31, CI fixed) |
+| mod33 | stable (identical to mod31, CI fixed) |
 | mod32 | PRE-RELEASE (Split = mod30) |
 | mod31 | user-tested OK locally (CI failed only, no release) |
 | mod30 | stable |
@@ -34,12 +35,25 @@ improvements added on top. Existing profiles and saved settings
 are preserved. Unsigned exe; SmartScreen may warn.
 
 **Download:** see the [Releases](../../releases) page for the
-Windows ZIP (`nekoray-2.28-mod36-windows64.zip`, tag `2.28-mod36`, pre-release until tested).
+Windows ZIP (`nekoray-2.28-mod37-windows64.zip`, tag `2.28-mod37`, pre-release until tested).
 Extract fresh and copy your old `config` folder over. Verify the
 ZIP against the release's `SHA256SUMS.txt` (the CI-built ZIP hash
 is published there; it differs from any locally built copy).
 
-New in mod36 (PRE-RELEASE): **VPN TUN adapter gets its own
+New in mod37 (PRE-RELEASE): **VPN sidecar DNS hijack,
+direct.** One change only: the VPN TUN sidecar template
+(`res/vpn/sing-box-vpn.json`) gains a `protocol: dns` route
+rule to `dns-out`, which resolves through the existing
+`dns-direct` server (`underlying://0.0.0.0`, detour direct --
+the adapter resolver, NOT remote DNS through the proxy SOCKS
+like the mod31 attempt that broke VPN). App DNS entering the
+TUN is now answered directly instead of being proxied to the
+server (which cannot reach a LAN resolver). Target:
+Microsoft Store / Xbox login `0x800704cf` in VPN mode, still
+present on mod36 with TUN adapter DNS 8.8.8.8 confirmed.
+Everything else unchanged from mod36.
+
+New in mod36: **VPN TUN adapter gets its own
 DNS.** While VPN mode is on, the `nekoray-tun` adapter is set
 to DNS 8.8.8.8 + 8.8.4.4 (elevated netsh, validate=no; one UAC
 prompt if Nekoray is not admin -- declining only logs a
