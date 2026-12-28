@@ -202,9 +202,9 @@ namespace NekoRay::appupdate {
     }
     inline bool IsBugVersion(const QString &tag) {
         const int n = ModNumberOf(tag);
-        return (n >= 10 && n <= 16) || n == 23 || (n >= 26 && n <= 28) || n == 38 || n == 39; // mod40
+        return (n >= 10 && n <= 16) || n == 23 || (n >= 26 && n <= 28) || n == 38 || n == 39 || n == 40; // mod41
     }
-    inline bool IsPerfectBuild(const QString &tag) { return ModNumberOf(tag) == 37 || ModNumberOf(tag) == 18; } // mod40: mod37 perfect
+    inline bool IsPerfectBuild(const QString &tag) { return ModNumberOf(tag) == 37 || ModNumberOf(tag) == 18; } // mod41: mod37 perfect
     inline bool IsCurrentVersion(const QString &tag, const QString &current) {
         return CompareVersions(tag, current) == 0;
     }
@@ -485,7 +485,8 @@ namespace NekoRay::appupdate {
     // "2.28-mod16  ⚠ BUG — do not download/test — ... "
     // "2.28-mod20  (current version) — ..."
     // Date is the ISO date part of publishedAt when present.
-    inline QString FormatReleaseRow(const ReleaseInfo &info, const QString &current) {
+    inline QString FormatReleaseRow(const ReleaseInfo &info, const QString &current,
+                                    bool cached = false) {
         QString row = info.tag;
         if (IsCurrentVersion(info.tag, current))
             row += QStringLiteral("  (current version)");
@@ -495,6 +496,8 @@ namespace NekoRay::appupdate {
             row += QStringLiteral("  \u26a0 BUG \u2014 do not download/test");
         if (info.prerelease)
             row += QStringLiteral("  (pre-release)");
+        if (cached)
+            row += QStringLiteral("  💾 cached");
         const QString date = info.publishedAt.left(10);
         if (QRegularExpression(QStringLiteral("^\\d{4}-\\d{2}-\\d{2}$"))
                 .match(date)
@@ -709,6 +712,73 @@ namespace NekoRay::appupdate {
             if (QFile::remove(path)) removed << name;
         }
         return removed;
+    }
+
+
+    // mod41: update ZIP cache. Every release ZIP the app
+    // downloads (Update app / Downgrade version) or installs
+    // from a release-named local ZIP is kept in
+    // <appDir>/config/update-cache/ so downgrading back to a
+    // version already downloaded needs no re-download. config/
+    // is excluded from the update copy, so the cache survives
+    // every upgrade/downgrade. All versions are kept (no
+    // pruning); delete files there manually to reclaim space.
+    // A "<zip>.sha256" sidecar records the verified hash.
+    inline QString UpdateCacheDir(const QString &appDir) {
+        return appDir + QStringLiteral("/config/update-cache");
+    }
+    // Cache path for an asset name, "" for names that are not
+    // a known release ZIP name (never cache arbitrary files).
+    inline QString CachedZipPath(const QString &appDir, const QString &assetName) {
+        const QString name = QFileInfo(assetName).fileName();
+        if (!IsAppDownloadedZipName(name) ||
+            name.endsWith(QStringLiteral(".part"), Qt::CaseInsensitive))
+            return QString();
+        return UpdateCacheDir(appDir) + "/" + name;
+    }
+    inline bool IsZipCached(const QString &appDir, const QString &assetName,
+                            qint64 expectedSize = 0) {
+        const QString path = CachedZipPath(appDir, assetName);
+        if (path.isEmpty()) return false;
+        const QFileInfo fi(path);
+        if (!fi.isFile() || fi.size() <= 0) return false;
+        return expectedSize <= 0 || fi.size() == expectedSize;
+    }
+    inline QString CachedZipSha256(const QString &appDir, const QString &assetName) {
+        const QString path = CachedZipPath(appDir, assetName);
+        if (path.isEmpty()) return QString();
+        QFile f(path + QStringLiteral(".sha256"));
+        if (!f.open(QIODevice::ReadOnly)) return QString();
+        const QString text = QString::fromUtf8(f.readAll()).trimmed();
+        return QRegularExpression(QStringLiteral("^[0-9a-fA-F]{64}$"))
+                       .match(text)
+                       .hasMatch()
+                   ? text.toLower()
+                   : QString();
+    }
+    // Copy a verified ZIP into the cache (no-op when it already
+    // is the cache file). Writes the hash sidecar when known.
+    // Returns the cache path, "" on failure.
+    inline QString StoreZipInCache(const QString &appDir, const QString &zipPath,
+                                   const QString &sha256 = {}) {
+        const QString dest = CachedZipPath(appDir, QFileInfo(zipPath).fileName());
+        if (dest.isEmpty() || !QFile::exists(zipPath)) return QString();
+        QDir().mkpath(UpdateCacheDir(appDir));
+        const QString srcAbs =
+            QDir::cleanPath(QFileInfo(zipPath).absoluteFilePath());
+        const QString destAbs = QDir::cleanPath(QFileInfo(dest).absoluteFilePath());
+        if (srcAbs.compare(destAbs, Qt::CaseInsensitive) != 0) {
+            QFile::remove(dest);
+            if (!QFile::copy(zipPath, dest)) return QString();
+        }
+        if (QRegularExpression(QStringLiteral("^[0-9a-fA-F]{64}$"))
+                .match(sha256.trimmed())
+                .hasMatch()) {
+            QFile side(dest + QStringLiteral(".sha256"));
+            if (side.open(QIODevice::WriteOnly | QIODevice::Truncate))
+                side.write(sha256.trimmed().toLower().toUtf8() + "\n");
+        }
+        return dest;
     }
 
     // The apply-update .bat: waits for Nekoray + its cores to exit

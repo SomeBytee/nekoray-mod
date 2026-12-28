@@ -2746,14 +2746,8 @@ bool MainWindow::StartVPNProcess() {
 #ifdef Q_OS_WIN
     vpn_pid = 1; // TODO get pid? (set now, not in the thread, so
                  // an immediate Stop cannot miss the process)
-    const bool useSingBoxNew = NekoRay::dataStore->vpn_adapter_mode == 2; // mod40
-    if (useSingBoxNew && !QFile::exists(QApplication::applicationDirPath() + "/singbox_core.exe")) {
-        MW_show_log("[VPN] ERROR: singbox_core.exe missing -- choose Standard adapter or re-extract full ZIP.");
-        MessageBoxWarning("Error", "singbox_core.exe is missing next to nekoray.exe. Re-extract the full ZIP or choose Standard adapter.");
-        return false;
-    }
     runOnNewThread([=] {
-        WinCommander::runProcessElevated(QApplication::applicationDirPath() + (useSingBoxNew ? "/singbox_core.exe" : "/nekobox_core.exe"),
+        WinCommander::runProcessElevated(QApplication::applicationDirPath() + "/nekobox_core.exe",
                                          {"--disable-color", "run", "-c", configPath}, "",
                                          NekoRay::dataStore->vpn_hide_console ? WinCommander::SW_HIDE : WinCommander::SW_SHOWMINIMIZED); // blocking
         runOnUiThread([=] {
@@ -2800,7 +2794,7 @@ bool MainWindow::StopVPNProcess(bool unconditional) {
         bool ok;
         core_process->processId();
 #ifdef Q_OS_WIN
-        QStringList taskkillArgs{"/IM", NekoRay::dataStore->vpn_adapter_mode == 2 ? "singbox_core.exe" : "nekobox_core.exe", // mod40
+        QStringList taskkillArgs{"/IM", "nekobox_core.exe",
                                  "/FI", "PID ne " + Int2String(core_process->processId())};
         // Never kill the private Split instance daemon: in
         // sing-box mode it is also nekobox_core.exe. (mod22

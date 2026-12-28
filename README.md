@@ -1,12 +1,11 @@
-# Nekoray 2.28-mod40 — Windows x64 (portable) PRE-RELEASE
+# Nekoray 2.28-mod41 — Windows x64 (portable) PRE-RELEASE
 
-> **⚠ BUG — mod38, mod39: do not download/test.**
-> mod40 = mod37 ⭐ base + glow only for higher Latest stable
-> + VPN DNS real answers via profile (core processes excluded
-> first, no deadlock, no poisoned resolver).
-> **VPN Adapter / Engine choice** (VPN settings): Standard
-> sing-tun (default, mod37 perfect) / Alternative gVisor+strict /
-> sing-box 1.14.11 (singbox_core.exe) — switch and test each.
+> **⚠ BUG — mod38, mod39, mod40: do not download/test.**
+> mod41 = mod37 ⭐ PERFECT BUILD base exactly (VPN/Split/System
+> Proxy untouched) + glow only for a higher Latest stable
+> release + update ZIP cache: every downloaded release ZIP is
+> kept in `config/update-cache/`, so downgrading back needs no
+> re-download (💾 cached marker in Downgrade version).
 >
 > **⚠ BUG — mod26, mod27, mod28: do not download/test.**
 > The DNS changes in mod26–mod28 broke Split connection.
@@ -24,7 +23,8 @@
 
 | Release | Status |
 |---|---|
-| mod40 | PRE-RELEASE (glow Latest-only + VPN DNS fix) |
+| mod41 | PRE-RELEASE (mod37 base + glow Latest-only + update ZIP cache) |
+| mod40 | ⚠ BUG (pre-release) |
 | mod39 | ⚠ BUG (pre-release) |
 | mod38 | ⚠ BUG (pre-release, VPN DNS deadlock) |
 | mod37 | ⭐ PERFECT BUILD — Latest / stable ground |
@@ -48,7 +48,7 @@ improvements added on top. Existing profiles and saved settings
 are preserved. Unsigned exe; SmartScreen may warn.
 
 **Download:** see the [Releases](../../releases) page for the
-Windows ZIP (`nekoray-2.28-mod39-windows64.zip`, tag `2.28-mod39`, pre-release until tested).
+Windows ZIP (`nekoray-2.28-mod41-windows64.zip`, tag `2.28-mod41`, pre-release until tested).
 Extract fresh and copy your old `config` folder over. Verify the
 ZIP against the release's `SHA256SUMS.txt` (the CI-built ZIP hash
 is published there; it differs from any locally built copy).

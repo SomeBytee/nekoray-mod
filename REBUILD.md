@@ -1491,3 +1491,20 @@ singbox_core.exe. Harness 26 checks both trees.
 
 ## §46 mod40
 Base mod37 perfect. Glow: background check always releases/latest, glow only if higher than installed. VPN: sidecar template core-process direct exclusion before protocol=dns rule; dns-remote 8.8.8.8 detour nekoray-socks. No singbox_core.
+
+## §47 mod41
+Base mod37 ⭐ PERFECT BUILD exactly: VPN sidecar template,
+dialog_vpn_settings, ConfigBuilder, mainwindow, AppMode,
+SplitExclusion, DataStore/NekoRay restored byte-identical
+mod37; no singbox_core/libcronet, no adapter choice, CI
+build_release.sh back to mod37. IsBugVersion += 38,39,40.
+Glow: background check always releases/latest (Stable),
+glows only if Latest > installed; manual channel unchanged.
+Update ZIP cache: verified release ZIPs kept in
+config/update-cache/ (+ .sha256 sidecar, all versions kept,
+survives update copy since config/ excluded); Downgrade
+picker 💾 cached marker + detail; cached install verifies
+SHA-256 (SHA256SUMS/sidecar), corrupt cache dropped and
+fresh download once; Install-from-ZIP release-named ZIPs
+also cached, user file untouched. Harness
+test/mod41_harness.cpp 21 checks both trees.

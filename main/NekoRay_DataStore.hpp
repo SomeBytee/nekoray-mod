@@ -216,7 +216,6 @@ namespace NekoRay {
         // VPN
         bool vpn_internal_tun = true;
         int vpn_implementation = 1; // mod4 default: System
-        int vpn_adapter_mode = 0; // mod40: 0 Standard sing-tun, 1 Alternative gVisor+strict, 2 sing-box 1.14.11
         int vpn_mtu = 1500; // mod4 default
         bool vpn_ipv6 = false;
         bool vpn_hide_console = false;

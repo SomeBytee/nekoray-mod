@@ -2,9 +2,9 @@
     "dns": {
         "servers": [
             {
-                "tag": "dns-remote",
-                "address": "8.8.8.8",
-                "detour": "nekoray-socks"
+                "tag": "dns-direct",
+                "address": "%DNS_ADDRESS%",
+                "detour": "direct"
             }
         ]
     },
@@ -55,21 +55,6 @@
                 "outbound": "dns-out"
             },
             {
-                "process_name": [
-                    "nekoray_core", "nekoray_core.exe",
-                    "nekobox_core", "nekobox_core.exe",
-                    "hysteria2", "hysteria2.exe",
-                    "xray", "xray.exe", "xray-legacy", "xray-legacy.exe",
-                    "wgcore", "wgcore.exe",
-                    "sshcore", "sshcore.exe",
-                    "dnstt-client", "dnstt-client.exe",
-                    "slipstream-client", "slipstream-client.exe",
-                    "ovpncore", "ovpncore.exe",
-                    "nekoray", "nekoray.exe"
-                ],
-                "outbound": "direct"
-            },
-            {
                 "protocol": "dns",
                 "outbound": "dns-out"
             },
@@ -98,6 +83,23 @@
                 ],
                 "outbound": "block"
             },
+            {
+                "port": 53,
+                "process_name": [
+                    "nekoray_core",
+                    "nekoray_core.exe"
+                ],
+                "outbound": "dns-out"
+            },
+            {
+                "process_name": [
+                    "nekoray_core",
+                    "nekoray_core.exe",
+                    "nekobox_core",
+                    "nekobox_core.exe"
+                ],
+                "outbound": "direct"
+            }
             %PROCESS_NAME_RULE%
             %CIDR_RULE%
         ]

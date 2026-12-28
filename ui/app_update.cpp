@@ -364,7 +364,7 @@ void MainWindow::setUpdateAvailableGlow(bool available,
 
 void MainWindow::backgroundUpdateCheckOnce() {
     if (updateBusy) return; // manual flow in progress
-    // mod40: glow ONLY for a Latest stable release higher than
+    // mod41: glow ONLY for a Latest stable release higher than
     // installed. Background check always releases/latest,
     // whatever channel the manual dialog remembers.
     const UpdateChannel channel = UpdateChannel::Stable;
@@ -586,6 +586,7 @@ void MainWindow::downloadAndInstallRelease(const ReleaseInfo &info,
         QElapsedTimer timer;
         qint64 lastLabelMs = -1000;
         bool rangeKnown = true;
+        bool cacheRetried = false; // mod41
     };
     auto st = QSharedPointer<DlState>(new DlState);
 
@@ -620,71 +621,11 @@ void MainWindow::downloadAndInstallRelease(const ReleaseInfo &info,
 
     auto startZipDownload = QSharedPointer<std::function<void()>>(
         new std::function<void()>());
-    *startZipDownload = [=] {
-        st->timer.start();
-        dialog->setLabelText(tr("Downloading %1 ...\n%2")
-                                 .arg(asset.name,
-                                      FormatDownloadProgress(0, asset.size, 0)));
-        st->file = new QFile(partPath);
-        if (!st->file->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-            cleanup(tr("Cannot write to %1").arg(partPath), true);
-            return;
-        }
-        auto *dl = dlNam->get(MakeRequest(QUrl(asset.downloadUrl)));
-        st->reply = dl;
-        connect(dl, &QNetworkReply::readyRead, this, [=] {
-            st->file->write(dl->readAll());
-        });
-        connect(dl, &QNetworkReply::downloadProgress, this,
-                [=](qint64 received, qint64 total) {
-                    // mod15: total/downloaded/remaining MB,
-                    // smoothed speed and ETA; label + bar
-                    // updated at most ~4x/sec so the dialog
-                    // stays smooth instead of repainting per
-                    // network chunk.
-                    const qint64 knownTotal = total > 0 ? total : asset.size;
-                    st->meter.AddSample(received, st->timer.elapsed());
-                    const bool last = knownTotal > 0 && received >= knownTotal;
-                    if (!last && st->timer.elapsed() - st->lastLabelMs < 250) return;
-                    st->lastLabelMs = st->timer.elapsed();
-                    if (knownTotal > 0) {
-                        if (!st->rangeKnown) {
-                            dialog->setRange(0, 100);
-                            st->rangeKnown = true;
-                        }
-                        dialog->setValue((int) qMin<qint64>(100, received * 100 / knownTotal));
-                    } else if (st->rangeKnown) {
-                        dialog->setRange(0, 0); // indeterminate
-                        st->rangeKnown = false;
-                    }
-                    dialog->setLabelText(
-                        tr("Downloading %1 ...\n%2")
-                            .arg(asset.name,
-                                 FormatDownloadProgress(received, knownTotal,
-                                                        st->meter.SpeedBps())));
-                });
-        connect(dl, &QNetworkReply::finished, this, [=] {
-            st->file->write(dl->readAll());
-            st->file->close();
-            delete st->file;
-            st->file = nullptr;
-            st->reply = nullptr;
-            auto dlErr = dl->error();
-            auto dlErrStr = dl->errorString();
-            dl->deleteLater();
-            if (st->cancelled.load()) {
-                cleanup(tr("Download cancelled."), true);
-                return;
-            }
-            if (dlErr != QNetworkReply::NoError) {
-                cleanup(tr("Download failed: %1").arg(dlErrStr), true);
-                return;
-            }
-            QFile::remove(zipPath);
-            if (!QFile::rename(partPath, zipPath)) {
-                cleanup(tr("Cannot save downloaded file to %1").arg(zipPath), true);
-                return;
-            }
+    // mod41: shared verify+extract+install for a ZIP already
+    // at zipPath (fresh download or cache copy).
+    auto verifyExtractInstall = QSharedPointer<std::function<void()>>(
+        new std::function<void()>());
+    *verifyExtractInstall = [=] {
             // mod15: SHA-256 verify + extraction on a worker
             // thread (both used to freeze the GUI for seconds);
             // validation/confirm/apply continue on the UI
@@ -692,15 +633,12 @@ void MainWindow::downloadAndInstallRelease(const ReleaseInfo &info,
             const QString staging = updateDir + "/staging";
             QPointer<QProgressDialog> dialogPtr(dialog);
             runOnNewThread([=] {
-                QString shaActual;
-                bool shaOk = true;
-                if (!st->expectedSha.isEmpty()) {
-                    runOnUiThread([dialogPtr] {
-                        if (dialogPtr) dialogPtr->setLabelText(tr("Verifying SHA-256..."));
-                    });
-                    shaActual = Sha256OfFile(zipPath);
-                    shaOk = shaActual.compare(st->expectedSha, Qt::CaseInsensitive) == 0;
-                }
+                runOnUiThread([dialogPtr] {
+                    if (dialogPtr) dialogPtr->setLabelText(tr("Verifying SHA-256..."));
+                });
+                const QString shaActual = Sha256OfFile(zipPath);
+                const bool shaOk = st->expectedSha.isEmpty() ||
+                    shaActual.compare(st->expectedSha, Qt::CaseInsensitive) == 0;
                 bool extracted = false;
                 if (shaOk && !st->cancelled.load()) {
                     runOnUiThread([dialogPtr] {
@@ -718,11 +656,31 @@ void MainWindow::downloadAndInstallRelease(const ReleaseInfo &info,
                     }
                     if (!shaOk) {
                         QFile::remove(zipPath);
+                        const QString cachedPath = CachedZipPath(appDir, asset.name);
+                        if (!cachedPath.isEmpty() && QFile::exists(cachedPath) &&
+                            !st->cacheRetried) {
+                            // mod41: cached copy is corrupt/stale;
+                            // drop it and download fresh once.
+                            st->cacheRetried = true;
+                            QFile::remove(cachedPath);
+                            QFile::remove(cachedPath + ".sha256");
+                            show_log_impl(tr("[Update] Cached ZIP failed SHA-256; "
+                                             "downloading fresh copy."));
+                            (*startZipDownload)();
+                            return;
+                        }
                         cleanup(tr("SHA-256 mismatch, update aborted.\n"
                                    "Expected: %1\nActual: %2")
                                     .arg(st->expectedSha, shaActual));
                         return;
                     }
+                    // mod41: keep every verified release ZIP in
+                    // config/update-cache/ for downgrade without
+                    // re-downloading (survives the update copy).
+                    if (const QString cachedPath =
+                            StoreZipInCache(appDir, zipPath, shaActual);
+                        !cachedPath.isEmpty())
+                        show_log_impl(tr("[Update] ZIP cached at %1").arg(cachedPath));
                     if (!shaActual.isEmpty())
                         show_log_impl(tr("[Update] SHA-256 verified: %1").arg(shaActual));
                     const QString sourceDir = FindStagedSourceDir(staging);
@@ -787,6 +745,90 @@ void MainWindow::downloadAndInstallRelease(const ReleaseInfo &info,
                         MessageBoxWarning(dialogTitle, applyError);
                 });
             });
+    };
+    *startZipDownload = [=] {
+        // mod41: cached ZIP (config/update-cache/) installs
+        // with no download; SHA-256 still verified against
+        // SHA256SUMS.txt / the cache sidecar before use.
+        if (!st->cacheRetried && IsZipCached(appDir, asset.name, asset.size)) {
+            if (st->expectedSha.isEmpty())
+                st->expectedSha = CachedZipSha256(appDir, asset.name);
+            dialog->setRange(0, 0);
+            dialog->setLabelText(tr("Using cached %1 (no download)...").arg(asset.name));
+            QFile::remove(zipPath);
+            if (QFile::copy(CachedZipPath(appDir, asset.name), zipPath)) {
+                show_log_impl(tr("[Update] Using cached ZIP %1; no download needed.")
+                                  .arg(CachedZipPath(appDir, asset.name)));
+                (*verifyExtractInstall)();
+                return;
+            }
+            show_log_impl(tr("[Update] Cached ZIP could not be copied; downloading."));
+        }
+        st->timer.start();
+        dialog->setLabelText(tr("Downloading %1 ...\n%2")
+                                 .arg(asset.name,
+                                      FormatDownloadProgress(0, asset.size, 0)));
+        st->file = new QFile(partPath);
+        if (!st->file->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            cleanup(tr("Cannot write to %1").arg(partPath), true);
+            return;
+        }
+        auto *dl = dlNam->get(MakeRequest(QUrl(asset.downloadUrl)));
+        st->reply = dl;
+        connect(dl, &QNetworkReply::readyRead, this, [=] {
+            st->file->write(dl->readAll());
+        });
+        connect(dl, &QNetworkReply::downloadProgress, this,
+                [=](qint64 received, qint64 total) {
+                    // mod15: total/downloaded/remaining MB,
+                    // smoothed speed and ETA; label + bar
+                    // updated at most ~4x/sec so the dialog
+                    // stays smooth instead of repainting per
+                    // network chunk.
+                    const qint64 knownTotal = total > 0 ? total : asset.size;
+                    st->meter.AddSample(received, st->timer.elapsed());
+                    const bool last = knownTotal > 0 && received >= knownTotal;
+                    if (!last && st->timer.elapsed() - st->lastLabelMs < 250) return;
+                    st->lastLabelMs = st->timer.elapsed();
+                    if (knownTotal > 0) {
+                        if (!st->rangeKnown) {
+                            dialog->setRange(0, 100);
+                            st->rangeKnown = true;
+                        }
+                        dialog->setValue((int) qMin<qint64>(100, received * 100 / knownTotal));
+                    } else if (st->rangeKnown) {
+                        dialog->setRange(0, 0); // indeterminate
+                        st->rangeKnown = false;
+                    }
+                    dialog->setLabelText(
+                        tr("Downloading %1 ...\n%2")
+                            .arg(asset.name,
+                                 FormatDownloadProgress(received, knownTotal,
+                                                        st->meter.SpeedBps())));
+                });
+        connect(dl, &QNetworkReply::finished, this, [=] {
+            st->file->write(dl->readAll());
+            st->file->close();
+            delete st->file;
+            st->file = nullptr;
+            st->reply = nullptr;
+            auto dlErr = dl->error();
+            auto dlErrStr = dl->errorString();
+            dl->deleteLater();
+            if (st->cancelled.load()) {
+                cleanup(tr("Download cancelled."), true);
+                return;
+            }
+            if (dlErr != QNetworkReply::NoError) {
+                cleanup(tr("Download failed: %1").arg(dlErrStr), true);
+                return;
+            }
+            QFile::remove(zipPath);
+            if (!QFile::rename(partPath, zipPath)) {
+                cleanup(tr("Cannot save downloaded file to %1").arg(zipPath), true);
+                return;
+            }
+            (*verifyExtractInstall)();
         });
     };
 
@@ -884,7 +926,9 @@ void MainWindow::DowngradeVersion() {
         auto *head = new QLabel(
             tr("You have %1. Pick any version below to download and "
                "install it instead (older or newer). Your config "
-               "folder, profiles and settings are kept.")
+               "folder, profiles and settings are kept. "
+               "💾 cached versions install with no download "
+               "(kept in config/update-cache/).")
                 .arg(current),
             &picker);
         head->setWordWrap(true);
@@ -892,7 +936,12 @@ void MainWindow::DowngradeVersion() {
         auto *list = new QListWidget(&picker);
         for (int i = 0; i < st->releases.size(); i++) {
             const auto &info = st->releases[i];
-            auto *item = new QListWidgetItem(FormatReleaseRow(info, current), list);
+            const auto rowAsset = SelectZipAsset(info);
+            auto *item = new QListWidgetItem(
+                FormatReleaseRow(info, current,
+                                 IsZipCached(QApplication::applicationDirPath(),
+                                             rowAsset.name, rowAsset.size)),
+                list);
             item->setData(Qt::UserRole, i);
             if (SelectZipAsset(info).name.isEmpty()) {
                 item->setFlags(item->flags() & ~Qt::ItemIsEnabled & ~Qt::ItemIsSelectable);
@@ -938,6 +987,14 @@ void MainWindow::DowngradeVersion() {
                 text += tr("This is your current version.\n");
             if (IsPerfectBuild(info->tag))
                 text += tr("Marked PERFECT BUILD.\n");
+            {
+                const auto selAsset = SelectZipAsset(*info);
+                if (IsZipCached(QApplication::applicationDirPath(),
+                                selAsset.name, selAsset.size))
+                    text += tr("💾 Cached locally in "
+                               "config/update-cache/ — installs with "
+                               "no download.\n");
+            }
             if (IsBugVersion(info->tag))
                 text += tr("BUG version: Split connection is broken in "
                            "mod10-mod15, mod16 is flagged by Windows "
@@ -1006,10 +1063,15 @@ void MainWindow::DowngradeVersion() {
                            .arg(info.tag);
             auto answer = QMessageBox::question(
                 this, title,
-                tr("%1\n\nDownload: %2 (%3 MB)%4%5\n\nNekoray will close, "
+                tr("%1\n\n%2: %3 (%4 MB)%5%6\n\nNekoray will close, "
                    "replace its files (config folder, profiles and "
                    "settings kept), and restart as %6.")
-                    .arg(direction, asset.name)
+                    .arg(direction,
+                         IsZipCached(QApplication::applicationDirPath(),
+                                     asset.name, asset.size)
+                             ? tr("Cached locally, no download")
+                             : tr("Download"),
+                         asset.name)
                     .arg(asset.size / 1048576.0, 0, 'f', 1)
                     .arg(SelectChecksumAsset(info).name.isEmpty()
                              ? tr("\n(no SHA256SUMS.txt in this release)")
@@ -1265,6 +1327,11 @@ void MainWindow::installUpdateFromZip() {
                 show_log_impl(tr("[Update] ZIP install cancelled; nothing changed."));
                 return;
             }
+            // mod41: keep a copy in config/update-cache/ (the
+            // user-chosen file itself is never moved/deleted).
+            if (const QString cachedPath = StoreZipInCache(appDir, zipPath);
+                !cachedPath.isEmpty())
+                show_log_impl(tr("[Update] ZIP cached at %1").arg(cachedPath));
             finish();
             QString applyError;
             if (!applyStagedUpdate(sourceDir, version, &applyError))
