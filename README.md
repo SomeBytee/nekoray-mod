@@ -6,22 +6,24 @@
 >
 > **⚠ BUG — mod26, mod27, mod28: do not download/test.**
 > The DNS changes in mod26–mod28 broke Split connection.
-> **Stable ground / Latest is mod36.** Every new build is a
+> **Stable ground / Latest is mod37 ⭐ PERFECT BUILD.** Every new build is a
 > **pre-release** until tested and promoted to latest.
 >
 > **⚠ BUG — mod23: do not download/test.** Split connection
 > fails to start ("could not allocate local ports") and the
 > bottom Split speed is missing. Fixed in mod24.
 >
-> **⭐ PERFECT BUILD (2026-12-26): mod18** — Split connection
-> (ProxiFyre) + System Proxy conflict fixed and confirmed.
+> **⭐ PERFECT BUILD (2026-12-28): mod37** — best System Proxy,
+> best VPN mode (Microsoft Store/Xbox login error still appears,
+> accepted for now), best Split tunnel, all config types work.
+> **Latest release.** (Earlier perfect build: mod18, 2026-12-26.)
 
 | Release | Status |
 |---|---|
-| mod39 | PRE-RELEASE (VPN DNS deadlock fix + sing-box 1.14.11 sidecar) |
+| mod39 | ⚠ BUG (pre-release) |
 | mod38 | ⚠ BUG (pre-release, VPN DNS deadlock) |
-| mod37 | PRE-RELEASE (VPN sidecar DNS hijack, direct) |
-| mod36 | Latest / stable ground (VPN TUN adapter DNS 8.8.8.8) |
+| mod37 | ⭐ PERFECT BUILD — Latest / stable ground |
+| mod36 | stable (VPN TUN adapter DNS 8.8.8.8) |
 | mod35 | PRE-RELEASE (games fix for external configs) |
 | mod34 | PRE-RELEASE (VPN reverted to mod30) |
 | mod33 | stable (identical to mod31, CI fixed) |
