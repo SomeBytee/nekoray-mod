@@ -106,6 +106,7 @@ fetch_pinned libneko   https://github.com/MatsuriDayo/libneko.git   9d7e3f3a79d1
 fetch_pinned v2ray-core https://github.com/MatsuriDayo/v2ray-core.git 8134d3cc23aa6b8e2a056887addf22d7d22bd969
 git -C v2ray-core apply ../nekoray/patches/v2ray-core-process-routing.patch
 git -C sing-box   apply ../nekoray/patches/sing-box-process-case.patch
+cd "$ROOT"  # mod32 fix: all later paths are repo-root relative (cache too)
 echo "== Install Go 1.20.14 + 1.23.4 =="
 mkdir -p "$HOME/go-dist"
 curl -fsSL https://go.dev/dl/go1.20.14.linux-amd64.tar.gz | tar -xz -C "$HOME/go-dist"
@@ -132,7 +133,7 @@ if [ ! -d toolchain/qt/5.15.2/mingw81_64 ]; then
 fi
 ls toolchain/qt/5.15.2/mingw81_64/bin/Qt5Core.dll
 echo "== Build C++ deps (zxing-cpp, yaml-cpp, protobuf) =="
-ROOT="$PWD"; PREFIX="$ROOT/deps-built"
+PREFIX="$ROOT/deps-built"
 cat > "$ROOT/mingw-toolchain.cmake" <<EOF
 set(CMAKE_SYSTEM_NAME Windows)
 set(CMAKE_SYSTEM_PROCESSOR x86_64)
@@ -148,8 +149,8 @@ set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
 EOF
 if [ -f "$PREFIX/bin/protoc.exe" ] && [ -d "$PREFIX/lib/cmake" ]; then
-  echo "deps restored from cache"; exit 0
-fi
+  echo "deps restored from cache"
+else
 mkdir -p deps-src "$PREFIX"
 cd deps-src
 curl -fsSL -o zxing.zip https://github.com/zxing-cpp/zxing-cpp/archive/refs/tags/v2.0.0.zip
@@ -186,6 +187,7 @@ for n in protoc.exe protoc.exe-3.21.4.0; do
   chmod +x "$PREFIX/bin/$n"
 done
 ls "$PREFIX/lib/cmake"
+fi
 echo "== Build GUI (nekoray.exe) =="
 cmake -S build-root/nekoray -B build-gui -GNinja \
   -DCMAKE_TOOLCHAIN_FILE="$PWD/mingw-toolchain.cmake" \
@@ -197,28 +199,26 @@ cmake --build build-gui -j"$(nproc)"
 x86_64-w64-mingw32-strip build-gui/nekoray.exe
 ls -lh build-gui/nekoray.exe
 echo "== Build original Go cores (nekoray_core / nekobox_core / updater) =="
-cd build-root/nekoray
-export PATH="$HOME/go-dist/go1.20/bin:$PATH"
-GOOS=windows GOARCH=amd64 bash libs/build_go.sh
-ls -lh deployment/windows64/
+(cd build-root/nekoray && GOOS=windows GOARCH=amd64 PATH="$HOME/go-dist/go1.20/bin:$PATH" bash libs/build_go.sh)
+ls -lh build-root/nekoray/deployment/windows64/
 echo "== Build sshcore + wgcore + appcore + dnstt-client =="
 export PATH="$HOME/go-dist/go1.23/bin:$PATH"
 export GOTOOLCHAIN=auto   # wgcore needs Go 1.25; fetched automatically
 mkdir -p extra-cores
 (cd build-root/nekoray/go/cmd/sshcore && \
   GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
-  go build -trimpath -ldflags "-s -w" -o "$GITHUB_WORKSPACE/extra-cores/sshcore.exe" .)
+  go build -trimpath -ldflags "-s -w" -o "$ROOT/extra-cores/sshcore.exe" .)
 (cd build-root/nekoray/go/cmd/wgcore && \
   GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
-  go build -trimpath -ldflags "-s -w" -o "$GITHUB_WORKSPACE/extra-cores/wgcore.exe" .)
+  go build -trimpath -ldflags "-s -w" -o "$ROOT/extra-cores/wgcore.exe" .)
 (cd build-root/nekoray/go/cmd/appcore && \
   GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
-  go build -trimpath -ldflags "-s -w" -o "$GITHUB_WORKSPACE/extra-cores/appcore.exe" .)
+  go build -trimpath -ldflags "-s -w" -o "$ROOT/extra-cores/appcore.exe" .)
 git clone https://www.bamsoftware.com/git/dnstt.git dnstt-src
 git -C dnstt-src checkout -q v1.20260501.0
 (cd dnstt-src && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
   go build -trimpath -ldflags "-s -w" \
-  -o "$GITHUB_WORKSPACE/extra-cores/dnstt-client.exe" ./dnstt-client)
+  -o "$ROOT/extra-cores/dnstt-client.exe" ./dnstt-client)
 ls -lh extra-cores/
 echo "== Download pinned official cores + DLLs (hash-verified) =="
 mkdir -p dl bundle/nekoray

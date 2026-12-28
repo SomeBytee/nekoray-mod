@@ -2,7 +2,7 @@
 # the release-admin job whenever this file changes on main (no app
 # rebuild). Idempotent: re-running changes nothing already correct.
 # To re-run without changing directives, bump the run counter below.
-# run: 1
+# run: 2
 #
 #   rename-all        align every 2.28-mod<N> title with its flag:
 #                     stable -> "Nekoray 2.28-mod<N>"
@@ -26,5 +26,6 @@ bug 2.28-mod23
 bug 2.28-mod26
 bug 2.28-mod27
 bug 2.28-mod28
+bug 2.28-mod31
 prerelease 2.28-mod29
 promote 2.28-mod30
