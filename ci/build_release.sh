@@ -243,9 +243,7 @@ cp dl/hysteria2.exe dl/slipstream-client.exe bundle/nekoray/
 cp dl/xray/xray.exe bundle/nekoray/xray.exe
 cp dl/xray-legacy/xray.exe bundle/nekoray/xray-legacy.exe
 cp "$(find dl/sing-box -name sing-box.exe | head -1)" bundle/nekoray/ovpncore.exe
-# mod39: VPN sidecar = same official sing-box 1.14.11 as its own
-# exe (main/private nekobox_core stays old format). libcronet is
-# its dynamically-loaded companion from the same verified ZIP.
+# mod40: optional sing-box 1.14.11 VPN adapter choice
 cp "$(find dl/sing-box -name sing-box.exe | head -1)" bundle/nekoray/singbox_core.exe
 cp "$(find dl/sing-box -name libcronet.dll | head -1)" bundle/nekoray/libcronet.dll
 cp "$(find dl/sing-box -name LICENSE | head -1)" bundle/nekoray/LICENSE-sing-box.txt
