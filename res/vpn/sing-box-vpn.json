@@ -2,32 +2,11 @@
     "dns": {
         "servers": [
             {
-                "tag": "dns-remote",
-                %DNS_STRATEGY_LINE%
-                "address_resolver": "dns-direct",
-                "address": "%DNS_REMOTE_ADDRESS%",
-                "detour": "nekoray-socks"
-            },
-            {
                 "tag": "dns-direct",
-                %DNS_STRATEGY_LINE%
                 "address": "%DNS_ADDRESS%",
                 "detour": "direct"
             }
-        ],
-        "rules": [
-            {
-                "domain_suffix": [
-                    "local",
-                    "home",
-                    "lan",
-                    "intranet",
-                    "corp"
-                ],
-                "server": "dns-direct"
-            }
-        ],
-        "final": "%DNS_FINAL%"
+        ]
     },
     "inbounds": [
         {
@@ -40,7 +19,6 @@
             "strict_route": %STRICT_ROUTE%,
             "stack": "%STACK%",
             "endpoint_independent_nat": true,
-            %TUN_DOMAIN_STRATEGY_LINE%
             "sniff": %SNIFF%,
             "sniff_override_destination": %SNIFF_OVERRIDE%
         }
@@ -73,12 +51,31 @@
         "auto_detect_interface": true,
         "rules": [
             {
+                "inbound": "dns-in",
+                "outbound": "dns-out"
+            },
+            {
                 "network": "udp",
                 "port": [
                     135,
                     137,
                     138,
-                    139
+                    139,
+                    5353
+                ],
+                "outbound": "block"
+            },
+            {
+                "ip_cidr": [
+                    "224.0.0.0/3",
+                    "ff00::/8"
+                ],
+                "outbound": "block"
+            },
+            {
+                "source_ip_cidr": [
+                    "224.0.0.0/3",
+                    "ff00::/8"
                 ],
                 "outbound": "block"
             },
@@ -86,11 +83,9 @@
                 "port": 53,
                 "process_name": [
                     "nekoray_core",
-                    "nekoray_core.exe",
-                    "nekobox_core",
-                    "nekobox_core.exe"
+                    "nekoray_core.exe"
                 ],
-                "outbound": "direct"
+                "outbound": "dns-out"
             },
             {
                 "process_name": [

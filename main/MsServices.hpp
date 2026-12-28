@@ -47,13 +47,5 @@ namespace NekoRay::ms {
                const QStringList &extraBypass = {});
     bool Restore(QString *error = nullptr);
 
-    // mod31: VPN-enable WinHTTP leftover check. Reads the
-    // machine WinHTTP proxy (no admin needed), logs it as
-    // [VPN] diag, and restores our own Microsoft-services
-    // leftover exactly when System Proxy is off (Store/UWP
-    // would otherwise try a dead 127.0.0.1 proxy and report
-    // 0x800704cf despite the TUN). A foreign WinHTTP proxy is
-    // only logged. Decision logic: vpntun::DecideWinHttpForVpn.
-    void CheckWinHttpForVpn();
 
 } // namespace NekoRay::ms

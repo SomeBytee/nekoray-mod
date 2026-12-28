@@ -1,8 +1,8 @@
-# Nekoray 2.28-mod33 — Windows x64 (portable) PRE-RELEASE
+# Nekoray 2.28-mod34 — Windows x64 (portable) PRE-RELEASE
 
 > **⚠ BUG — mod26, mod27, mod28: do not download/test.**
 > The DNS changes in mod26–mod28 broke Split connection.
-> **Stable ground / Latest is mod30.** Every new build is a
+> **Stable ground / Latest is mod33.** Every new build is a
 > **pre-release** until tested and promoted to latest.
 >
 > **⚠ BUG — mod23: do not download/test.** Split connection
@@ -14,10 +14,11 @@
 
 | Release | Status |
 |---|---|
-| mod33 | PRE-RELEASE (identical to mod31, CI fixed) |
+| mod34 | PRE-RELEASE (VPN reverted to mod30) |
+| mod33 | Latest / stable ground (identical to mod31, CI fixed) |
 | mod32 | PRE-RELEASE (Split = mod30) |
 | mod31 | user-tested OK locally (CI failed only, no release) |
-| mod30 | Latest / stable ground |
+| mod30 | stable |
 | mod29 | PRE-RELEASE |
 | mod26–mod28 | ⚠ BUG (pre-release) |
 | mod25 | stable ground |
@@ -31,12 +32,20 @@ improvements added on top. Existing profiles and saved settings
 are preserved. Unsigned exe; SmartScreen may warn.
 
 **Download:** see the [Releases](../../releases) page for the
-Windows ZIP (`nekoray-2.28-mod33-windows64.zip`, tag `2.28-mod33`, pre-release until tested).
+Windows ZIP (`nekoray-2.28-mod34-windows64.zip`, tag `2.28-mod34`, pre-release until tested).
 Extract fresh and copy your old `config` folder over. Verify the
 ZIP against the release's `SHA256SUMS.txt` (the CI-built ZIP hash
 is published there; it differs from any locally built copy).
 
-New in mod33 (PRE-RELEASE; identical to mod31, which the user tested OK — mod31 only failed CI, fixed in ci/build_release.sh):
+New in mod34 (PRE-RELEASE): **VPN mode reverted byte-identical
+to mod30** (ConfigBuilder + sing-box-vpn.json template;
+mod31 VPN TUN changes removed — they broke VPN alone and
+with Split). Everything else is mod33: Split capture-sniff,
+games compatibility, delete group, update channel, ZIP
+cleanup. Microsoft Store/login in VPN mode is back to
+mod30 behaviour.
+
+New in mod33 (Latest; identical to mod31, which the user tested OK — mod31 only failed CI, fixed in ci/build_release.sh):
 - **Split stays in its territory**: no global DNS capture.
   Non-selected apps and direct DNS are never touched;
   selected apps resolve through the Split config via
@@ -51,9 +60,7 @@ New in mod33 (PRE-RELEASE; identical to mod31, which the user tested OK — mod3
   on beside Microsoft services: Riot platform domains
   bypass System Proxy (VAL 59), exact restore.
 - **Delete group** in the group tab right-click menu.
-- **VPN Microsoft Store/login**: Bypass-LAN default, DNS
-  hijack, AAAA suppressed with IPv6 off, MTU clamp 1400,
-  `[VPN] diag` log block.
+- ~~VPN Microsoft Store/login changes~~ reverted in mod34.
 - **Releases**: clean aligned titles; BUG builds are
   pre-releases; frozen thin-shell workflow + `ci/` scripts.
 

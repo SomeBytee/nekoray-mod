@@ -1394,3 +1394,13 @@ with ci/build_release.sh path fix from mod32. mod31 is NOT
 BUG (CI failed only): removed from IsBugVersion and
 release_admin.txt (run 3). Stable/Latest = mod30.
 Pre-release until tested/promoted. JoinParts.bat included.
+
+## §40 mod34: VPN reverted to mod30
+mod31 VPN TUN changes (VpnTun.hpp, sing-box-vpn.json DNS
+hijack/Bypass-LAN/MTU clamp, ConfigBuilder VPN rules,
+WinHTTP check) broke VPN alone and with Split on Windows.
+mod34 restores db/ConfigBuilder.cpp and
+res/vpn/sing-box-vpn.json byte-identical to mod30, deletes
+main/VpnTun.hpp + test/mod31_vpn_harness.cpp, removes
+CheckWinHttpForVpn. Split/games/delete-group/channel/ZIP
+cleanup unchanged from mod33. Latest/stable = mod33.

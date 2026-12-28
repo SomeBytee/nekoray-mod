@@ -1152,20 +1152,6 @@ void MainWindow::neko_set_spmode_vpn(bool enable, bool save, bool restartProfile
         }
     }
 
-    if (enable) {
-        // mod31: WinHTTP leftover check (Store/login
-        // 0x800704cf). Logs the machine WinHTTP state as
-        // [VPN] diag and restores our own Microsoft-services
-        // leftover when System Proxy is off. Games bypass
-        // sits on top of the Microsoft WinHTTP snapshot, so
-        // restore it first, same order as System Proxy off.
-        if (!NekoRay::dataStore->spmode_system_proxy &&
-            NekoRay::dataStore->games_applied) {
-            QString err;
-            NekoRay::games::Restore(&err, NekoRay::dataStore->ms_applied);
-        }
-        NekoRay::ms::CheckWinHttpForVpn();
-    }
     show_log_impl(enable ? tr("[VPN] VPN mode on.") : tr("[VPN] VPN mode off."));
     refresh_status();
 }
