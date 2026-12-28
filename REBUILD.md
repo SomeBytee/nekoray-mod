@@ -1384,3 +1384,13 @@ mod30: Route DNS on = global, off = direct adapter DNS.
 Kept mod31 games/delete-group/channel/ZIP-cleanup/VPN.
 Stable/Latest = mod30. Pre-release until tested/promoted.
 Split downloads always include JoinParts.bat.
+
+## 39. mod33 PRE-RELEASE: identical to mod31, CI fixed
+
+User tested mod31 local build all OK (problem was own
+internet). mod33 = mod31 exactly (capture-then-sniff Split
+DNS, games, delete group, update channel, ZIP cleanup, VPN)
+with ci/build_release.sh path fix from mod32. mod31 is NOT
+BUG (CI failed only): removed from IsBugVersion and
+release_admin.txt (run 3). Stable/Latest = mod30.
+Pre-release until tested/promoted. JoinParts.bat included.

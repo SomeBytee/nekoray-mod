@@ -1,9 +1,8 @@
-# Nekoray 2.28-mod32 — Windows x64 (portable) PRE-RELEASE (untested)
+# Nekoray 2.28-mod33 — Windows x64 (portable) PRE-RELEASE
 
 > **⚠ BUG — mod26, mod27, mod28: do not download/test.**
 > The DNS changes in mod26–mod28 broke Split connection.
-> **Stable ground is mod30** (Latest, user-confirmed:
-> configs perfect in Nekoray and Split). Every new build is a
+> **Stable ground / Latest is mod30.** Every new build is a
 > **pre-release** until tested and promoted to latest.
 >
 > **⚠ BUG — mod23: do not download/test.** Split connection
@@ -15,8 +14,9 @@
 
 | Release | Status |
 |---|---|
-| mod32 | PRE-RELEASE (untested) |
-| mod31 | ⚠ BUG (CI failed, Split behavior changed — do not use) |
+| mod33 | PRE-RELEASE (identical to mod31, CI fixed) |
+| mod32 | PRE-RELEASE (Split = mod30) |
+| mod31 | user-tested OK locally (CI failed only, no release) |
 | mod30 | Latest / stable ground |
 | mod29 | PRE-RELEASE |
 | mod26–mod28 | ⚠ BUG (pre-release) |
@@ -31,21 +31,12 @@ improvements added on top. Existing profiles and saved settings
 are preserved. Unsigned exe; SmartScreen may warn.
 
 **Download:** see the [Releases](../../releases) page for the
-Windows ZIP (`nekoray-2.28-mod32-windows64.zip`, tag `2.28-mod32`, pre-release until tested).
+Windows ZIP (`nekoray-2.28-mod33-windows64.zip`, tag `2.28-mod33`, pre-release until tested).
 Extract fresh and copy your old `config` folder over. Verify the
 ZIP against the release's `SHA256SUMS.txt` (the CI-built ZIP hash
 is published there; it differs from any locally built copy).
 
-New in mod32 (PRE-RELEASE, untested):
-- **Split connection restored EXACTLY to mod30** (selection,
-  usage, UI, DNS checkbox): mod31 capture-then-sniff changed
-  Split behavior and is marked BUG. DNS tradeoff: with Route
-  DNS on, DNS is global as in mod30 — turn it off for direct
-  adapter DNS. CI thin-shell path bug fixed in ci/.
-- mod31 features kept: games compatibility, delete group,
-  update channel, ZIP cleanup, VPN Microsoft fix.
-
-Was mod31 (BUG, superseded):
+New in mod33 (PRE-RELEASE; identical to mod31, which the user tested OK — mod31 only failed CI, fixed in ci/build_release.sh):
 - **Split stays in its territory**: no global DNS capture.
   Non-selected apps and direct DNS are never touched;
   selected apps resolve through the Split config via
