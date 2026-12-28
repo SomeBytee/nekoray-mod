@@ -1448,3 +1448,6 @@ direct), so app DNS entering TUN resolves via adapter
 resolver directly, never remote-via-SOCKS (mod31 mistake).
 No MTU/bypass/main-core/Split changes. Harness
 test/mod37_harness.cpp. Latest/stable = mod36.
+
+## §44 mod38: VPN sidecar DNS 8.8.8.8 via profile
+Mod37 log: hijack worked, underlying resolver 185.154.155.160 poisoned answers, Store still 0x800704cf. One change: res/vpn/sing-box-vpn.json dns server dns-remote 8.8.8.8 detour nekoray-socks; protocol dns rule kept. Harness test/mod38_harness.cpp. Latest/stable = mod36.

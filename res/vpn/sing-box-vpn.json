@@ -2,9 +2,9 @@
     "dns": {
         "servers": [
             {
-                "tag": "dns-direct",
-                "address": "%DNS_ADDRESS%",
-                "detour": "direct"
+                "tag": "dns-remote",
+                "address": "8.8.8.8",
+                "detour": "nekoray-socks"
             }
         ]
     },

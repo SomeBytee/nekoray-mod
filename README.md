@@ -1,4 +1,4 @@
-# Nekoray 2.28-mod37 — Windows x64 (portable) PRE-RELEASE
+# Nekoray 2.28-mod38 — Windows x64 (portable) PRE-RELEASE
 
 > **⚠ BUG — mod26, mod27, mod28: do not download/test.**
 > The DNS changes in mod26–mod28 broke Split connection.
@@ -14,6 +14,7 @@
 
 | Release | Status |
 |---|---|
+| mod38 | PRE-RELEASE (VPN sidecar DNS 8.8.8.8 via profile) |
 | mod37 | PRE-RELEASE (VPN sidecar DNS hijack, direct) |
 | mod36 | Latest / stable ground (VPN TUN adapter DNS 8.8.8.8) |
 | mod35 | PRE-RELEASE (games fix for external configs) |
@@ -35,12 +36,14 @@ improvements added on top. Existing profiles and saved settings
 are preserved. Unsigned exe; SmartScreen may warn.
 
 **Download:** see the [Releases](../../releases) page for the
-Windows ZIP (`nekoray-2.28-mod37-windows64.zip`, tag `2.28-mod37`, pre-release until tested).
+Windows ZIP (`nekoray-2.28-mod38-windows64.zip`, tag `2.28-mod38`, pre-release until tested).
 Extract fresh and copy your old `config` folder over. Verify the
 ZIP against the release's `SHA256SUMS.txt` (the CI-built ZIP hash
 is published there; it differs from any locally built copy).
 
-New in mod37 (PRE-RELEASE): **VPN sidecar DNS hijack,
+New in mod38 (PRE-RELEASE): **VPN sidecar DNS via profile.** Log proof on mod37: hijack worked but underlying resolver returned poisoned answers (catalog.gamepass.com -> resolver itself), Store still failed. One change: sidecar DNS server is now 8.8.8.8 detour nekoray-socks (through the selected profile, real answers, no FakeDNS), protocol dns rule kept. Everything else unchanged from mod37.
+
+New in mod37: **VPN sidecar DNS hijack,
 direct.** One change only: the VPN TUN sidecar template
 (`res/vpn/sing-box-vpn.json`) gains a `protocol: dns` route
 rule to `dns-out`, which resolves through the existing
