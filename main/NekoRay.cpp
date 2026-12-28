@@ -56,6 +56,14 @@ namespace NekoRay {
         _add(new configItem("ms_prev_winhttp_proxy", &ms_prev_winhttp_proxy, itemType::string));
         _add(new configItem("ms_prev_winhttp_bypass", &ms_prev_winhttp_bypass, itemType::string));
         _add(new configItem("ms_loopback_added", &ms_loopback_added, itemType::stringList));
+        _add(new configItem("games_compat_proxy", &games_compat_proxy, itemType::boolean));
+        _add(new configItem("games_applied", &games_applied, itemType::boolean));
+        _add(new configItem("games_prev_wininet_override", &games_prev_wininet_override, itemType::string));
+        _add(new configItem("games_prev_wininet_existed", &games_prev_wininet_existed, itemType::boolean));
+        _add(new configItem("games_winhttp_applied", &games_winhttp_applied, itemType::boolean));
+        _add(new configItem("games_winhttp_via_ms", &games_winhttp_via_ms, itemType::boolean));
+        _add(new configItem("games_prev_winhttp_proxy", &games_prev_winhttp_proxy, itemType::string));
+        _add(new configItem("games_prev_winhttp_bypass", &games_prev_winhttp_bypass, itemType::string));
         _add(new configItem("mux_cool", &mux_cool, itemType::integer));
         _add(new configItem("traffic_loop_interval", &traffic_loop_interval, itemType::integer));
         _add(new configItem("dns_routing", &dns_routing, itemType::boolean));

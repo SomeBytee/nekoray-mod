@@ -196,11 +196,13 @@ private:
     void addGroupFromTabBar();             // mod7
     void editGroupFromTab(int index);      // mod7: double-click tab
     void editGroupById(int gid);           // mod9: shared by double-click + tab menu
+    void deleteGroupById(int gid);         // mod31: tab menu Delete group
     void showTabContextMenu(const QPoint &pos); // mod9: right-click tab menu
     void openSubscriptionLink(int gid);    // mod9: open sub URL in browser
     void updateSubscriptionForGroup(int gid); // mod9: shared by button + tab menu
     void refreshUpdateSubButton(); // mod6: track selected tab group
     QCheckBox *checkBox_MsServices = nullptr; // mod5
+    QCheckBox *checkBox_GamesCompat = nullptr; // mod31
     // mod10: App Mode (per-app full tunnel)
     QPushButton *appModeButton = nullptr;
     QPushButton *appModeHelpButton = nullptr; // mod13: "?" next to it
@@ -382,8 +384,13 @@ private:
     // Shared final step of both update paths: write apply-update.bat
     // for the already-validated staged bundle, launch it, and exit
     // through on_menu_exit_triggered (config/ preserved by the bat).
+    // mod31: downloadedZipPath (GitHub download path only) is the
+    // app-downloaded staging ZIP the bat deletes after a
+    // successful install; empty for Install-from-ZIP so the
+    // user-chosen file is never deleted.
     bool applyStagedUpdate(const QString &sourceDir, const QString &versionLabel,
-                           QString *errorOut = nullptr);
+                           QString *errorOut = nullptr,
+                           const QString &downloadedZipPath = {});
 
 protected:
     bool eventFilter(QObject *obj, QEvent *event) override;

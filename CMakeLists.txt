@@ -149,6 +149,7 @@ set(PROJECT_SOURCES
         main/HTTPRequestHelper.cpp
         main/ProfileTools.cpp
         main/MsServices.cpp
+        main/GamesCompat.cpp
 
         3rdparty/base64.cpp
         3rdparty/qrcodegen.cpp

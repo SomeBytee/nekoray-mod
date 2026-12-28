@@ -31,7 +31,13 @@ namespace NekoRay {
 
         bool AddGroup(const QSharedPointer<Group> &ent);
 
-        void DeleteGroup(int gid);
+        // mod31: delete a group and every profile in it, persisted
+        // (pm.json + profile/group JSON files). Returns false and
+        // deletes nothing when the group does not exist, is the
+        // last remaining group, or still contains the running
+        // profile (the caller stops it first; DeleteProfile would
+        // refuse it and leave an orphan behind).
+        bool DeleteGroup(int gid);
 
         QSharedPointer<Group> GetGroup(int id);
 

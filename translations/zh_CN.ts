@@ -8,14 +8,6 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Config (from your existing groups):</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Apps to tunnel:</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>chrome.exe or D:\Games\ (paste many lines ok)</source>
         <translation type="unfinished"></translation>
     </message>
@@ -168,10 +160,6 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Only the apps listed below are fully tunneled (TCP and UDP) through the selected config, like Netch Process Mode, using the ProxiFyre engine (Windows Packet Filter driver — install it once below). Everything else keeps following the main connection / System Proxy / VPN mode. No virtual adapter is created and no routes are changed. Administrator approval (UAC) is needed to start, and may be asked again to stop. Connections an app already opened are not moved; new connections are routed.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Also route child processes started by these apps</source>
         <translation type="unfinished"></translation>
     </message>
@@ -180,19 +168,7 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Route DNS through tunnel (all apps&apos; DNS, prevents leaks)</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Windows resolves names centrally, so DNS cannot be split per app: while Split connection runs, every app&apos;s DNS lookups use the selected config. Turn off only if that breaks local name resolution; selected apps&apos; lookups may then leak outside.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Keep LAN destinations direct</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Local network destinations stay direct even for selected apps.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -391,6 +367,200 @@ Check your internet connection — if it is only reachable through your main con
     </message>
     <message>
         <source>Visual C++ runtime installed. You can Start Split connection now.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>How Split connection works — click for the full explanation</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Green: Split connection running. Red: stopped.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Config:</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Config from your existing groups</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Apps to tunnel:   Enable      TCP      UDP      App / folder</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Each row: Enable, then TCP and UDP checkboxes. Ticked protocol goes through the Split config; unticked is completely direct. Both ticked = Full tunnel. TCP only = Proxy-style (Discord via config, voice direct). UDP only = game UDP via config, TCP direct. Neither = direct/excluded.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>↓ speed      ↑ speed      total since start</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Live per-entry Split traffic (updated every second while the panel is open). Total is since Split start.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Don&apos;t refresh main connection on Split start/stop (requires program restart)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Normally starting/stopping Split reloads the main connection (existing main connections drop). With this on, Split start/stop never touches the main connection. The setting is read once when Nekoray starts, so changing it requires restarting the program.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Download engine</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Downloads the official ProxiFyre v2.12.0 engine ZIP (~1.8 MB) from GitHub (wiresock/proxifyre), verifies its pinned SHA-256, and installs the engine files into the proxifyre folder beside Nekoray. Only needed when that folder is missing or incomplete — the full Nekoray ZIP already includes it. The engine is not embedded in nekoray.exe.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Total Split traffic since Split start, all entries plus any traffic that could not be attributed to an entry.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Full tunnel: TCP and UDP through the Split config, like Netch.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>TCP only (Proxy-style): TCP through the Split config, UDP completely direct (Discord voice direct), like System Proxy / Proxifier.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>UDP only: UDP through the Split config, TCP completely direct on your own internet.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Direct/excluded: neither protocol is captured.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Enable this entry</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Enable %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>TCP</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>TCP ticked: TCP through the Split config.
+TCP unticked: TCP completely direct on your own internet.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>TCP via Split config for %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>UDP</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>UDP ticked: UDP through the Split config.
+UDP unticked: UDP completely direct on your own internet (Discord voice / game ping direct).</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>UDP via Split config for %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Full tunnel: TCP and UDP via Split config.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>TCP only (Proxy-style): TCP via Split config, UDP direct.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>UDP only: UDP via Split config, TCP direct.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Direct/excluded: neither protocol captured.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source> Applies automatically if Split is running (main connection is not reloaded).</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source> Applies on next Start if Split is running.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Changes to apps/config apply automatically; the main connection is not reloaded.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Saved — restart Nekoray to apply (currently %1).</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>on</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>off</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Split total: ↓ %1   ↑ %2   Σ %3 since start</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Split total (last run): Σ %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Split total: —</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>   (unattributed Σ %1)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source> Engine: proxifyre folder complete.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source> Engine: proxifyre folder missing/incomplete — press Download engine once.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>ProxiFyre engine installed into the proxifyre folder (official v2.12.0, hash-verified).</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>official ProxiFyre engine ZIP</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Engine download cancelled. Press Download engine to try again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>ProxiFyre engine downloaded and installed into the proxifyre folder (official v2.12.0, hash-verified). You can Start Split connection now.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>DNS: Split never captures DNS. Other apps keep your adapter DNS untouched; selected apps are re-resolved by hostname through the tunnel, so a filtered/poisoned DNS answer does not break them.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Windows resolves names centrally, so DNS cannot be split per app. Split therefore captures no app&apos;s DNS at all: your adapter resolver (e.g. AdGuard) keeps serving the whole PC. A selected app&apos;s connection is captured and its hostname (TLS SNI / HTTP Host / QUIC) is re-resolved through the Split config, even if the adapter answer was a private filter address. If the adapter returns NXDOMAIN/no answer, or the connection has no hostname (IP literal), there is nothing to rescue.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Private/LAN destinations of selected apps stay direct, unless a hostname was read from the connection (then it is re-resolved through the tunnel — the poisoned-DNS rescue; use the LAN device&apos;s IP address to keep it direct). Unticked: private destinations go through the config too. Loopback always stays direct.</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -2188,7 +2358,7 @@ End: %2</source>
     </message>
     <message>
         <source>Current server is incompatible with VPN. Please stop the server first, enable VPN mode, and then restart.</source>
-        <translation>当前服务器与 VPN 不兼容。请先停止服务器，打开 VPN 模式后再启动。</translation>
+        <translation type="vanished">当前服务器与 VPN 不兼容。请先停止服务器，打开 VPN 模式后再启动。</translation>
     </message>
     <message>
         <source>Open Config Folder</source>
@@ -2441,18 +2611,7 @@ Split by line.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>[Update] Checking %1 ...</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>[Update] Check failed: %1</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Could not check for updates:
-%1
-
-If GitHub is unreachable directly, start a profile and enable &quot;Use proxy for subscription update&quot; in Basic Settings, then try again.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2465,25 +2624,7 @@ If GitHub is unreachable directly, start a profile and enable &quot;Use proxy fo
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>[Update] Current %1, latest release %2</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>You are up to date.
-Current version: %1
-Latest release: %2</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Release %1 has no windows64 ZIP asset yet (build may still be running). Try again in a few minutes.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Update found: %1 (you have %2)
-Download: %3 (%4 MB)%5
-
-Release notes:
-%6</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2553,14 +2694,6 @@ Extract it manually over this folder (keep your config folder).</source>
 
 Run Nekoray as administrator and retry, or extract the downloaded ZIP manually over this folder (keep your config folder):
 %2</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Update %1 is downloaded and verified.
-
-Nekoray will now close, replace its files (your config folder, profiles and settings are kept), and restart as %1.
-
-Continue?</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2652,18 +2785,6 @@ Continue?</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>selected config no longer exists; pick another config in Split connection.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>selected config is in an archived group.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>no enabled apps; add at least one app or folder first.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Split connection starting…</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2683,10 +2804,6 @@ Continue?</source>
         <source>The downloaded update is incomplete — missing file(s): %1.
 
 Update aborted; your current version was not touched. Wait for a complete release, or extract a full release ZIP manually (keep your config folder).</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>[AppMode] %1</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2856,10 +2973,6 @@ Continue?</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>[AppMode] Starting: %1 app entr%2 through %3 (ProxiFyre engine)</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>[AppMode] ProxiFyre engine exited; selected apps are direct again (fail-open). See proxifyre/logs.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2876,10 +2989,6 @@ Continue?</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>[AppMode] Extracted embedded ProxiFyre engine file(s): %1</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>[AppMode] ProxiFyre engine exited (code %1); selected apps are direct again (fail-open). See proxifyre/logs.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2889,18 +2998,6 @@ Continue?</source>
     </message>
     <message>
         <source>[AppMode] Stop did not finish within %1 s; the ProxiFyre engine may still be running — check Task Manager for ProxiFyre.exe.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>[Split] Split apps excluded from main connection (%1 entries)</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>[Split] System Proxy stays on for other apps; split apps bypass the main connection (ProxiFyre captures them first).</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>[Split] Split apps restored to main connection routing.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2917,6 +3014,363 @@ Continue?</source>
     </message>
     <message>
         <source>[Split] WARNING: VPN (TUN) process could not be restarted; the routing change applies to it after the next VPN restart.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&lt;a href=&quot;downgrade&quot;&gt;Downgrade version&lt;/a&gt;</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Downgrade version</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Download and install any released version from GitHub</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[VPN] Restarting current profile for VPN mode %1...</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>on</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>off</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[VPN] %1 Rolling back to VPN mode %2.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Profile restart for VPN mode failed.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>VPN (TUN) process failed to start.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[VPN] VPN (TUN) process could not be stopped; VPN mode stays on.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[VPN] VPN mode on.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[VPN] VPN mode off.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Proxy: %1
+Direct: %2</source>
+        <translation type="unfinished">代理: %1
+直连: %2</translation>
+    </message>
+    <message>
+        <source>Split: %1↑ %2↓</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Update available!</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split] WARNING: could not allocate a fixed private port for no-refresh mode (%1); falling back to reloading the main connection on Split start/stop this run.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split] No-refresh private instance is still starting; chained Split apps may fail until it is ready.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Stopped. No-refresh mode: Split start/stop will not reload the main connection.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>no-refresh private instance is not running; restart Nekoray.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[AppMode] Starting: %1 app entr%2 through %3 (ProxiFyre engine, %4 with partial/direct protocol modes%5)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>; no-refresh: main connection will not be reloaded</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split] No-refresh: private instance now runs the Split config on 127.0.0.1:%1 (%2 entries); main connection was not reloaded.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split] Split apps chained to Split connection in main connection (%1 entries, 127.0.0.1:%2; unchecked protocols go direct)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split] System Proxy stays on for other apps; split apps using it are handed to the Split config, not direct.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split] Changed Split config applied: %1 Main connection was not reloaded.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split] Changed Split config was not applied (%1); the previous Split config keeps running.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Split config changes apply on the next Start (no-refresh mode is off).</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Split connection is not running; the saved config applies on the next Start.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>a Split config change is already being applied.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split] Applying changed Split config…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[AppMode] Stopped; selected apps are direct again through the private instance. Main connection was not reloaded.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[AppMode] Start cancelled; selected apps are direct. Main connection was not reloaded.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split] Rolled back to the direct private instance; main connection untouched.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split] WARNING: direct private instance could not be restored yet; it is retried automatically. Main connection untouched.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split] Split chain removed; split apps follow main connection routing again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split] Private instance stop did not finish in time; check Task Manager for the core process.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Update available! Click to download and install</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Update available: %1 (you have %2). Click to download and install</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Update] Update available: %1 (you have %2) — click Update app</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Could not check for updates:
+%1
+
+Try again and pick the other connection option (Through Nekoray proxy / Direct).</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 is downloaded and verified.
+
+Nekoray will now close, replace its files (your config folder, profiles and settings are kept), and restart as %1.
+
+Continue?</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Update] Loading available versions (%1)...</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Loading available versions from GitHub...</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>No releases were found in the repository.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>You have %1. Pick any version below to download and install it instead (older or newer). Your config folder, profiles and settings are kept.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Select a version.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>This is your current version.
+</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Marked PERFECT BUILD.
+</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>BUG version: Split connection is broken in mod10-mod15, mod16 is flagged by Windows Defender, and mod23 Split fails to start (could not allocate local ports). Downloading it is not recommended.
+</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Update] Downgrade cancelled; nothing changed.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Downgrade from %1 to %2?</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Install %1 (newer than your %2)?</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 is already your current version. Download and reinstall it anyway?</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>
+
+WARNING: %1 is a BUG version (broken Split connection / Defender-flagged). Install it only if you know why.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1
+
+Download: %2 (%3 MB)%4%5
+
+Nekoray will close, replace its files (config folder, profiles and settings kept), and restart as %6.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>
+SHA-256 will be verified.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Update] Installing chosen version %1 (current %2)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Update] Loading versions cancelled.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Update] Loading versions failed: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Could not load the version list:
+%1
+
+Try again and pick the other connection option (Through Nekoray proxy / Direct).</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Update] Loading more versions failed (%1); showing %2 loaded.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Loading available versions from GitHub... (%1 loaded)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Update] %1 versions available.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Update] Checking %1 (%2, channel: %3) ...</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Update] Current %1, %2: %3</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>You are up to date.
+Current version: %1
+%2: %3</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Update found: %1%7 (you have %2)
+Channel: %8
+Download: %3 (%4 MB)%5
+
+Release notes:
+%6</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source> (pre-release)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Update] Cleaned old downloaded ZIP(s): %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Games compatibility (Riot/Valorant)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Keep Riot Client / VALORANT platform hosts direct while System Proxy is on, so the game does not fail at startup (VAL 59). Adds Riot bypass entries to the Windows proxy exceptions and the WinHTTP bypass list, keeping your existing entries; restored exactly when unchecked, when System Proxy is turned off, and on exit. If Riot Client / VALORANT is already running, restart it so it picks up the bypass.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Delete group</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Group &quot;%1&quot; is the only group and cannot be deleted.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Delete group &quot;%1&quot; and its %2 profile(s)?</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>This cannot be undone.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The running profile in this group will be stopped.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Split connection using a profile in this group will be stopped.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The running profile could not be stopped, so group &quot;%1&quot; was not deleted.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Group &quot;%1&quot; could not be deleted.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Group] Deleted group &quot;%1&quot; with %2 profile(s).</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The only group cannot be deleted</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split] DNS is not captured: other apps keep your adapter DNS untouched; selected apps are re-resolved by hostname through the Split config.</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -3159,18 +3613,6 @@ Release note:
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>&lt;p&gt;&lt;b&gt;This section is different from everywhere else in Nekoray.&lt;/b&gt; The main connection, System Proxy and VPN mode decide where &lt;i&gt;everything&lt;/i&gt; goes. Split connection is separate from all of them: here you pick &lt;b&gt;specific apps&lt;/b&gt; and send only those apps over a &lt;b&gt;specific config&lt;/b&gt; of your choice.&lt;/p&gt;&lt;p&gt;&lt;b&gt;How to use it&lt;/b&gt;&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Pick a config from your existing groups. Use &lt;b&gt;HTTP ping&lt;/b&gt; to check that it works before starting.&lt;/li&gt;&lt;li&gt;Add the apps to tunnel: an exe name (&lt;i&gt;chrome.exe&lt;/i&gt;), a full exe path, or a folder (everything launched from that folder, including subfolders). Tick/untick entries to enable or disable them.&lt;/li&gt;&lt;li&gt;Press &lt;b&gt;Start Split connection&lt;/b&gt;. The dot next to the top-bar button turns green while it runs, red while stopped.&lt;/li&gt;&lt;/ul&gt;&lt;p&gt;&lt;b&gt;What happens&lt;/b&gt;&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Only the selected apps are fully tunneled through the chosen config — TCP and UDP, including programs they start if &lt;b&gt;child processes&lt;/b&gt; is ticked. With &lt;b&gt;Route DNS through tunnel&lt;/b&gt; on (default), DNS lookups also go through the tunnel so they do not leak; Windows resolves names centrally, so that one switch covers every app&apos;s DNS, not only the selected ones.&lt;/li&gt;&lt;li&gt;Everything else is unchanged: other apps keep following the main connection / System Proxy / VPN mode, exactly as before. No virtual adapter is created and no routes are changed.&lt;/li&gt;&lt;li&gt;Loopback stays direct. LAN destinations stay direct too while &lt;b&gt;Keep LAN destinations direct&lt;/b&gt; is ticked (default).&lt;/li&gt;&lt;li&gt;Connections an app already opened are not moved; only new connections are routed. Restart the app if it keeps using old connections.&lt;/li&gt;&lt;li&gt;The engine is ProxiFyre (Windows Packet Filter driver), embedded in Nekoray and extracted to the &lt;i&gt;proxifyre&lt;/i&gt; folder beside it automatically. Install the driver once with the &lt;b&gt;Install driver&lt;/b&gt; button in the panel: the official signed driver installer (~0.8 MB) is downloaded once from GitHub (wiresock/ndisapi), verified, and cached — it is not bundled in the ZIP. The Microsoft Visual C++ runtime is likewise downloaded from Microsoft only if it is missing. Installing also adds two inbound Windows Firewall allow rules for the engine (&lt;i&gt;Nekoray Split Connection (ProxiFyre TCP/UDP)&lt;/i&gt;); &lt;b&gt;Uninstall driver&lt;/b&gt; removes the driver and those rules. Administrator approval (UAC) is needed when starting, and may be asked again when stopping.&lt;/li&gt;&lt;li&gt;Known limit: fragmented IPv6 UDP traffic is not redirected by the driver and passes direct, outside the tunnel. Ordinary IPv6 TCP/UDP is tunneled.&lt;/li&gt;&lt;li&gt;Changing the apps or config while it runs applies on the next Start (Stop, then Start).&lt;/li&gt;&lt;/ul&gt;&lt;p&gt;Example: keep your main connection on config A for everything, and put only Discord&apos;s folder here on config B — Discord uses B, the rest of the PC never notices.&lt;/p&gt;</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>[AppMode] Extracted embedded ProxiFyre engine file(s): %1</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>missing ProxiFyre file(s) in proxifyre folder next to nekoray.exe: %1. %2 Split connection was not started.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Windows Packet Filter driver is not installed. Open Split connection and press &quot;Install driver&quot; once, then Start again.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -3216,6 +3658,131 @@ Release note:
     </message>
     <message>
         <source>ProxiFyre did not report running within 30 seconds; stopped it again. See proxifyre/logs.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>private core instance needs the core connection.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>private core did not answer.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>no core connection.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split] WARNING: could not restore the direct private instance (%1). Split apps chained from the main connection may fail to connect until it is back; it is retried automatically. The main connection itself was not reloaded.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split] Private instance back to direct on 127.0.0.1:%1; main connection was not reloaded.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>ProxiFyre engine file(s) missing or not the official v2.12.0 build in the proxifyre folder next to nekoray.exe: %1. Open Split connection and press &quot;Download engine&quot; once (official ZIP from GitHub, ~1.8 MB, hash-verified), or extract the full Nekoray ZIP again. Split connection was not started.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split] Applying changed Split config (private instance only; main connection not reloaded)…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split] No-refresh mode: private direct instance ready on 127.0.0.1:%1. Split apps are chained to it in the main connection permanently; Split on/off will not reload the main connection.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split] WARNING: no-refresh private direct instance did not start (%1). It is retried automatically; chained Split apps may fail to connect until it is up.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split] Private direct instance is back on 127.0.0.1:%1.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split] WARNING: private direct instance still down (%1); retrying.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>selected config no longer exists; pick another config in Split connection.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>selected config is in an archived group.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>no enabled apps; add at least one app or folder first.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Direct (no proxy)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Through Nekoray proxy</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>How should Nekoray connect to GitHub for this check and download?
+
+Through Nekoray proxy: use the profile connected inside Nekoray.
+Direct (no proxy): your own internet connection, no proxy at all.%1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>
+
+No profile is connected right now, so Through Nekoray proxy is unavailable — start a profile first, or use Direct.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Latest pre-release</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Latest stable</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>How should Nekoray connect to GitHub for this check and download, and which releases should it look for?</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Connection</source>
+        <translation type="unfinished">连接</translation>
+    </message>
+    <message>
+        <source>Through Nekoray proxy (the profile connected inside Nekoray)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Direct (no proxy) — your own internet connection</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>No profile is connected right now, so Through Nekoray proxy is unavailable — start a profile first, or use Direct.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Update channel</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Latest stable (full releases only)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Latest pre-release (newest release, including pre-releases / testing builds)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Check for updates</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&lt;p&gt;Only the apps listed in the panel go through the selected config, per row: tick TCP and/or UDP for the protocols that should use the config; unticked protocols are completely direct on your own internet. Both ticked (default) = Full tunnel like Netch. TCP only = Proxy-style like System Proxy / Proxifier (Discord via config, voice direct). UDP only = game/voice UDP via config, TCP direct. Neither = direct/excluded. Engine: the ProxiFyre engine (Windows Packet Filter driver — install it once in the panel). Everything else keeps following the main connection / System Proxy / VPN mode. No virtual adapter is created and no routes are changed. Administrator approval (UAC) is needed to start, and may be asked again to stop. Connections an app already opened are not moved; new connections are routed.&lt;/p&gt;&lt;p&gt;&lt;b&gt;This section is different from everywhere else in Nekoray.&lt;/b&gt; The main connection, System Proxy and VPN mode decide where &lt;i&gt;everything&lt;/i&gt; goes. Split connection is separate from all of them: here you pick &lt;b&gt;specific apps&lt;/b&gt; and send only those apps over a &lt;b&gt;specific config&lt;/b&gt; of your choice.&lt;/p&gt;&lt;p&gt;&lt;b&gt;How to use it&lt;/b&gt;&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Pick a config from your existing groups. Use &lt;b&gt;HTTP ping&lt;/b&gt; to check that it works before starting.&lt;/li&gt;&lt;li&gt;Add the apps to tunnel: an exe name (&lt;i&gt;chrome.exe&lt;/i&gt;), a full exe path, or a folder (everything launched from that folder, including subfolders). Tick/untick entries to enable or disable them.&lt;/li&gt;&lt;li&gt;Press &lt;b&gt;Start Split connection&lt;/b&gt;. The dot next to the top-bar button turns green while it runs, red while stopped.&lt;/li&gt;&lt;/ul&gt;&lt;p&gt;&lt;b&gt;TCP / UDP checkboxes per app&lt;/b&gt;&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Each app/folder row has &lt;b&gt;TCP&lt;/b&gt; and &lt;b&gt;UDP&lt;/b&gt; checkboxes, both ticked by default. A ticked protocol goes through the chosen config; an unticked protocol is completely direct on your own internet and is never touched, even with System Proxy / VPN on.&lt;/li&gt;&lt;li&gt;&lt;b&gt;TCP + UDP ticked — Full tunnel&lt;/b&gt; (default): everything through the config, like Netch.&lt;/li&gt;&lt;li&gt;&lt;b&gt;TCP only (UDP unticked) — Proxy-style&lt;/b&gt;, like System Proxy / Proxifier: Discord is handled through your config, but voice connects direct.&lt;/li&gt;&lt;li&gt;&lt;b&gt;UDP only (TCP unticked)&lt;/b&gt;: voice/game UDP through your config, TCP direct on your own internet.&lt;/li&gt;&lt;li&gt;&lt;b&gt;Neither ticked — direct/excluded&lt;/b&gt;: the entry stays in the list but nothing of it is captured.&lt;/li&gt;&lt;li&gt;DNS is never captured — not for selected apps, not for any app. Windows resolves names centrally, so per-app DNS does not exist; instead Split leaves your adapter DNS (your own resolver / AdGuard dashboard) completely untouched for the whole PC, and selected apps are re-resolved by hostname through the tunnel (see below).&lt;/li&gt;&lt;/ul&gt;&lt;p&gt;&lt;b&gt;What happens&lt;/b&gt;&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Only the selected apps go through the chosen config, per their TCP/UDP checkboxes (see above), including programs they start if &lt;b&gt;child processes&lt;/b&gt; is ticked.&lt;/li&gt;&lt;li&gt;&lt;b&gt;DNS:&lt;/b&gt; Split never captures DNS of any app, so non-selected apps keep using your adapter DNS exactly as before (they still appear in your AdGuard dashboard as themselves). A selected app still gets its answer from Windows/your adapter — even a filtered or poisoned one pointing at a private address — but its connection is captured, the hostname is read from the connection itself (TLS SNI / HTTP Host / QUIC), and the Split config re-resolves that hostname through the tunnel and connects by name. So a bad DNS answer does not break selected apps, and no other app&apos;s DNS is touched. Limits: if your adapter DNS returns NXDOMAIN or no answer at all, the app never connects and there is nothing to rescue; a connection with no hostname (IP literal, no SNI) keeps its IP as-is; a selected app&apos;s own DNS queries, if it makes any, are answered through the tunnel, so local-only names may not resolve inside selected apps.&lt;/li&gt;&lt;li&gt;Everything else is unchanged: other apps keep following the main connection / System Proxy / VPN mode, exactly as before. No virtual adapter is created and no routes are changed. Selected apps that use the System Proxy themselves (Chrome, Discord) are handed from the main connection to the Split config automatically — System Proxy and Split can stay on together.&lt;/li&gt;&lt;li&gt;Loopback and link-local destinations always stay direct. Private/LAN destinations stay direct too while &lt;b&gt;Keep LAN destinations direct&lt;/b&gt; is ticked (default) — unless a hostname was read from the connection, in which case it is re-resolved through the tunnel even if the DNS answer was a private address (that is the poisoned-answer rescue; reach a LAN device by its IP address if it must stay direct). Untick it and private destinations of selected apps go through the config too (loopback still stays direct).&lt;/li&gt;&lt;li&gt;Connections an app already opened are not moved; only new connections are routed. Restart the app if it keeps using old connections.&lt;/li&gt;&lt;li&gt;The engine is ProxiFyre (Windows Packet Filter driver), in the &lt;i&gt;proxifyre&lt;/i&gt; folder beside Nekoray (included in the ZIP; if it is missing, press &lt;b&gt;Download engine&lt;/b&gt; once — the official ProxiFyre ZIP, ~1.8 MB, hash-verified). Install the driver once with the &lt;b&gt;Install driver&lt;/b&gt; button in the panel: the official signed driver installer (~0.8 MB) is downloaded once from GitHub (wiresock/ndisapi), verified, and cached — it is not bundled in the ZIP. The Microsoft Visual C++ runtime is likewise downloaded from Microsoft only if it is missing. Installing also adds two inbound Windows Firewall allow rules for the engine (&lt;i&gt;Nekoray Split Connection (ProxiFyre TCP/UDP)&lt;/i&gt;); &lt;b&gt;Uninstall driver&lt;/b&gt; removes the driver and those rules. Administrator approval (UAC) is needed when starting, and may be asked again when stopping.&lt;/li&gt;&lt;li&gt;Known limit: fragmented IPv6 UDP traffic is not redirected by the driver and passes direct, outside the tunnel. Ordinary IPv6 TCP/UDP is tunneled.&lt;/li&gt;&lt;li&gt;Changing the apps or config while it runs applies on the next Start (Stop, then Start) — except with &lt;b&gt;Don&apos;t refresh main connection&lt;/b&gt; on, where changes apply automatically without touching the main connection.&lt;/li&gt;&lt;/ul&gt;&lt;p&gt;Example: keep your main connection on config A for everything, and put only Discord&apos;s folder here on config B — Discord uses B, the rest of the PC never notices.&lt;/p&gt;</source>
         <translation type="unfinished"></translation>
     </message>
 </context>

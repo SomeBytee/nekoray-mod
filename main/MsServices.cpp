@@ -1,6 +1,7 @@
 #include "MsServices.hpp"
 
 #include "main/NekoRay.hpp"
+#include "main/VpnTun.hpp"
 
 #include <QDir>
 #include <QFile>
@@ -29,8 +30,16 @@ namespace NekoRay::ms {
         return "\"" + QString(path).replace('/', '\\') + "\"";
     }
 
-    QString BuildApplyScript(int httpPort, const QStringList &families, const QString &logPath) {
+    QString BuildApplyScript(int httpPort, const QStringList &families, const QString &logPath,
+                             const QStringList &extraBypass) {
         auto proxy = QString("127.0.0.1:%1").arg(httpPort);
+        auto bypass = QString("<local>;localhost;127.0.0.1");
+        for (const auto &entry: extraBypass) {
+            auto e = entry.trimmed();
+            if (!e.isEmpty() && !bypass.split(';').contains(e, Qt::CaseInsensitive)) {
+                bypass += ";" + e;
+            }
+        }
         QStringList lines;
         lines << "@echo off";
         lines << "set LOG=" + BatQuote(logPath);
@@ -40,8 +49,8 @@ namespace NekoRay::ms {
         for (const auto &fam: families) {
             lines << "CheckNetIsolation.exe LoopbackExempt -a -n=" + fam + " >> %LOG% 2>&1";
         }
-        lines << QString("netsh winhttp set proxy proxy-server=\"%1\" bypass-list=\"<local>;localhost;127.0.0.1\" >> %%LOG%% 2>&1").arg(proxy);
-        lines << QString("netsh winhttp set advproxy setting-scope=machine settings={\"Proxy\":\"%1\",\"ProxyBypass\":\"<local>;localhost;127.0.0.1\",\"AutoconfigUrl\":\"\",\"AutoDetect\":false} >> %%LOG%% 2>&1").arg(proxy);
+        lines << QString("netsh winhttp set proxy proxy-server=\"%1\" bypass-list=\"%2\" >> %%LOG%% 2>&1").arg(proxy, bypass);
+        lines << QString("netsh winhttp set advproxy setting-scope=machine settings={\"Proxy\":\"%1\",\"ProxyBypass\":\"%2\",\"AutoconfigUrl\":\"\",\"AutoDetect\":false} >> %%LOG%% 2>&1").arg(proxy, bypass);
         lines << "netsh winhttp show proxy >> %LOG% 2>&1";
         lines << "echo NEKORAY_MS_DONE >> %LOG%";
         return lines.join("\r\n") + "\r\n";
@@ -184,9 +193,10 @@ namespace NekoRay::ms {
     }
 #endif
 
-    bool Apply(int httpPort, QString *error) {
+    bool Apply(int httpPort, QString *error, const QStringList &extraBypass) {
 #ifndef Q_OS_WIN
         Q_UNUSED(httpPort)
+        Q_UNUSED(extraBypass)
         if (error) *error = "Microsoft Store/services option is Windows-only";
         MW_show_log("[Microsoft] Store/services option is Windows-only; nothing applied.");
         return false;
@@ -232,7 +242,7 @@ namespace NekoRay::ms {
 
         auto logPath = QDir::currentPath() + "/ms-services.log";
         auto log = RunScriptElevated("ms-services-apply.bat",
-                                     BuildApplyScript(httpPort, families, logPath),
+                                     BuildApplyScript(httpPort, families, logPath, extraBypass),
                                      logPath, error);
         if (log.isEmpty()) {
             MW_show_log("[Microsoft] NOT applied: " + (error ? *error : QString("unknown error")) +
@@ -293,6 +303,66 @@ namespace NekoRay::ms {
         dataStore->Save();
         MW_show_log("[Microsoft] Restored previous WinHTTP proxy and removed loopback exemptions added by Nekoray.");
         return true;
+#endif
+    }
+
+
+    void CheckWinHttpForVpn() {
+#ifndef Q_OS_WIN
+        MW_show_log("[VPN] diag winhttp=n/a (not Windows)");
+#else
+        const int socksPort = dataStore->inbound_socks_port;
+        const int httpPort = IS_NEKO_BOX ? socksPort : dataStore->inbound_http_port;
+        QString curProxy, curBypass;
+        ParseWinHttpShow(RunCapture("netsh.exe", {"winhttp", "show", "proxy"}),
+                         &curProxy, &curBypass);
+        MW_show_log(QString("[VPN] diag winhttp=%1 bypass=%2 system-proxy=%3 "
+                            "ms-applied=%4 loopback-exemptions-added=%5")
+                        .arg(curProxy.trimmed().isEmpty() ? "direct (no proxy)"
+                                                          : curProxy.trimmed(),
+                             curBypass.trimmed().isEmpty() ? "(none)" : curBypass.trimmed(),
+                             dataStore->spmode_system_proxy ? "on" : "off",
+                             dataStore->ms_applied ? "yes" : "no")
+                        .arg(dataStore->ms_loopback_added.size()));
+        using vpntun::WinHttpAction;
+        switch (vpntun::DecideWinHttpForVpn(curProxy, httpPort, socksPort,
+                                            dataStore->ms_applied,
+                                            dataStore->spmode_system_proxy)) {
+            case WinHttpAction::None:
+                MW_show_log("[VPN] WinHTTP is direct; Store/login traffic uses the TUN. "
+                            "No loopback exemption needed for TUN traffic.");
+                break;
+            case WinHttpAction::ConsistentSystemProxy:
+                MW_show_log("[VPN] WinHTTP points at Nekoray and System Proxy is on: "
+                            "Store/Windows services use the loopback proxy, everything "
+                            "else the TUN, both through the same profile.");
+                break;
+            case WinHttpAction::RestoreOurs: {
+                MW_show_log("[VPN] WinHTTP still points at Nekoray but System Proxy is "
+                            "off (leftover). Restoring the previous WinHTTP proxy and "
+                            "loopback exemptions so Store/login use the TUN instead "
+                            "of a dead loopback proxy (0x800704cf)...");
+                QString err;
+                if (!Restore(&err)) {
+                    MW_show_log("[VPN] WinHTTP leftover restore did not complete: " + err +
+                                ". Store/login may still fail until WinHTTP is reset "
+                                "(admin: netsh winhttp reset proxy).");
+                }
+                break;
+            }
+            case WinHttpAction::WarnOursUnknownPrev:
+                MW_show_log("[VPN] WARNING: WinHTTP points at Nekoray (127.0.0.1) but "
+                            "System Proxy is off and no saved previous value exists, "
+                            "so it was NOT cleared automatically. If Store/login "
+                            "fails with 0x800704cf, reset it as admin: "
+                            "netsh winhttp reset proxy");
+                break;
+            case WinHttpAction::Foreign:
+                MW_show_log("[VPN] WinHTTP points at another proxy (" + curProxy.trimmed() +
+                            "); left untouched. Store/Windows services will use it "
+                            "instead of the TUN.");
+                break;
+        }
 #endif
     }
 

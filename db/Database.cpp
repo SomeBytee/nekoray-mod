@@ -275,19 +275,29 @@ namespace NekoRay {
         return true;
     }
 
-    void ProfileManager::DeleteGroup(int gid) {
-        if (groups.count() == 1) return;
+    bool ProfileManager::DeleteGroup(int gid) {
+        // mod31: last-group protection and no orphaned running
+        // profile. Both are re-checked here even though the tab
+        // menu already gates them, so every caller (Manage Groups
+        // included) gets the same guarantee.
+        if (!groups.contains(gid) || groups.count() <= 1) return false;
         QList<int> toDelete;
         for (const auto &profile: profiles) {
             if (profile->gid == gid) toDelete += profile->id; // map访问中，不能操作
         }
+        if (toDelete.contains(dataStore->started_id)) return false;
         for (const auto &id: toDelete) {
-            DeleteProfile(id);
+            DeleteProfile(id); // persisted: pm.json + profiles/<id>.json
         }
         groups.remove(gid);
         _groups.removeAll(gid);
         Save();
         QFile(QString("groups/%1.json").arg(gid)).remove();
+        // Report success only when nothing of the group is left.
+        for (const auto &profile: profiles) {
+            if (profile->gid == gid) return false;
+        }
+        return !groups.contains(gid) && !_groups.contains(gid);
     }
 
     QSharedPointer<Group> ProfileManager::GetGroup(int id) {

@@ -1,21 +1,28 @@
-# Nekoray 2.28-mod30 — Windows x64 (portable) PRE-RELEASE (untested)
+# Nekoray 2.28-mod31 — Windows x64 (portable) PRE-RELEASE (untested)
 
 > **⚠ BUG — mod26, mod27, mod28: do not download/test.**
 > The DNS changes in mod26–mod28 broke Split connection.
-> **Stable ground is mod25** — use mod25 (or mod18 ⭐
-> PERFECT BUILD). From now on every new build is a
+> **Stable ground is mod25**; mod30 promotion to Latest is
+> pending (release-admin). Every new build is a
 > **pre-release** until tested and promoted to latest.
 >
 > **⚠ BUG — mod23: do not download/test.** Split connection
 > fails to start ("could not allocate local ports") and the
-> bottom Split speed is missing. Fixed in mod24; use mod25,
-> mod22, or mod18 ⭐ PERFECT BUILD.
+> bottom Split speed is missing. Fixed in mod24.
 >
-> **⭐ PERFECT BUILD (2026-12-26): mod18 is marked the perfect
-> build for now** — Split connection (ProxiFyre) + System Proxy
-> conflict fixed and confirmed. mod19-mod30 build on it;
-> mod18 remains the marked perfect build until a newer build
-> is confirmed on Windows.
+> **⭐ PERFECT BUILD (2026-12-26): mod18** — Split connection
+> (ProxiFyre) + System Proxy conflict fixed and confirmed.
+
+| Release | Status |
+|---|---|
+| mod31 | PRE-RELEASE (untested) |
+| mod30 | promotion to Latest pending |
+| mod29 | PRE-RELEASE |
+| mod26–mod28 | ⚠ BUG (pre-release) |
+| mod25 | stable ground |
+| mod24, mod22–mod17 | stable |
+| mod23, mod16–mod10 | ⚠ BUG (pre-release) |
+| mod18 | ⭐ PERFECT BUILD |
 
 Our modded build of Nekoray 2.28, kept exactly as the original
 looks and works, with modern protocol support and UI/routing
@@ -23,12 +30,33 @@ improvements added on top. Existing profiles and saved settings
 are preserved. Unsigned exe; SmartScreen may warn.
 
 **Download:** see the [Releases](../../releases) page for the
-Windows ZIP (`nekoray-2.28-mod30-windows64.zip`, tag `2.28-mod30`, pre-release until tested).
+Windows ZIP (`nekoray-2.28-mod31-windows64.zip`, tag `2.28-mod31`, pre-release until tested).
 Extract fresh and copy your old `config` folder over. Verify the
 ZIP against the release's `SHA256SUMS.txt` (the CI-built ZIP hash
 is published there; it differs from any locally built copy).
 
-New in mod30 (PRE-RELEASE, untested):
+New in mod31 (PRE-RELEASE, untested):
+- **Split stays in its territory**: no global DNS capture.
+  Non-selected apps and direct DNS are never touched;
+  selected apps resolve through the Split config via
+  capture-then-sniff in the private core (Discord TCP/UDP/
+  both). Honest limit: if your adapter DNS returns
+  NXDOMAIN/no answer for a name, there is no connection to
+  rescue; UDP-only keeps TCP direct by design.
+- **Update channel**: choose Latest stable or Latest
+  pre-release in Update app (remembered; glow respects it).
+  Downloaded update ZIP is deleted after successful install.
+- **Games compatibility (Riot/Valorant)** checkbox, default
+  on beside Microsoft services: Riot platform domains
+  bypass System Proxy (VAL 59), exact restore.
+- **Delete group** in the group tab right-click menu.
+- **VPN Microsoft Store/login**: Bypass-LAN default, DNS
+  hijack, AAAA suppressed with IPv6 off, MTU clamp 1400,
+  `[VPN] diag` log block.
+- **Releases**: clean aligned titles; BUG builds are
+  pre-releases; frozen thin-shell workflow + `ci/` scripts.
+
+New in mod30:
 - **Update app asks how to connect**: "Through Nekoray
   proxy" (the profile connected inside Nekoray) or
   "Direct (no proxy)" (your own internet, no proxy at

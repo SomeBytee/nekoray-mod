@@ -187,6 +187,22 @@ namespace NekoRay {
         QString ms_prev_winhttp_proxy = "";
         QString ms_prev_winhttp_bypass = "";
         QStringList ms_loopback_added = {};
+        // mod31: Games compatibility (Riot/Valorant) sub-option of
+        // System Proxy, checked by default. Riot bypass entries are
+        // merged into WinINET ProxyOverride + WinHTTP bypass list;
+        // exact previous values snapshotted here so uncheck / proxy
+        // off / exit / crash recovery restore them verbatim (see
+        // main/GamesCompat.hpp). games_winhttp_via_ms: the entries
+        // reached WinHTTP through the Microsoft apply script, so
+        // games_prev_winhttp_bypass is that list without our entries.
+        bool games_compat_proxy = true;
+        bool games_applied = false;
+        QString games_prev_wininet_override = "";
+        bool games_prev_wininet_existed = false;
+        bool games_winhttp_applied = false;
+        bool games_winhttp_via_ms = false;
+        QString games_prev_winhttp_proxy = "";
+        QString games_prev_winhttp_bypass = "";
         QString custom_route_global = "{\"rules\": []}";
         QString active_routing = "Default";
 

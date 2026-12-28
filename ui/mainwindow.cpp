@@ -9,6 +9,7 @@
 #include "sys/AutoRun.hpp"
 #include "main/ProfileTools.hpp"
 #include "main/MsServices.hpp"
+#include "main/GamesCompat.hpp"
 #include "main/TabMenu.hpp"
 #include "main/VpnToggle.hpp"
 
@@ -476,19 +477,75 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWi
         NekoRay::dataStore->ms_services_proxy = checked;
         NekoRay::dataStore->Save();
         if (NekoRay::dataStore->spmode_system_proxy) {
+            auto http_port = IS_NEKO_BOX ? NekoRay::dataStore->inbound_socks_port
+                                         : NekoRay::dataStore->inbound_http_port;
+            QString err;
+            // mod31: Microsoft and Games compatibility both own the
+            // WinHTTP bypass list, so toggling Microsoft while Games
+            // is applied restores Games first and re-applies it
+            // after; snapshots stay exact and neither clobbers the
+            // other. Turning Microsoft on carries the Riot entries
+            // in its own elevated script (one UAC prompt total).
             if (checked) {
-                auto http_port = IS_NEKO_BOX ? NekoRay::dataStore->inbound_socks_port
-                                             : NekoRay::dataStore->inbound_http_port;
-                QString err;
-                NekoRay::ms::Apply(http_port, &err);
+                if (NekoRay::dataStore->games_applied) {
+                    NekoRay::games::Restore(&err);
+                }
+                NekoRay::ms::Apply(http_port, &err,
+                                   NekoRay::dataStore->games_compat_proxy
+                                       ? NekoRay::games::RiotBypassEntries()
+                                       : QStringList{});
+                if (NekoRay::dataStore->games_compat_proxy) {
+                    NekoRay::games::Apply(http_port, &err);
+                }
             } else {
-                QString err;
+                if (NekoRay::dataStore->games_applied) {
+                    // Microsoft restore below rewrites WinHTTP whole.
+                    NekoRay::games::Restore(&err, NekoRay::dataStore->ms_applied);
+                }
                 NekoRay::ms::Restore(&err);
+                if (NekoRay::dataStore->games_compat_proxy) {
+                    NekoRay::games::Apply(http_port, &err);
+                }
             }
         }
         // Microsoft domain rules are in the generated config; restart
         // the running profile so toggling takes effect immediately.
         if (NekoRay::dataStore->started_id >= 0) neko_start(NekoRay::dataStore->started_id);
+        refresh_status();
+    });
+    // mod31: Games compatibility (Riot/Valorant) sub-option, directly
+    // below Microsoft Store & services; visible only while System
+    // Proxy is checked, checked by default, uncheckable. Merges Riot
+    // bypass entries into WinINET ProxyOverride + WinHTTP bypass so
+    // VALORANT does not fail with VAL 59 at startup (see
+    // GamesCompat). Restored when unchecked, when System Proxy is
+    // turned off, and on exit.
+    checkBox_GamesCompat = new QCheckBox(tr("Games compatibility (Riot/Valorant)"), this);
+    checkBox_GamesCompat->setToolTip(tr("Keep Riot Client / VALORANT platform hosts direct "
+                                        "while System Proxy is on, so the game does not fail "
+                                        "at startup (VAL 59). Adds Riot bypass entries to the "
+                                        "Windows proxy exceptions and the WinHTTP bypass list, "
+                                        "keeping your existing entries; restored exactly when "
+                                        "unchecked, when System Proxy is turned off, and on "
+                                        "exit. If Riot Client / VALORANT is already running, "
+                                        "restart it so it picks up the bypass."));
+    checkBox_GamesCompat->setChecked(NekoRay::dataStore->games_compat_proxy);
+    checkBox_GamesCompat->setVisible(NekoRay::dataStore->spmode_system_proxy);
+    ui->verticalLayout_4->addWidget(checkBox_GamesCompat);
+    connect(checkBox_GamesCompat, &QCheckBox::clicked, this, [=](bool checked) {
+        NekoRay::dataStore->games_compat_proxy = checked;
+        NekoRay::dataStore->Save();
+        if (NekoRay::dataStore->spmode_system_proxy) {
+            auto http_port = IS_NEKO_BOX ? NekoRay::dataStore->inbound_socks_port
+                                         : NekoRay::dataStore->inbound_http_port;
+            QString err;
+            if (checked) {
+                NekoRay::games::Apply(http_port, &err);
+            } else {
+                NekoRay::games::Restore(&err);
+            }
+        }
+        // Bypass lists only: no profile restart needed.
         refresh_status();
     });
     fixTopBarButtonSizes(); // mod6: now updateSubButton/MS checkbox exist
@@ -595,12 +652,24 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWi
 
     // mod5 crash recovery: a previous run left WinHTTP/loopback
     // applied but system proxy will not be restored this run.
-    if (NekoRay::dataStore->ms_applied &&
-        !(NekoRay::dataStore->remember_enable &&
-          NekoRay::dataStore->remember_spmode.contains("system_proxy") &&
-          NekoRay::dataStore->ms_services_proxy)) {
-        QString err;
-        NekoRay::ms::Restore(&err);
+    // mod31: same for the Games compatibility bypass merge, restored
+    // first (its WinHTTP snapshot sits on top of the Microsoft one;
+    // when the Microsoft restore below rewrites WinHTTP whole, the
+    // Games WinHTTP part is subsumed by it).
+    {
+        bool willRestoreProxy = NekoRay::dataStore->remember_enable &&
+                                NekoRay::dataStore->remember_spmode.contains("system_proxy");
+        bool msWillRestore = NekoRay::dataStore->ms_applied &&
+                             !(willRestoreProxy && NekoRay::dataStore->ms_services_proxy);
+        if (NekoRay::dataStore->games_applied &&
+            !(willRestoreProxy && NekoRay::dataStore->games_compat_proxy)) {
+            QString err;
+            NekoRay::games::Restore(&err, msWillRestore);
+        }
+        if (msWillRestore) {
+            QString err;
+            NekoRay::ms::Restore(&err);
+        }
     }
 
     // Start last
@@ -818,6 +887,12 @@ void MainWindow::on_commitDataRequest() {
     // mod5: logoff/shutdown must not leave WinHTTP pointing at us.
     // (Normal exit also lands here after on_menu_exit; Restore is a
     // no-op when nothing is applied.)
+    // mod31: Games bypass first; its WinHTTP part is subsumed when
+    // the Microsoft restore below rewrites WinHTTP whole.
+    if (NekoRay::dataStore->games_applied) {
+        QString err;
+        NekoRay::games::Restore(&err, NekoRay::dataStore->ms_applied);
+    }
     if (NekoRay::dataStore->ms_applied) {
         QString err;
         NekoRay::ms::Restore(&err);
@@ -852,8 +927,11 @@ void MainWindow::on_menu_exit_triggered() {
     // mod5: neko_set_spmode_system_proxy(false) also restores the
     // Microsoft WinHTTP/loopback state; call Restore directly too in
     // case system proxy was already off but state was left applied.
+    // mod31: Games bypass first, same reasoning; WinHTTP part
+    // subsumed when Microsoft state is applied (its restore follows).
     {
         QString err;
+        NekoRay::games::Restore(&err, NekoRay::dataStore->ms_applied);
         NekoRay::ms::Restore(&err);
     }
     neko_set_spmode_system_proxy(false, false);
@@ -917,14 +995,32 @@ void MainWindow::neko_set_spmode_system_proxy(bool enable, bool save) {
             auto http_port = NekoRay::dataStore->inbound_http_port;
             if (IS_NEKO_BOX) http_port = socks_port;
             SetSystemProxy(http_port, socks_port);
-            // mod5: Microsoft Store/services sub-option (checked by default)
+            // mod5: Microsoft Store/services sub-option (checked by
+            // default). mod31: when Games compatibility is also on,
+            // its Riot bypass entries ride in the Microsoft elevated
+            // script so WinHTTP needs only one UAC prompt.
             if (NekoRay::dataStore->ms_services_proxy) {
                 QString err;
-                NekoRay::ms::Apply(http_port, &err);
+                NekoRay::ms::Apply(http_port, &err,
+                                   NekoRay::dataStore->games_compat_proxy
+                                       ? NekoRay::games::RiotBypassEntries()
+                                       : QStringList{});
+            }
+            // mod31: Games compatibility (Riot/Valorant) sub-option
+            // (checked by default): WinINET ProxyOverride merge, plus
+            // WinHTTP bypass merge when Microsoft did not already
+            // carry the entries.
+            if (NekoRay::dataStore->games_compat_proxy) {
+                QString err;
+                NekoRay::games::Apply(http_port, &err);
             }
         } else {
+            // mod31: restore Games bypass first (its WinHTTP snapshot
+            // sits on top of the Microsoft one; subsumed when the
+            // Microsoft restore rewrites WinHTTP whole), then
             // mod5: restore WinHTTP/loopback before clearing WinINET
             QString err;
+            NekoRay::games::Restore(&err, NekoRay::dataStore->ms_applied);
             NekoRay::ms::Restore(&err);
             ClearSystemProxy();
         }
@@ -1056,6 +1152,20 @@ void MainWindow::neko_set_spmode_vpn(bool enable, bool save, bool restartProfile
         }
     }
 
+    if (enable) {
+        // mod31: WinHTTP leftover check (Store/login
+        // 0x800704cf). Logs the machine WinHTTP state as
+        // [VPN] diag and restores our own Microsoft-services
+        // leftover when System Proxy is off. Games bypass
+        // sits on top of the Microsoft WinHTTP snapshot, so
+        // restore it first, same order as System Proxy off.
+        if (!NekoRay::dataStore->spmode_system_proxy &&
+            NekoRay::dataStore->games_applied) {
+            QString err;
+            NekoRay::games::Restore(&err, NekoRay::dataStore->ms_applied);
+        }
+        NekoRay::ms::CheckWinHttpForVpn();
+    }
     show_log_impl(enable ? tr("[VPN] VPN mode on.") : tr("[VPN] VPN mode off."));
     refresh_status();
 }
@@ -1133,6 +1243,10 @@ void MainWindow::refresh_status(const QString &traffic_update) {
     if (checkBox_MsServices != nullptr) {
         checkBox_MsServices->setChecked(NekoRay::dataStore->ms_services_proxy);
         checkBox_MsServices->setVisible(NekoRay::dataStore->spmode_system_proxy);
+    }
+    if (checkBox_GamesCompat != nullptr) {
+        checkBox_GamesCompat->setChecked(NekoRay::dataStore->games_compat_proxy);
+        checkBox_GamesCompat->setVisible(NekoRay::dataStore->spmode_system_proxy);
     }
     if (select_mode) ui->label_running->setText("[" + tr("Select") + "]");
 
@@ -2130,6 +2244,144 @@ void MainWindow::editGroupById(int gid) {
     refresh_groups(); // tab label/icon + Update-subscription state
 }
 
+// mod31: Delete group from the tab right-click menu. Local and
+// subscription groups alike. Nothing is touched before the
+// confirmation, and Cancel is the default button, so cancelling
+// (or Esc / closing the dialog) changes nothing at all. The
+// decision logic is NekoRay::tabmenu::PlanDeleteGroup; this
+// executes it: stop the running profile, stop Split, clear the
+// remembered / Split selections, select the neighbour tab, then
+// delete the profiles + group in the database (persisted).
+void MainWindow::deleteGroupById(int gid) {
+    auto makePlan = [this, gid](const QSharedPointer<NekoRay::Group> &group) {
+        QVector<int> orderedGids;
+        for (auto id: NekoRay::profileManager->_groups) orderedGids += id;
+        QVector<int> profileIds;
+        if (group != nullptr) {
+            for (const auto &ent: group->Profiles()) profileIds += ent->id;
+        }
+        return NekoRay::tabmenu::PlanDeleteGroup(
+            orderedGids, gid, profileIds, NekoRay::dataStore->current_group,
+            NekoRay::dataStore->started_id, NekoRay::dataStore->remember_id,
+            NekoRay::dataStore->appmode_profile_id, appModeProfileId,
+            appModeState != AppModeState::Stopped);
+    };
+
+    auto group = NekoRay::profileManager->GetGroup(gid);
+    if (group == nullptr) return;
+    auto plan = makePlan(group);
+    if (!plan.canDelete) {
+        QMessageBox::information(
+            this, tr("Delete group"),
+            tr("Group \"%1\" is the only group and cannot be deleted.").arg(group->name));
+        return;
+    }
+
+    const int profileCount = group->Profiles().count();
+    QMessageBox confirm(this);
+    confirm.setIcon(QMessageBox::Question);
+    confirm.setWindowTitle(tr("Delete group"));
+    confirm.setText(tr("Delete group \"%1\" and its %2 profile(s)?")
+                        .arg(group->name)
+                        .arg(profileCount));
+    QStringList notes;
+    notes << tr("This cannot be undone.");
+    if (plan.stopRunning) {
+        notes << tr("The running profile in this group will be stopped.");
+    }
+    if (plan.stopSplit) {
+        notes << tr("Split connection using a profile in this group will be stopped.");
+    }
+    confirm.setInformativeText(notes.join("\n"));
+    confirm.setStandardButtons(QMessageBox::Yes | QMessageBox::Cancel);
+    confirm.setDefaultButton(QMessageBox::Cancel); // cancel-safe
+    confirm.setEscapeButton(QMessageBox::Cancel);
+    if (confirm.exec() != QMessageBox::Yes) return;
+
+    // Re-resolve after the modal dialog: timers / a subscription
+    // update may have changed the group meanwhile. The plan the
+    // user confirmed is recomputed from the live state, and the
+    // last-group gate is checked again before anything is stopped.
+    group = NekoRay::profileManager->GetGroup(gid);
+    if (group == nullptr) return;
+    plan = makePlan(group);
+    if (!plan.canDelete) return;
+    const QString groupName = group->name;
+    const int deletedCount = group->Profiles().count();
+
+    // Running profile first: if the stop fails (started_id still
+    // set), abort the whole deletion instead of orphaning it --
+    // DeleteProfile would refuse it and the group would be gone.
+    // Stopping it also clears the remembered profile
+    // (UpdateStartedId), and Split's stop below then has no
+    // deleted main profile left to reload.
+    if (plan.stopRunning) {
+        neko_stop();
+        if (NekoRay::dataStore->started_id >= 0 &&
+            group->Profiles().count() > 0) {
+            bool stillRunningInGroup = false;
+            for (const auto &ent: group->Profiles()) {
+                if (ent->id == NekoRay::dataStore->started_id) {
+                    stillRunningInGroup = true;
+                }
+            }
+            if (stillRunningInGroup) {
+                QMessageBox::warning(
+                    this, tr("Delete group"),
+                    tr("The running profile could not be stopped, so group \"%1\" "
+                       "was not deleted.")
+                        .arg(groupName));
+                return;
+            }
+        }
+    }
+
+    // Split connection on a profile of this group: stop it the
+    // normal safe way (async teardown; in no-refresh mode the
+    // permanent private instance falls back to direct and stays
+    // up -- stopAppModeSync is exit-only and must not be used
+    // here). The worker holds its own reference to the profile,
+    // so deleting the stored profile below cannot pull it from
+    // under the teardown.
+    if (plan.stopSplit) stopAppMode();
+
+    // Clear selections pointing into the deleted group, persisted.
+    bool selectionCleared = false;
+    if (plan.clearRemembered &&
+        NekoRay::dataStore->remember_id >= 0) {
+        NekoRay::dataStore->remember_id = -1919;
+        selectionCleared = true;
+    }
+    if (plan.clearSplitSelection &&
+        NekoRay::dataStore->appmode_profile_id >= 0) {
+        NekoRay::dataStore->appmode_profile_id = -1919;
+        NekoRay::dataStore->appmode_profile_name = "";
+        selectionCleared = true;
+    }
+    if (selectionCleared) NekoRay::dataStore->Save();
+
+    // Neighbour tab: preset the shown group before the rebuild so
+    // refresh_groups selects it (right neighbour, else left; the
+    // current tab when another group was deleted).
+    if (plan.selectGroupId >= 0 &&
+        plan.selectGroupId != NekoRay::dataStore->current_group) {
+        NekoRay::dataStore->current_group = plan.selectGroupId;
+        NekoRay::dataStore->Save();
+    }
+
+    if (!NekoRay::profileManager->DeleteGroup(gid)) {
+        QMessageBox::warning(this, tr("Delete group"),
+                             tr("Group \"%1\" could not be deleted.").arg(groupName));
+        refresh_groups();
+        return;
+    }
+    show_log_impl(tr("[Group] Deleted group \"%1\" with %2 profile(s).")
+                      .arg(groupName)
+                      .arg(deletedCount));
+    refresh_groups(); // tabs + proxy list + Update-subscription state
+    refresh_status();
+}
+
 // mod9: right-click menu on a group tab. Always targets the
 // right-clicked tab's group; the selected tab does not change.
 void MainWindow::showTabContextMenu(const QPoint &pos) {
@@ -2164,6 +2416,19 @@ void MainWindow::showTabContextMenu(const QPoint &pos) {
     auto *editAction = menu.addAction(tr("Edit group..."));
     editAction->setEnabled(state.editEnabled);
     connect(editAction, &QAction::triggered, this, [=] { editGroupById(gid); });
+
+    // mod31: Delete group, directly below Edit group. Works for
+    // subscription groups too; greyed out only for the last
+    // remaining group, which can never be deleted.
+    auto *deleteAction = menu.addAction(tr("Delete group"));
+    const bool canDelete = state.deleteEnabled &&
+                           NekoRay::tabmenu::CanDeleteGroup(
+                               NekoRay::profileManager->groups.count());
+    deleteAction->setEnabled(canDelete);
+    if (!canDelete) {
+        deleteAction->setToolTip(tr("The only group cannot be deleted"));
+    }
+    connect(deleteAction, &QAction::triggered, this, [=] { deleteGroupById(gid); });
 
     menu.exec(bar->mapToGlobal(pos));
 }
@@ -2284,7 +2549,7 @@ void MainWindow::fixTopBarButtonSizes() {
         // label text/color for the new palette.
         refreshAppModeButton();
     }
-    for (auto *c: {ui->checkBox_VPN, ui->checkBox_SystemProxy, checkBox_MsServices}) {
+    for (auto *c: {ui->checkBox_VPN, ui->checkBox_SystemProxy, checkBox_MsServices, checkBox_GamesCompat}) {
         if (c == nullptr) continue;
         c->setMinimumHeight(c->fontMetrics().height() + 10);
         c->updateGeometry();

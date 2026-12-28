@@ -14,6 +14,7 @@
 #include <QJsonObject>
 #include <QNetworkProxy>
 #include <QRegularExpression>
+#include <QSettings>
 #include <QString>
 #include <QStringList>
 #include <QUrl>
@@ -254,6 +255,98 @@ namespace NekoRay::appupdate {
         p.setCapabilities(p.capabilities() |
                           QNetworkProxy::HostNameLookupCapability);
         return p;
+    }
+
+    // mod31: update channel. Stable (default, the old behaviour)
+    // only ever offers full releases via releases/latest;
+    // Prerelease offers the newest release including pre-releases
+    // via the releases list. Persisted as channel=stable|prerelease
+    // in config/update.ini alongside the mod30 route choice.
+    // Downgrade version is unaffected (it lists every release).
+    enum class UpdateChannel { Stable, Prerelease };
+    inline QString UpdateChannelName(UpdateChannel c) {
+        return c == UpdateChannel::Prerelease ? QStringLiteral("prerelease")
+                                              : QStringLiteral("stable");
+    }
+    inline UpdateChannel ParseUpdateChannel(const QString &name) {
+        const QString n = name.trimmed().toLower();
+        return (n == QStringLiteral("prerelease") ||
+                n == QStringLiteral("pre-release") ||
+                n == QStringLiteral("pre_release") ||
+                n == QStringLiteral("latest-prerelease") ||
+                n == QStringLiteral("latest-pre-release"))
+                   ? UpdateChannel::Prerelease
+                   : UpdateChannel::Stable; // default: stable
+    }
+    inline UpdateChannel LoadUpdateChannel(const QString &iniPath) {
+        QSettings settings(iniPath, QSettings::IniFormat);
+        return ParseUpdateChannel(
+            settings.value(QStringLiteral("channel"), QStringLiteral("stable"))
+                .toString());
+    }
+    inline void SaveUpdateChannel(const QString &iniPath, UpdateChannel c) {
+        QSettings settings(iniPath, QSettings::IniFormat);
+        settings.setValue(QStringLiteral("channel"), UpdateChannelName(c));
+        settings.sync();
+    }
+    // Endpoint for a channel check: stable = releases/latest
+    // (GitHub: newest non-draft, non-prerelease), prerelease =
+    // first page of the releases list (100, newest first; the
+    // highest version is picked from it, see below).
+    inline QString UpdateChannelUrl(UpdateChannel c) {
+        return c == UpdateChannel::Prerelease ? RepoApiReleasesUrl(1)
+                                              : RepoApiLatestUrl();
+    }
+    // A release may be offered on a channel when it is not a
+    // draft, not a known BUG version (mod10-16/23/26-28 are
+    // marked do-not-download, so no channel offers them), and
+    // not a pre-release on the stable channel.
+    inline bool IsReleaseEligibleForChannel(const ReleaseInfo &info,
+                                            UpdateChannel c) {
+        return info.ok && !info.draft && !IsBugVersion(info.tag) &&
+               (c == UpdateChannel::Prerelease || !info.prerelease);
+    }
+    // Newest eligible release: highest version wins (so
+    // 2.28-mod31 pre-release beats 2.28-mod30 stable on the
+    // prerelease channel, and a newer stable beats an older
+    // pre-release); ties keep GitHub's order (first = newest).
+    // ok=false when nothing is eligible.
+    inline ReleaseInfo PickReleaseForChannel(const QVector<ReleaseInfo> &list,
+                                             UpdateChannel c) {
+        ReleaseInfo best;
+        for (const auto &info: list) {
+            if (!IsReleaseEligibleForChannel(info, c)) continue;
+            if (!best.ok || CompareVersions(info.tag, best.tag) > 0)
+                best = info;
+        }
+        return best;
+    }
+    // Parse a channel-check response body. Stable: the single
+    // releases/latest object, returned as-is (the availability
+    // gate below refuses it if it is somehow a pre-release).
+    // Prerelease: the releases list, picked as above.
+    inline ReleaseInfo ParseChannelResponse(const QByteArray &data,
+                                            UpdateChannel c) {
+        if (c == UpdateChannel::Stable) return ParseReleaseJson(data);
+        QString error;
+        const auto list = ParseReleaseListJson(data, &error);
+        auto best = PickReleaseForChannel(list, c);
+        if (!best.ok && best.error.isEmpty())
+            best.error = error.isEmpty()
+                             ? QStringLiteral("No releases found on GitHub")
+                             : error;
+        return best;
+    }
+    // The one gate both the manual Update app check and the
+    // silent glow check use: eligible for the channel AND newer
+    // than the running version. So on stable, a mod31
+    // pre-release is never offered over mod30; on prerelease it
+    // is. A running pre-release is never offered a downgrade.
+    inline bool IsUpdateAvailableForChannel(const ReleaseInfo &info,
+                                            UpdateChannel c,
+                                            const QString &current) {
+        return IsReleaseEligibleForChannel(info, c) &&
+               CompareVersions(info.tag, current) > 0;
     }
 
     // mod27: background update check + gentle glow. Pure logic
@@ -548,14 +641,92 @@ namespace NekoRay::appupdate {
         return QString();
     }
 
+    // mod31: downloaded-ZIP cleanup. The app only ever downloads
+    // a release ZIP into <appDir>/.update/ under the exact asset
+    // name nekoray-<version>-windows64.zip (plus a .part file
+    // while downloading). Only that known staging pattern, in
+    // that folder, is ever deleted automatically: a ZIP in the
+    // program folder root or anywhere else is indistinguishable
+    // from the user's own download and is never touched, and a
+    // user-chosen "Install update from ZIP..." file is never
+    // deleted wherever it lives.
+    inline bool IsAppDownloadedZipName(const QString &name) {
+        return QRegularExpression(
+                   QStringLiteral("^nekoray-\\d+\\.\\d+(?:-mod\\d+)?"
+                                  "-windows64\\.zip(\\.part)?$"),
+                   QRegularExpression::CaseInsensitiveOption)
+            .match(QFileInfo(name).fileName())
+            .hasMatch();
+    }
+    inline bool IsAppStagingZipPath(const QString &path, const QString &appDir) {
+        if (!IsAppDownloadedZipName(path)) return false;
+        const QString dir = QDir::cleanPath(QFileInfo(path).absolutePath());
+        const QString staging =
+            QDir::cleanPath(QDir(appDir + QStringLiteral("/.update")).absolutePath());
+        // Windows paths are case-insensitive.
+        return dir.compare(staging, Qt::CaseInsensitive) == 0;
+    }
+    // Delete-decision for one file: only a ZIP this app itself
+    // downloaded into its staging folder (exact path known, so
+    // even a fallback asset name counts; the name pattern above
+    // is for sweeping files of unknown provenance).
+    // appDownloaded=false (user-chosen Install-from-ZIP file)
+    // always keeps the file, wherever it lives.
+    inline bool ShouldDeleteDownloadedZip(const QString &path,
+                                          const QString &appDir,
+                                          bool appDownloaded) {
+        if (!appDownloaded) return false;
+        const QString name = QFileInfo(path).fileName();
+        if (!name.endsWith(QStringLiteral(".zip"), Qt::CaseInsensitive) &&
+            !name.endsWith(QStringLiteral(".zip.part"), Qt::CaseInsensitive))
+            return false;
+        const QString dir = QDir::cleanPath(QFileInfo(path).absolutePath());
+        const QString staging =
+            QDir::cleanPath(QDir(appDir + QStringLiteral("/.update")).absolutePath());
+        return dir.compare(staging, Qt::CaseInsensitive) == 0;
+    }
+    // Sweep old app-downloaded ZIPs / failed-download .part
+    // leftovers from <appDir>/.update/ only. Anything else in
+    // that folder, and everything outside it, is left alone.
+    // preservePath (cleaned-absolute compare) is kept if given.
+    // Returns the file names actually removed.
+    inline QStringList CleanupOldDownloadedZips(const QString &appDir,
+                                                const QString &preservePath = {}) {
+        QStringList removed;
+        const QString updateDir = appDir + QStringLiteral("/.update");
+        const QString preserve =
+            preservePath.isEmpty()
+                ? QString()
+                : QDir::cleanPath(QFileInfo(preservePath).absoluteFilePath());
+        const auto names = QDir(updateDir).entryList(QDir::Files);
+        for (const auto &name: names) {
+            if (!IsAppDownloadedZipName(name)) continue;
+            const QString path = updateDir + "/" + name;
+            if (!preserve.isEmpty() &&
+                QDir::cleanPath(QFileInfo(path).absoluteFilePath())
+                        .compare(preserve, Qt::CaseInsensitive) == 0)
+                continue;
+            if (QFile::remove(path)) removed << name;
+        }
+        return removed;
+    }
+
     // The apply-update .bat: waits for Nekoray + its cores to exit
     // (their exe/dll files are locked while running), backs up the
     // old nekoray.exe, copies the staged bundle over the install dir
     // WITHOUT touching config\ (profiles/settings/dialog sizes) or
     // any other user file (robocopy without /PURGE never deletes),
     // then relaunches. Everything is logged.
+    // mod31: downloadedZipPath is the ZIP the app itself
+    // downloaded into .update\ (empty for Install-from-ZIP, whose
+    // user-chosen file must never be deleted). Only after a
+    // successful copy (robocopy exit < 8) does the bat delete
+    // that ZIP, any older app-downloaded ZIP/.part leftovers in
+    // .update\, and the staging folder; on copy failure all of
+    // them stay for manual recovery.
     inline QString BuildUpdaterBat(const QString &appDir, const QString &stagedSourceDir,
-                                   const QString &logPath) {
+                                   const QString &logPath,
+                                   const QString &downloadedZipPath = {}) {
         QString bat;
         bat += "@echo off\r\n";
         bat += "setlocal\r\n";
@@ -589,6 +760,22 @@ namespace NekoRay::appupdate {
         bat += "set RC=%ERRORLEVEL%\r\n";
         bat += "echo [%date% %time%] robocopy exit %RC% >> %LOG%\r\n";
         bat += "if %RC% GEQ 8 echo UPDATE FAILED, see log >> %LOG%\r\n";
+        // mod31 cleanup, successful copy only (see above).
+        if (!downloadedZipPath.isEmpty()) {
+            bat += "if %RC% LSS 8 if exist " + BatQuote(downloadedZipPath) +
+                   " del /F /Q " + BatQuote(downloadedZipPath) +
+                   " >> %LOG% 2>&1\r\n";
+            bat += "if %RC% LSS 8 del /F /Q "
+                   "%APPDIR%\\.update\\nekoray-*-windows64.zip "
+                   ">> %LOG% 2>&1\r\n";
+            bat += "if %RC% LSS 8 del /F /Q "
+                   "%APPDIR%\\.update\\nekoray-*-windows64.zip.part "
+                   ">> %LOG% 2>&1\r\n";
+        }
+        bat += "if %RC% LSS 8 rmdir /S /Q %APPDIR%\\.update\\staging "
+               ">> %LOG% 2>&1\r\n";
+        bat += "if %RC% LSS 8 echo [%date% %time%] cleaned update "
+               "staging >> %LOG%\r\n";
         bat += "start \"\" %APPDIR%\\nekoray.exe\r\n";
         bat += "echo [%date% %time%] relaunched nekoray.exe >> %LOG%\r\n";
         bat += "endlocal\r\n";

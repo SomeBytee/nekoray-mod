@@ -1336,3 +1336,34 @@ requireUseProxySetting). Route threaded CheckUpdate /
 DowngradeVersion -> downloadAndInstallRelease(info,title,
 route). Harness test/mod30_harness.cpp. Split/DNS files
 untouched (mod25 identical). Pre-release until tested.
+
+## 37. mod31 PRE-RELEASE: Split territory, channel, games, VPN, thin shell
+
+Split: ProxiFyre global dns section removed forever (BUG1:
+captured every process incl. Dnscache). mod28 removal alone
+broke Discord (BUG2: port 53 bypasses all rules, poisoned
+direct answers + bypassLan private ranges never captured).
+Fix capture-then-sniff: engine bypassLan:false, LAN-direct in
+private core, per-entry rules/ports/protocols unchanged,
+private core sniff-override, port53 -> dns-out, remote DoH
+via profile, AAAA suppressed, no FakeDNS. Non-selected apps
+untouched. Limits: NXDOMAIN adapter DNS unrescuable, no-SNI/
+IP-literal, UDP-only TCP direct by design.
+Update: channel stable|prerelease persisted config/update.ini,
+glow+manual respect it, BUG skipped; downloaded ZIP deleted
+after successful install, user Install-from-ZIP never deleted.
+Games compatibility checkbox default ON: Riot/Valorant
+domains merged into WinINET ProxyOverride + WinHTTP bypass,
+exact snapshot restore. Delete group in tab right-click menu
+(confirm, running/remembered/Split/last-group handling).
+VPN: Bypass-LAN default, sidecar DNS hijack after Split
+chain, AAAA suppressed IPv6-off, MS/NCSI proxied real
+answers, MTU clamp 1400, WinHTTP leftover restore, [VPN]
+diag log. Harnesses test/mod31*_harness.cpp.
+Releases: FROZEN thin-shell workflow (one user paste, last
+manual step) triggers only; all logic in ci/build_release.sh,
+ci/release_admin.sh, ci/detect.sh, ci/release_config.txt +
+release_channel.txt (prerelease) + release_admin.txt
+(rename-all, BUG mod10-16/23/26-28, prerelease mod29,
+promote mod30). Stable ground mod25, mod30 promotion
+pending. Pre-release until Windows-tested and promoted.

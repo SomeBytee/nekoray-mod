@@ -6,6 +6,7 @@
 #include "main/SplitExclusion.hpp"
 #include "main/SplitStats.hpp"
 #include "main/VpnToggle.hpp"
+#include "main/VpnTun.hpp"
 
 #include <QApplication>
 #include <QFile>
@@ -163,32 +164,48 @@ namespace NekoRay {
         return all;
     }
 
-    // mod5: Microsoft Store / Windows Update / licensing / account
-    // domains forced to the proxy outbound when the "Microsoft Store &
-    // services" option is on, so a bypass-style preset cannot send
-    // them direct. Suffix match unless full:.
+    // mod5/mod31: Microsoft Store / login / NCSI domains
+    // (list + rationale in main/VpnTun.hpp) forced to the
+    // proxy outbound. The checkbox governs System Proxy
+    // mode; in VPN mode they are always proxied (main config
+    // only: the private Split instance, excludeSplit=false,
+    // keeps exactly its previous behaviour), so a bypass
+    // preset or white-list cannot split Store/login/NCSI
+    // across routes.
     inline QStringList MicrosoftServiceDomains() {
-        return {
-            "domain:mp.microsoft.com", "domain:store.microsoft.com",
-            "domain:windowsupdate.com", "domain:update.microsoft.com",
-            "domain:windowsupdate.microsoft.com", "domain:download.microsoft.com",
-            "domain:delivery.mp.microsoft.com", "domain:do.dsp.mp.microsoft.com",
-            "domain:emdl.ws.microsoft.com", "domain:trafficshaping.dsp.mp.microsoft.com",
-            "domain:sls.microsoft.com", "domain:login.live.com",
-            "domain:account.live.com", "domain:login.microsoftonline.com",
-            "domain:login.microsoft.com", "domain:account.microsoft.com",
-            "domain:go.microsoft.com", "domain:crl.microsoft.com",
-            "domain:settings-win.data.microsoft.com", "domain:data.microsoft.com",
-            "domain:wns.windows.com", "domain:notify.windows.com",
-            "domain:passport.net", "domain:xboxlive.com", "domain:xbox.com",
-            "domain:storequality.microsoft.com",
-            "full:img-prod-cms-rt-microsoft-com.akamaized.net",
-            "full:store-images.microsoft.com", "full:pti.store.microsoft.com",
-        };
+        return vpntun::MicrosoftServiceDomains();
     }
 
-    inline bool MicrosoftRulesActive() {
-        return dataStore->ms_services_proxy;
+    inline bool MicrosoftRulesActive(const QSharedPointer<BuildConfigStatus> &status) {
+        if (dataStore->ms_services_proxy) return true;
+        return dataStore->spmode_vpn && status->excludeSplit && !status->forTest;
+    }
+
+    // mod31: [VPN] diagnostic block (see VpnTun.hpp). Main
+    // config only, never for tests/exports/Split instance.
+    inline void LogVpnDiagnostics(const QSharedPointer<BuildConfigStatus> &status,
+                                  const QString &path, bool fakeDnsApplicable,
+                                  bool templateOverride = false) {
+        if (!dataStore->spmode_vpn || !status->excludeSplit ||
+            status->forTest || status->forExport) return;
+        vpntun::DiagParams d;
+        d.path = path;
+        d.tunName = genTunName();
+        d.ipv6 = dataStore->vpn_ipv6;
+        d.userMtu = dataStore->vpn_mtu;
+        d.stack = Preset::SingBox::VpnImplementation.value(dataStore->vpn_implementation);
+        d.strictRoute = dataStore->vpn_strict_route;
+        d.whiteList = dataStore->vpn_rule_white;
+        d.fakeDns = dataStore->fake_dns;
+        d.fakeDnsApplicable = fakeDnsApplicable;
+        d.remoteDns = dataStore->remote_dns;
+        d.directDns = dataStore->direct_dns;
+        d.customCidrCount = vpntun::CountNonEmptyLines(dataStore->vpn_rule_cidr);
+        d.customProcessCount = vpntun::CountNonEmptyLines(dataStore->vpn_rule_process);
+        d.systemProxyOn = dataStore->spmode_system_proxy;
+        d.splitActive = dataStore->split_exclusion_active;
+        d.templateOverride = templateOverride;
+        for (const auto &line: vpntun::DiagnosticLines(d)) MW_show_log(line);
     }
 
     void MergeJson(const QJsonObject &custom, QJsonObject &outbound) {
@@ -446,23 +463,16 @@ namespace NekoRay {
             DOMAIN_USER_RULE
             IP_USER_RULE
             // mod5: Microsoft domains resolve via remote/FakeDNS too
-            if (MicrosoftRulesActive() && dataStore->dns_routing) {
+            if (MicrosoftRulesActive(status) && dataStore->dns_routing) {
                 status->domainListDNSRemote += MicrosoftServiceDomains();
             }
         }
 
-        // final add DNS
+        // final add DNS (mod31: server list built in
+        // VpnTun.hpp -- Microsoft/NCSI real answers before
+        // FakeDNS in VPN mode, IPv4-only strategies when the
+        // TUN has no IPv6)
         QJsonObject dns;
-        QJsonArray dnsServers;
-
-        // Remote or FakeDNS
-        QJsonObject dnsServerRemote;
-        dnsServerRemote["address"] = dataStore->fake_dns ? "fakedns" : dataStore->remote_dns;
-        dnsServerRemote["domains"] = QList2QJsonArray<QString>(status->domainListDNSRemote);
-        dnsServerRemote["queryStrategy"] = dataStore->remote_dns_strategy;
-        if (!status->forTest) dnsServers += dnsServerRemote;
-
-        // Direct
         auto directDnsAddress = dataStore->direct_dns;
         if (directDnsAddress.contains("://")) {
             auto directDnsIp = SubStrBefore(SubStrAfter(directDnsAddress, "://"), "/");
@@ -486,12 +496,18 @@ namespace NekoRay {
                 {"outboundTag", "direct"},
             });
         }
-        dnsServers += QJsonObject{
-            {"address", directDnsAddress.replace("https://", "https+local://")},
-            {"fallbackStrategy", "disabled"},
-            {"queryStrategy", dataStore->direct_dns_strategy},
-            {"domains", QList2QJsonArray<QString>(status->domainListDNSDirect)},
-        };
+        vpntun::V2RayDnsParams dnsParams;
+        dnsParams.vpn = dataStore->spmode_vpn && status->excludeSplit;
+        dnsParams.ipv6 = dataStore->vpn_ipv6;
+        dnsParams.fakeDns = dataStore->fake_dns;
+        dnsParams.forTest = status->forTest;
+        dnsParams.remoteDns = dataStore->remote_dns;
+        dnsParams.remoteStrategy = dataStore->remote_dns_strategy;
+        dnsParams.directDns = directDnsAddress.replace("https://", "https+local://");
+        dnsParams.directStrategy = dataStore->direct_dns_strategy;
+        dnsParams.remoteDomains = status->domainListDNSRemote;
+        dnsParams.directDomains = status->domainListDNSDirect;
+        QJsonArray dnsServers = vpntun::BuildV2RayDnsServers(dnsParams);
 
         dns["fallbackStrategy"] = "disabled_if_any_match";
         dns["servers"] = dnsServers;
@@ -554,7 +570,7 @@ namespace NekoRay {
             addAppRuleV2Ray(appRules.blockNames, "process_name", "block");
             addAppRuleV2Ray(appRules.directNames, "process_name", "bypass");
             addAppRuleV2Ray(appRules.proxyNames, "process_name", tagProxy);
-            if (MicrosoftRulesActive()) {
+            if (MicrosoftRulesActive(status)) {
                 status->routingRules += QJsonObject{
                     {"type", "field"},
                     {"domain", QList2QJsonArray<QString>(MicrosoftServiceDomains())},
@@ -604,6 +620,22 @@ namespace NekoRay {
             status->routingRules += tmp;
         }
 
+        // mod31 Bypass LAN (second layer: the sidecar already
+        // directs private/LAN/multicast; if a user sidecar
+        // template override lacks it, the main core still
+        // must not send LAN destinations to the proxy server).
+        // After user rules, so an explicit user proxy_ip entry
+        // for a private range still wins.
+        if (!status->forTest && dataStore->spmode_vpn && status->excludeSplit) {
+            QJsonArray cidrs;
+            for (const auto &c: vpntun::BypassLanCidrs(dataStore->vpn_ipv6)) cidrs << c;
+            status->routingRules += QJsonObject{
+                {"type", "field"},
+                {"ip", cidrs},
+                {"outboundTag", "bypass"},
+            };
+        }
+
         // def_outbound
         if (!status->forTest) status->routingRules += QJsonObject{
                                   {"type", "field"},
@@ -636,6 +668,7 @@ namespace NekoRay {
         policy["system"] = policySystem;
         status->result->coreConfig.insert("policy", policy);
         status->result->coreConfig.insert("stats", QJsonObject());
+        LogVpnDiagnostics(status, "main core (v2ray/xray, TUN in sidecar)", true);
     }
 
     QString BuildChainInternal(int chainId, const QList<QSharedPointer<ProxyEntity>> &ents,
@@ -976,25 +1009,20 @@ namespace NekoRay {
             status->inbounds += inboundObj;
         }
 
-        // tun-in
+        // tun-in (mod31: built in VpnTun.hpp -- inet6_address
+        // fix, MTU clamp, ipv4_only domain strategy when the
+        // TUN has no IPv6)
         if (IS_NEKO_BOX_INTERNAL_TUN && dataStore->spmode_vpn) {
-            QJsonObject inboundObj;
-            inboundObj["tag"] = "tun-in";
-            inboundObj["type"] = "tun";
-            inboundObj["interface_name"] = genTunName();
-            inboundObj["auto_route"] = true;
-            inboundObj["endpoint_independent_nat"] = true;
-            inboundObj["mtu"] = dataStore->vpn_mtu;
-            inboundObj["stack"] = Preset::SingBox::VpnImplementation.value(dataStore->vpn_implementation);
-            inboundObj["strict_route"] = dataStore->vpn_strict_route;
-            inboundObj["inet4_address"] = "172.19.0.1/28";
-            if (dataStore->vpn_ipv6) inboundObj["inet4_address"] = "fdfe:dcba:9876::1/126";
-            if (EffectiveSniffingMode() != SniffingMode::DISABLE) {
-                inboundObj["sniff"] = true;
-                inboundObj["sniff_override_destination"] = EffectiveSniffingMode() == SniffingMode::FOR_DESTINATION;
-            }
-            inboundObj["domain_strategy"] = SingBoxDomainStrategy(dataStore->domain_strategy);
-            status->inbounds += inboundObj;
+            vpntun::TunParams tp;
+            tp.interfaceName = genTunName();
+            tp.userMtu = dataStore->vpn_mtu;
+            tp.stack = Preset::SingBox::VpnImplementation.value(dataStore->vpn_implementation);
+            tp.strictRoute = dataStore->vpn_strict_route;
+            tp.ipv6 = dataStore->vpn_ipv6;
+            tp.sniff = EffectiveSniffingMode() != SniffingMode::DISABLE;
+            tp.sniffOverride = EffectiveSniffingMode() == SniffingMode::FOR_DESTINATION;
+            tp.domainStrategy = SingBoxDomainStrategy(dataStore->domain_strategy);
+            status->inbounds += vpntun::BuildInternalTunInbound(tp);
         }
 
         // Outbounds
@@ -1038,7 +1066,7 @@ namespace NekoRay {
         if (!status->forTest) {
             DOMAIN_USER_RULE
             IP_USER_RULE
-            if (MicrosoftRulesActive() && dataStore->dns_routing) {
+            if (MicrosoftRulesActive(status) && dataStore->dns_routing) {
                 status->domainListDNSRemote += MicrosoftServiceDomains();
             }
         }
@@ -1101,12 +1129,16 @@ namespace NekoRay {
         QJsonArray dnsServers;
         QJsonArray dnsRules;
 
-        // Remote
+        // Remote (mod31: IPv4-only strategy in VPN mode with
+        // IPv6 off, so AAAA answers cannot strand apps on a
+        // route the TUN does not carry)
+        const bool vpnMain = dataStore->spmode_vpn && status->excludeSplit;
         if (!status->forTest)
             dnsServers += QJsonObject{
                 {"tag", "dns-remote"},
                 {"address_resolver", "dns-local"},
-                {"strategy", dataStore->remote_dns_strategy},
+                {"strategy", vpntun::SingBoxDnsStrategy(vpnMain, dataStore->vpn_ipv6,
+                                                        dataStore->remote_dns_strategy)},
                 {"address", dataStore->remote_dns},
                 {"detour", tagProxy},
             };
@@ -1118,7 +1150,8 @@ namespace NekoRay {
             dnsServers += QJsonObject{
                 {"tag", "dns-direct"},
                 {"address_resolver", "dns-local"},
-                {"strategy", dataStore->direct_dns_strategy},
+                {"strategy", vpntun::SingBoxDnsStrategy(vpnMain, dataStore->vpn_ipv6,
+                                                        dataStore->direct_dns_strategy)},
                 {"address", directDNSAddress.replace("+local://", "://")},
                 {"detour", "direct"},
             };
@@ -1143,6 +1176,10 @@ namespace NekoRay {
 
         dns["servers"] = dnsServers;
         dns["rules"] = dnsRules;
+        // Explicit final (was implicit first-server): hijacked
+        // TUN DNS resolves remote-via-proxy unless a rule says
+        // direct, same decision as the sidecar.
+        if (!status->forTest) dns["final"] = "dns-remote";
         status->result->coreConfig.insert("dns", dns);
 
         // Routing
@@ -1200,7 +1237,7 @@ namespace NekoRay {
             addAppRuleBox(appRules.blockNames, "process_name", "block");
             addAppRuleBox(appRules.directNames, "process_name", "bypass");
             addAppRuleBox(appRules.proxyNames, "process_name", tagProxy);
-            if (MicrosoftRulesActive()) {
+            if (MicrosoftRulesActive(status)) {
                 add_rule_route(MicrosoftServiceDomains(), false, tagProxy);
             }
         }
@@ -1213,15 +1250,21 @@ namespace NekoRay {
         add_rule_route(status->domainListRemote, false, tagProxy);
         add_rule_route(status->domainListDirect, false, "bypass");
 
-        // built-in rules
+        // built-in rules (mod31: in VPN mode multicast goes
+        // direct as part of Bypass LAN and mDNS/5353 is not
+        // blocked; outside VPN, and in the Split instance,
+        // the previous block behaviour is unchanged)
+        const bool vpnTunMain = IS_NEKO_BOX_INTERNAL_TUN && vpnMain;
         status->routingRules += QJsonObject{
             {"network", "udp"},
-            {"port", QJsonArray{135, 137, 138, 139, 5353}},
+            {"port", vpnTunMain ? QJsonArray{135, 137, 138, 139}
+                                : QJsonArray{135, 137, 138, 139, 5353}},
             {"outbound", "block"},
         };
         status->routingRules += QJsonObject{
-            {"ip_cidr", QJsonArray{"224.0.0.0/3", "ff00::/8"}},
-            {"outbound", "block"},
+            {"ip_cidr", vpnTunMain ? QJsonArray{"224.0.0.0/4", "ff00::/8"}
+                                  : QJsonArray{"224.0.0.0/3", "ff00::/8"}},
+            {"outbound", vpnTunMain ? "bypass" : "block"},
         };
         status->routingRules += QJsonObject{
             {"source_ip_cidr", QJsonArray{"224.0.0.0/3", "ff00::/8"}},
@@ -1259,6 +1302,17 @@ namespace NekoRay {
                 QJsonObject rule{{"outbound", "bypass"},
                                  {"process_path", QList2QJsonArray(nativePaths)}};
                 status->routingRules += rule;
+            }
+
+            // mod31 Bypass LAN: private/LAN/link-local/
+            // multicast direct by default (empty custom bypass
+            // no longer captures the LAN into the proxy).
+            // After the user's own VPN process/CIDR rules, so
+            // a white-list entry for a private range still
+            // wins; DNS hijack and Microsoft rules are earlier.
+            if (status->excludeSplit) {
+                status->routingRules +=
+                    vpntun::BypassLanRule(dataStore->vpn_ipv6, "bypass");
             }
         }
 
@@ -1312,19 +1366,23 @@ namespace NekoRay {
         }
 
         if (!experimentalObj.isEmpty()) status->result->coreConfig.insert("experimental", experimentalObj);
+        if (IS_NEKO_BOX_INTERNAL_TUN) {
+            LogVpnDiagnostics(status, "internal-tun (sing-box)", false);
+        } else {
+            LogVpnDiagnostics(status, "main core (sing-box, TUN in sidecar)", false);
+        }
     }
 
     QString WriteVPNSingBoxConfig() {
         // tun user rule
         auto match_out = NekoRay::dataStore->vpn_rule_white ? "nekoray-socks" : "direct";
-        auto no_match_out = NekoRay::dataStore->vpn_rule_white ? "direct" : "nekoray-socks";
 
-        QString process_name_rule = dataStore->vpn_rule_process.trimmed();
-        if (!process_name_rule.isEmpty()) {
-            auto arr = SplitLinesSkipSharp(process_name_rule);
+        QString user_process_rule = dataStore->vpn_rule_process.trimmed();
+        if (!user_process_rule.isEmpty()) {
+            auto arr = SplitLinesSkipSharp(user_process_rule);
             QJsonObject rule{{"outbound", match_out},
                              {"process_name", QList2QJsonArray(arr)}};
-            process_name_rule = "," + QJsonObject2QString(rule, false);
+            user_process_rule = "," + QJsonObject2QString(rule, false);
         }
 
         // Split conflict-avoidance in the external TUN sidecar
@@ -1352,14 +1410,13 @@ namespace NekoRay {
         const bool splitChainSidecar = splitstats::SplitChainShouldEmit(
             dataStore->split_no_refresh_effective, dataStore->split_exclusion_active,
             dataStore->split_socks_port, true, false, false);
+        QString split_chain_rules;
         if (splitChainSidecar) {
-            QString exclusion_rules;
             for (const auto &rule: SplitExclusionRulesSingBoxEntries(LoadSplitExclusionEntries(),
                                                               QJsonArray(),
                                                               QStringLiteral("direct"))) {
-                exclusion_rules += "," + QJsonObject2QString(rule.toObject(), false);
+                split_chain_rules += "," + QJsonObject2QString(rule.toObject(), false);
             }
-            process_name_rule = exclusion_rules + process_name_rule;
         }
 
         QString cidr_rule = dataStore->vpn_rule_cidr.trimmed();
@@ -1369,6 +1426,13 @@ namespace NekoRay {
                              {"ip_cidr", QList2QJsonArray(arr)}};
             cidr_rule = "," + QJsonObject2QString(rule, false);
         }
+        // mod31 Bypass LAN: private/LAN/link-local/multicast
+        // direct by default, AFTER the user's own CIDR rule
+        // so a white-list entry for a private range still
+        // wins. (DNS to a LAN resolver is hijacked earlier,
+        // so answers stay consistent; see rule order below.)
+        cidr_rule += "," + QJsonObject2QString(
+                               vpntun::BypassLanRule(dataStore->vpn_ipv6, "direct"), false);
 
         // mod21: bypass external-core processes in the TUN
         // sidecar, same as the main cores in the template.
@@ -1380,12 +1444,37 @@ namespace NekoRay {
         // overrides get it too. Split chain rules above keep
         // precedence; loopback mapping traffic never enters
         // the TUN, so chain profiles are unaffected.
+        QString external_core_rule;
         {
             QJsonArray names;
             for (const auto &n: vpntoggle::ExternalCoreProcessNames()) names << n;
             QJsonObject rule{{"outbound", "direct"}, {"process_name", names}};
-            process_name_rule += "," + QJsonObject2QString(rule, false);
+            external_core_rule = "," + QJsonObject2QString(rule, false);
         }
+
+        // mod31 rule order in the sidecar (Store/login fix,
+        // see main/VpnTun.hpp):
+        //   1. Split chain (split apps keep their profile and
+        //      their DNS path; never hijacked here)
+        //   2. external-core port 53 direct (a core resolving
+        //      its own server must not loop through itself)
+        //   3. DNS hijack protocol:dns -> dns-out (was missing:
+        //      app DNS leaked to the LAN/adapter resolver and
+        //      returned AAAA into an IPv4-only TUN)
+        //   4. Microsoft Store/login/NCSI domains -> proxy
+        //      (consistent route, wins over a bypass process
+        //      rule; needs sniffing to see the domain)
+        //   5. user's VPN process rule (custom bypass/white)
+        //   6. external-core process direct (mod21)
+        //   then %CIDR_RULE%: user CIDR, then Bypass LAN.
+        QString process_name_rule = split_chain_rules;
+        process_name_rule += "," + QJsonObject2QString(
+            vpntun::ExternalCoreDnsDirectRule(vpntoggle::ExternalCoreProcessNames()), false);
+        process_name_rule += "," + QJsonObject2QString(vpntun::DnsHijackRule(), false);
+        process_name_rule += "," + QJsonObject2QString(
+            vpntun::MicrosoftRouteRule("nekoray-socks"), false);
+        process_name_rule += user_process_rule;
+        process_name_rule += external_core_rule;
 
         // auth
         QString socks_user_pass;
@@ -1393,28 +1482,9 @@ namespace NekoRay {
             socks_user_pass = R"( "username": "%1", "password": "%2", )";
             socks_user_pass = socks_user_pass.arg(dataStore->inbound_auth->username, dataStore->inbound_auth->password);
         }
-        // gen config
-        auto configFn = ":/neko/vpn/sing-box-vpn.json";
-        if (QFile::exists("vpn/sing-box-vpn.json")) configFn = "vpn/sing-box-vpn.json";
-        auto config = ReadFileText(configFn)
-                          .replace("%IPV6_ADDRESS%", dataStore->vpn_ipv6 ? R"("inet6_address": "fdfe:dcba:9876::1/126",)" : "")
-                          .replace("%MTU%", Int2String(dataStore->vpn_mtu))
-                          .replace("%STACK%", Preset::SingBox::VpnImplementation.value(dataStore->vpn_implementation))
-                          .replace("%PROCESS_NAME_RULE%", process_name_rule)
-                          .replace("%CIDR_RULE%", cidr_rule)
-                          .replace("%TUN_NAME%", genTunName())
-                          .replace("%STRICT_ROUTE%", dataStore->vpn_strict_route ? "true" : "false")
-                          .replace("%SOCKS_USER_PASS%", socks_user_pass)
-                          .replace("%FINAL_OUT%", no_match_out)
-                          .replace("%DNS_ADDRESS%", BOX_UNDERLYING_DNS)
-                          .replace("%SNIFF%", EffectiveSniffingMode() != SniffingMode::DISABLE ? "true" : "false")
-                          .replace("%SNIFF_OVERRIDE%", EffectiveSniffingMode() == SniffingMode::FOR_DESTINATION ? "true" : "false")
-                          .replace("%PORT%", Int2String(dataStore->inbound_socks_port));
-        // mod18: split-socks outbound for the chain rules above.
-        // The bundled template carries %SPLIT_SOCKS_OUTBOUND%; a
-        // user override without it gets the outbound injected as
-        // the first outbounds entry instead, so the chain rules
-        // never reference a missing outbound.
+        // mod18: split-socks outbound for the chain rules
+        // above (injected by the renderer even if a user
+        // override template lacks the placeholder).
         QString splitOutboundsJson;
         if (splitChainSidecar) {
             for (const auto &o: SplitChainOutboundsSingBox(
@@ -1422,13 +1492,49 @@ namespace NekoRay {
                 splitOutboundsJson += QJsonObject2QString(o.toObject(), false) + ",";
             }
         }
-        if (config.contains("%SPLIT_SOCKS_OUTBOUND%")) {
-            config.replace("%SPLIT_SOCKS_OUTBOUND%", splitOutboundsJson);
-        } else if (splitChainSidecar) {
-            auto outboundJson = splitOutboundsJson;
-            auto at = config.indexOf("\"outbounds\"");
-            auto bracket = at >= 0 ? config.indexOf('[', at) : -1;
-            if (bracket >= 0) config.insert(bracket + 1, outboundJson);
+        // gen config (mod31: rendering in VpnTun.hpp -- MTU
+        // clamp, dns-remote via main SOCKS + dns-direct,
+        // ipv4_only strategy when IPv6 is off, white-list DNS
+        // final direct)
+        auto configFn = ":/neko/vpn/sing-box-vpn.json";
+        const bool templateOverride = QFile::exists("vpn/sing-box-vpn.json");
+        if (templateOverride) configFn = "vpn/sing-box-vpn.json";
+        vpntun::SidecarParams sp;
+        sp.ipv6 = dataStore->vpn_ipv6;
+        sp.userMtu = dataStore->vpn_mtu;
+        sp.stack = Preset::SingBox::VpnImplementation.value(dataStore->vpn_implementation);
+        sp.strictRoute = dataStore->vpn_strict_route;
+        sp.whiteList = dataStore->vpn_rule_white;
+        sp.tunName = genTunName();
+        sp.processNameRule = process_name_rule;
+        sp.cidrRule = cidr_rule;
+        sp.splitSocksOutbound = splitOutboundsJson;
+        sp.socksUserPass = socks_user_pass;
+        sp.socksPort = dataStore->inbound_socks_port;
+        sp.underlyingDns = BOX_UNDERLYING_DNS;
+        sp.remoteDns = vpntun::SanitizeSidecarRemoteDns(dataStore->remote_dns);
+        sp.sniff = EffectiveSniffingMode() != SniffingMode::DISABLE;
+        sp.sniffOverride = EffectiveSniffingMode() == SniffingMode::FOR_DESTINATION;
+        auto config = vpntun::RenderSidecarTemplate(ReadFileText(configFn), sp);
+        {
+            vpntun::DiagParams d;
+            d.path = "sidecar (sing-box TUN -> main SOCKS)";
+            d.tunName = genTunName();
+            d.ipv6 = dataStore->vpn_ipv6;
+            d.userMtu = dataStore->vpn_mtu;
+            d.stack = sp.stack;
+            d.strictRoute = dataStore->vpn_strict_route;
+            d.whiteList = dataStore->vpn_rule_white;
+            d.fakeDns = dataStore->fake_dns;
+            d.fakeDnsApplicable = !IS_NEKO_BOX;
+            d.remoteDns = sp.remoteDns;
+            d.directDns = dataStore->direct_dns;
+            d.customCidrCount = vpntun::CountNonEmptyLines(dataStore->vpn_rule_cidr);
+            d.customProcessCount = vpntun::CountNonEmptyLines(dataStore->vpn_rule_process);
+            d.systemProxyOn = dataStore->spmode_system_proxy;
+            d.splitActive = dataStore->split_exclusion_active;
+            d.templateOverride = templateOverride;
+            for (const auto &line: vpntun::DiagnosticLines(d)) MW_show_log(line);
         }
         // hook.js
         auto source = qjs::ReadHookJS();

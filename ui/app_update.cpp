@@ -23,6 +23,8 @@
 #include <QVBoxLayout>
 #include <QDateTime>
 #include <QGraphicsDropShadowEffect>
+#include <QGroupBox>
+#include <QRadioButton>
 #include <QRandomGenerator>
 #include <QDir>
 #include <QElapsedTimer>
@@ -79,14 +81,109 @@ namespace {
                    : QObject::tr("Through Nekoray proxy");
     }
 
+    // mod31: route + channel live side by side here.
+    QString UpdateIniPath() {
+        return QApplication::applicationDirPath() + "/config/update.ini";
+    }
+    QString UpdateChannelLabel(UpdateChannel channel) {
+        return channel == UpdateChannel::Prerelease
+                   ? QObject::tr("Latest pre-release")
+                   : QObject::tr("Latest stable");
+    }
+
     // mod30: ask before any check/download. Remembers the last
     // choice in config/update.ini; default Through Nekoray
     // proxy. Cancel returns false and nothing happens.
+    // mod31: when channelOut is given (Update app only), the
+    // dialog also asks the update channel (Latest stable /
+    // Latest pre-release, remembered the same way, default
+    // stable). Downgrade version passes nullptr and keeps the
+    // exact mod30 dialog; its list still shows every release.
     bool AskUpdateRoute(QWidget *parent, const QString &title,
-                        UpdateRoute *out) {
-        QSettings settings(QApplication::applicationDirPath() +
-                               "/config/update.ini",
-                           QSettings::IniFormat);
+                        UpdateRoute *out,
+                        UpdateChannel *channelOut = nullptr) {
+        QSettings settings(UpdateIniPath(), QSettings::IniFormat);
+        if (channelOut != nullptr) {
+            const UpdateRoute rememberedRoute = ParseUpdateRoute(
+                settings.value("route", "proxy").toString());
+            const UpdateChannel rememberedChannel =
+                LoadUpdateChannel(UpdateIniPath());
+            const bool profileStarted = NekoRay::dataStore->started_id >= 0;
+            QDialog dialog(parent);
+            dialog.setWindowTitle(title);
+            auto *layout = new QVBoxLayout(&dialog);
+            auto *intro = new QLabel(
+                QObject::tr("How should Nekoray connect to GitHub for "
+                            "this check and download, and which "
+                            "releases should it look for?"),
+                &dialog);
+            intro->setWordWrap(true);
+            layout->addWidget(intro);
+            auto *routeBox = new QGroupBox(QObject::tr("Connection"), &dialog);
+            auto *routeLayout = new QVBoxLayout(routeBox);
+            auto *radioProxy = new QRadioButton(
+                QObject::tr("Through Nekoray proxy (the profile "
+                            "connected inside Nekoray)"),
+                routeBox);
+            auto *radioDirect = new QRadioButton(
+                QObject::tr("Direct (no proxy) — your own internet "
+                            "connection"),
+                routeBox);
+            routeLayout->addWidget(radioProxy);
+            routeLayout->addWidget(radioDirect);
+            if (!profileStarted) {
+                auto *note = new QLabel(
+                    QObject::tr("No profile is connected right now, so "
+                                "Through Nekoray proxy is unavailable "
+                                "— start a profile first, or use Direct."),
+                    routeBox);
+                note->setWordWrap(true);
+                routeLayout->addWidget(note);
+            }
+            layout->addWidget(routeBox);
+            auto *channelBox =
+                new QGroupBox(QObject::tr("Update channel"), &dialog);
+            auto *channelLayout = new QVBoxLayout(channelBox);
+            auto *radioStable = new QRadioButton(
+                QObject::tr("Latest stable (full releases only)"),
+                channelBox);
+            auto *radioPrerelease = new QRadioButton(
+                QObject::tr("Latest pre-release (newest release, "
+                            "including pre-releases / testing builds)"),
+                channelBox);
+            channelLayout->addWidget(radioStable);
+            channelLayout->addWidget(radioPrerelease);
+            layout->addWidget(channelBox);
+            auto *buttons = new QDialogButtonBox(
+                QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+            buttons->button(QDialogButtonBox::Ok)
+                ->setText(QObject::tr("Check for updates"));
+            layout->addWidget(buttons);
+            QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog,
+                             &QDialog::accept);
+            QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog,
+                             &QDialog::reject);
+            radioProxy->setEnabled(profileStarted);
+            (profileStarted && rememberedRoute == UpdateRoute::ThroughProxy
+                 ? radioProxy
+                 : radioDirect)
+                ->setChecked(true);
+            (rememberedChannel == UpdateChannel::Prerelease
+                 ? radioPrerelease
+                 : radioStable)
+                ->setChecked(true);
+            dialog.resize(460, dialog.sizeHint().height());
+            if (dialog.exec() != QDialog::Accepted) return false;
+            *out = radioDirect->isChecked() ? UpdateRoute::Direct
+                                            : UpdateRoute::ThroughProxy;
+            *channelOut = radioPrerelease->isChecked()
+                              ? UpdateChannel::Prerelease
+                              : UpdateChannel::Stable;
+            settings.setValue("route", UpdateRouteName(*out));
+            settings.setValue("channel", UpdateChannelName(*channelOut));
+            settings.sync();
+            return true;
+        }
         const UpdateRoute remembered =
             ParseUpdateRoute(settings.value("route", "proxy").toString());
         const bool profileStarted = NekoRay::dataStore->started_id >= 0;
@@ -267,22 +364,26 @@ void MainWindow::setUpdateAvailableGlow(bool available,
 
 void MainWindow::backgroundUpdateCheckOnce() {
     if (updateBusy) return; // manual flow in progress
+    // mod31: the silent glow check respects the remembered
+    // update channel (read fresh each time, so a change in the
+    // Update app dialog applies from the next check).
+    const UpdateChannel channel = LoadUpdateChannel(UpdateIniPath());
     auto *nam = MakeNam(this, UpdateRoute::ThroughProxy, true);
-    auto *reply = nam->get(MakeRequest(QUrl(RepoApiLatestUrl())));
+    auto *reply = nam->get(MakeRequest(QUrl(UpdateChannelUrl(channel))));
     auto *timeout = new QTimer(reply);
     timeout->setSingleShot(true);
     connect(timeout, &QTimer::timeout, reply, &QNetworkReply::abort);
     timeout->start(30000);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, nam] {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, nam, channel] {
         const auto data = reply->readAll();
         const auto err = reply->error();
         reply->deleteLater();
         nam->deleteLater();
         if (err != QNetworkReply::NoError && data.isEmpty())
             return; // silent: offline/rate-limited, try in 6 h
-        const auto info = ParseReleaseJson(data);
+        const auto info = ParseChannelResponse(data, channel);
         if (!info.ok) return; // silent
-        if (IsUpdateAvailable(info.tag, NKR_VERSION)) {
+        if (IsUpdateAvailableForChannel(info, channel, NKR_VERSION)) {
             if (!updateGlowActive)
                 show_log_impl(tr("[Update] Update available: %1 "
                                  "(you have %2) — click Update app")
@@ -318,14 +419,16 @@ void MainWindow::CheckUpdate() {
         return;
     }
     UpdateRoute route;
-    if (!AskUpdateRoute(this, tr("Update app"), &route)) return;
+    UpdateChannel channel;
+    if (!AskUpdateRoute(this, tr("Update app"), &route, &channel)) return;
     updateBusy = true;
     auto finishBusy = [] { updateBusy = false; };
 
-    show_log_impl(tr("[Update] Checking %1 (%2) ...")
-                      .arg(RepoApiLatestUrl(), UpdateRouteLabel(route)));
+    show_log_impl(tr("[Update] Checking %1 (%2, channel: %3) ...")
+                      .arg(UpdateChannelUrl(channel), UpdateRouteLabel(route),
+                           UpdateChannelLabel(channel)));
     auto *nam = MakeNam(this, route);
-    auto *reply = nam->get(MakeRequest(QUrl(RepoApiLatestUrl())));
+    auto *reply = nam->get(MakeRequest(QUrl(UpdateChannelUrl(channel))));
     auto *timeout = new QTimer(reply);
     timeout->setSingleShot(true);
     connect(timeout, &QTimer::timeout, reply, &QNetworkReply::abort);
@@ -349,7 +452,7 @@ void MainWindow::CheckUpdate() {
                                   .arg(errStr));
             return;
         }
-        auto info = ParseReleaseJson(data);
+        auto info = ParseChannelResponse(data, channel);
         if (!info.ok) {
             finishBusy();
             show_log_impl(tr("[Update] Check failed: %1 (HTTP %2)")
@@ -361,15 +464,18 @@ void MainWindow::CheckUpdate() {
         }
 
         const QString current = NKR_VERSION;
-        show_log_impl(tr("[Update] Current %1, latest release %2")
-                          .arg(current, info.tag));
-        if (CompareVersions(info.tag, current) <= 0) {
+        show_log_impl(tr("[Update] Current %1, %2: %3")
+                          .arg(current, UpdateChannelLabel(channel), info.tag));
+        // mod31 gate: stable never offers a pre-release, neither
+        // channel offers a downgrade or a known BUG version.
+        if (!IsUpdateAvailableForChannel(info, channel, current)) {
             setUpdateAvailableGlow(false);
             finishBusy();
             MessageBoxInfo(tr("Update app"),
                            tr("You are up to date.\nCurrent version: %1\n"
-                              "Latest release: %2")
-                               .arg(current, info.tag));
+                              "%2: %3")
+                               .arg(current, UpdateChannelLabel(channel),
+                                    info.tag));
             return;
         }
 
@@ -389,14 +495,17 @@ void MainWindow::CheckUpdate() {
         QString notes = info.body.trimmed();
         if (notes.length() > 2000) notes = notes.left(2000) + "\n...";
         QMessageBox box(QMessageBox::Question, tr("Update app"),
-                        tr("Update found: %1 (you have %2)\n"
+                        tr("Update found: %1%7 (you have %2)\n"
+                           "Channel: %8\n"
                            "Download: %3 (%4 MB)%5\n\nRelease notes:\n%6")
                             .arg(info.tag, current, asset.name)
                             .arg(asset.size / 1048576.0, 0, 'f', 1)
                             .arg(sumsAsset.name.isEmpty()
                                      ? tr("\n(no SHA256SUMS.txt in this release)")
                                      : "")
-                            .arg(notes.isEmpty() ? tr("(none)") : notes),
+                            .arg(notes.isEmpty() ? tr("(none)") : notes)
+                            .arg(info.prerelease ? tr(" (pre-release)") : "")
+                            .arg(UpdateChannelLabel(channel)),
                         QMessageBox::NoButton, this);
         auto *btnDownload = box.addButton(tr("Download && install"),
                                           QMessageBox::AcceptRole);
@@ -448,6 +557,15 @@ void MainWindow::downloadAndInstallRelease(const ReleaseInfo &info,
     QDir().mkpath(updateDir);
     const QString zipPath = updateDir + "/" + asset.name;
     const QString partPath = zipPath + ".part";
+    // mod31: sweep old app-downloaded ZIPs / failed-download
+    // .part leftovers from .update/ before downloading anew
+    // (known staging pattern only; user files are never touched,
+    // see CleanupOldDownloadedZips). A postponed ZIP is
+    // superseded by this fresh download.
+    const auto sweptZips = CleanupOldDownloadedZips(appDir);
+    if (!sweptZips.isEmpty())
+        show_log_impl(tr("[Update] Cleaned old downloaded ZIP(s): %1")
+                          .arg(sweptZips.join(QStringLiteral(", "))));
 
     auto *dlNam = MakeNam(this, route);
     auto *dialog = new QProgressDialog(this);
@@ -471,7 +589,11 @@ void MainWindow::downloadAndInstallRelease(const ReleaseInfo &info,
     };
     auto st = QSharedPointer<DlState>(new DlState);
 
-    auto cleanup = [=](const QString &error) {
+    // mod31: deleteZip=true for failed/cancelled downloads (no
+    // leftovers); false keeps the downloaded ZIP for manual
+    // recovery (extraction failed, folder not writable,
+    // install postponed), as those messages say.
+    auto cleanup = [=](const QString &error, bool deleteZip = false) {
         finishBusy();
         dialog->close();
         dialog->deleteLater();
@@ -482,6 +604,9 @@ void MainWindow::downloadAndInstallRelease(const ReleaseInfo &info,
             st->file = nullptr;
         }
         QFile::remove(partPath);
+        if (deleteZip &&
+            ShouldDeleteDownloadedZip(zipPath, appDir, true))
+            QFile::remove(zipPath);
         if (!error.isEmpty()) {
             show_log_impl(tr("[Update] %1").arg(error));
             MessageBoxWarning(dialogTitle, error);
@@ -502,7 +627,7 @@ void MainWindow::downloadAndInstallRelease(const ReleaseInfo &info,
                                       FormatDownloadProgress(0, asset.size, 0)));
         st->file = new QFile(partPath);
         if (!st->file->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-            cleanup(tr("Cannot write to %1").arg(partPath));
+            cleanup(tr("Cannot write to %1").arg(partPath), true);
             return;
         }
         auto *dl = dlNam->get(MakeRequest(QUrl(asset.downloadUrl)));
@@ -548,16 +673,16 @@ void MainWindow::downloadAndInstallRelease(const ReleaseInfo &info,
             auto dlErrStr = dl->errorString();
             dl->deleteLater();
             if (st->cancelled.load()) {
-                cleanup(tr("Download cancelled."));
+                cleanup(tr("Download cancelled."), true);
                 return;
             }
             if (dlErr != QNetworkReply::NoError) {
-                cleanup(tr("Download failed: %1").arg(dlErrStr));
+                cleanup(tr("Download failed: %1").arg(dlErrStr), true);
                 return;
             }
             QFile::remove(zipPath);
             if (!QFile::rename(partPath, zipPath)) {
-                cleanup(tr("Cannot save downloaded file to %1").arg(zipPath));
+                cleanup(tr("Cannot save downloaded file to %1").arg(zipPath), true);
                 return;
             }
             // mod15: SHA-256 verify + extraction on a worker
@@ -588,7 +713,7 @@ void MainWindow::downloadAndInstallRelease(const ReleaseInfo &info,
                 }
                 runOnUiThread([=] {
                     if (st->cancelled.load()) {
-                        cleanup(tr("Download cancelled."));
+                        cleanup(tr("Download cancelled."), true);
                         return;
                     }
                     if (!shaOk) {
@@ -654,7 +779,11 @@ void MainWindow::downloadAndInstallRelease(const ReleaseInfo &info,
                     dlNam->deleteLater();
                     finishBusy();
                     QString applyError;
-                    if (!applyStagedUpdate(sourceDir, info.tag, &applyError))
+                    // mod31: zipPath is app-downloaded staging;
+                    // the apply bat deletes it (and old staging
+                    // ZIPs) only after a successful install.
+                    if (!applyStagedUpdate(sourceDir, info.tag, &applyError,
+                                           zipPath))
                         MessageBoxWarning(dialogTitle, applyError);
                 });
             });
@@ -671,7 +800,7 @@ void MainWindow::downloadAndInstallRelease(const ReleaseInfo &info,
             sumsReply->deleteLater();
             st->reply = nullptr;
             if (st->cancelled.load()) {
-                cleanup(tr("Download cancelled."));
+                cleanup(tr("Download cancelled."), true);
                 return;
             }
             if (sumsErr == QNetworkReply::NoError) {
@@ -970,8 +1099,13 @@ void MainWindow::DowngradeVersion() {
 // Microsoft-services state, core daemon). The bat waits for
 // Nekoray to exit, copies the bundle over the install WITHOUT
 // touching config/, and relaunches.
+// mod31: downloadedZipPath is set only by the GitHub download
+// path (app-downloaded staging ZIP, deleted by the bat after a
+// successful copy). Install-from-ZIP leaves it empty, so the
+// user-chosen ZIP file is never deleted.
 bool MainWindow::applyStagedUpdate(const QString &sourceDir, const QString &versionLabel,
-                                   QString *errorOut) {
+                                   QString *errorOut,
+                                   const QString &downloadedZipPath) {
     const QString appDir = QApplication::applicationDirPath();
     const QString updateDir = appDir + "/.update";
     QDir().mkpath(updateDir);
@@ -984,7 +1118,12 @@ bool MainWindow::applyStagedUpdate(const QString &sourceDir, const QString &vers
                 *errorOut = tr("Cannot write updater script %1").arg(batPath);
             return false;
         }
-        bat.write(BuildUpdaterBat(appDir, sourceDir, logPath).toUtf8());
+        bat.write(BuildUpdaterBat(appDir, sourceDir, logPath,
+                                  ShouldDeleteDownloadedZip(downloadedZipPath,
+                                                            appDir, true)
+                                      ? downloadedZipPath
+                                      : QString())
+                      .toUtf8());
     }
     show_log_impl(tr("[Update] Applying %1, restarting...")
                       .arg(versionLabel.isEmpty() ? tr("update from ZIP") : versionLabel));

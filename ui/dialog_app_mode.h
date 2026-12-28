@@ -46,7 +46,8 @@ private:
     QSharedPointer<std::atomic<bool>> pingCancel; // mod13, non-null while pinging
     // mod16: engine options + driver row.
     QCheckBox *includeChildrenCheck = nullptr;
-    QCheckBox *dnsProxyCheck = nullptr;
+    // mod31: no Route-DNS checkbox (Split never captures DNS);
+    // the stored appmode_dns_proxy value is left untouched.
     QCheckBox *bypassLanCheck = nullptr;
     QCheckBox *noMainRefreshCheck = nullptr; // mod22
     QLabel *noMainRefreshNote = nullptr;     // mod22: restart-needed note

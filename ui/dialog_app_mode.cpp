@@ -95,24 +95,40 @@ void ShowSplitConnectionHelp(QWidget *parent) {
             "through your config, TCP direct on your own internet.</li>"
             "<li><b>Neither ticked — direct/excluded</b>: the entry "
             "stays in the list but nothing of it is captured.</li>"
-            "<li>DNS is the one exception: Windows resolves names "
-            "centrally, so DNS cannot follow per-app checkboxes. "
-            "With <b>Route DNS through tunnel</b> on (default), all "
-            "DNS uses the Split config whatever the checkboxes say "
-            "(voice/game UDP still follows its checkbox). With it "
-            "off, all DNS is direct for every entry — including "
-            "UDP-only apps' DNS.</li>"
+            "<li>DNS is never captured — not for selected apps, "
+            "not for any app. Windows resolves names centrally, "
+            "so per-app DNS does not exist; instead Split leaves "
+            "your adapter DNS (your own resolver / AdGuard "
+            "dashboard) completely untouched for the whole PC, "
+            "and selected apps are re-resolved by hostname "
+            "through the tunnel (see below).</li>"
             "</ul>"
             "<p><b>What happens</b></p>"
             "<ul>"
             "<li>Only the selected apps go through the chosen "
             "config, per their TCP/UDP checkboxes (see above), "
             "including programs they start if "
-            "<b>child processes</b> is ticked. With <b>Route DNS through "
-            "tunnel</b> on (default), DNS lookups also go through the "
-            "tunnel so they do not leak; Windows resolves names centrally, "
-            "so that one switch covers every app's DNS, not only the "
-            "selected ones.</li>"
+            "<b>child processes</b> is ticked.</li>"
+            "<li><b>DNS:</b> Split never captures DNS of any app, "
+            "so non-selected apps keep using your adapter DNS "
+            "exactly as before (they still appear in your AdGuard "
+            "dashboard as themselves). A selected app still gets "
+            "its answer from Windows/your adapter — even a "
+            "filtered or poisoned one pointing at a private "
+            "address — but its connection is captured, the "
+            "hostname is read from the connection itself (TLS "
+            "SNI / HTTP Host / QUIC), and the Split config "
+            "re-resolves that hostname through the tunnel and "
+            "connects by name. So a bad DNS answer does not "
+            "break selected apps, and no other app's DNS is "
+            "touched. Limits: if your adapter DNS returns "
+            "NXDOMAIN or no answer at all, the app never "
+            "connects and there is nothing to rescue; a "
+            "connection with no hostname (IP literal, no SNI) "
+            "keeps its IP as-is; a selected app's own DNS "
+            "queries, if it makes any, are answered through the "
+            "tunnel, so local-only names may not resolve inside "
+            "selected apps.</li>"
             "<li>Everything else is unchanged: other apps keep following the "
             "main connection / System Proxy / VPN mode, exactly as before. "
             "No virtual adapter is created and no routes are changed. "
@@ -120,9 +136,17 @@ void ShowSplitConnectionHelp(QWidget *parent) {
             "Discord) are handed from the main connection to the Split "
             "config automatically — System Proxy and Split can stay on "
             "together.</li>"
-            "<li>Loopback stays direct. LAN destinations stay direct too "
+            "<li>Loopback and link-local destinations always stay "
+            "direct. Private/LAN destinations stay direct too "
             "while <b>Keep LAN destinations direct</b> is ticked "
-            "(default).</li>"
+            "(default) — unless a hostname was read from the "
+            "connection, in which case it is re-resolved through "
+            "the tunnel even if the DNS answer was a private "
+            "address (that is the poisoned-answer rescue; reach "
+            "a LAN device by its IP address if it must stay "
+            "direct). Untick it and private destinations of "
+            "selected apps go through the config too (loopback "
+            "still stays direct).</li>"
             "<li>Connections an app already opened are not moved; only new "
             "connections are routed. Restart the app if it keeps using old "
             "connections.</li>"
@@ -273,22 +297,38 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
         tr("Programs launched by a selected app (helpers, updaters, game "
            "launchers' children) use the same config, even from other folders."));
     vbox->addWidget(includeChildrenCheck);
-    dnsProxyCheck = new QCheckBox(
-        tr("Route DNS through tunnel (all apps' DNS, prevents leaks)"), this);
-    dnsProxyCheck->setChecked(NekoRay::dataStore->appmode_dns_proxy);
-    dnsProxyCheck->setToolTip(
+    // mod31: the old "Route DNS through tunnel" checkbox is
+    // gone -- it captured the whole PC's DNS. The stored
+    // appmode_dns_proxy value is neither read nor written, so
+    // old settings files load unchanged. Honest note instead:
+    auto *dnsNote = new QLabel(
+        tr("DNS: Split never captures DNS. Other apps keep your adapter "
+           "DNS untouched; selected apps are re-resolved by hostname "
+           "through the tunnel, so a filtered/poisoned DNS answer does "
+           "not break them."),
+        this);
+    dnsNote->setWordWrap(true);
+    dnsNote->setToolTip(
         tr("Windows resolves names centrally, so DNS cannot be split per "
-           "app: while Split connection runs, every app's DNS lookups use "
-           "the selected config, whatever the TCP/UDP checkboxes say "
-           "(voice/game UDP still follows its checkbox). Turn off only if "
-           "that breaks local name resolution; then all DNS is direct, "
-           "including UDP-only apps' DNS."));
-    vbox->addWidget(dnsProxyCheck);
+           "app. Split therefore captures no app's DNS at all: your "
+           "adapter resolver (e.g. AdGuard) keeps serving the whole PC. "
+           "A selected app's connection is captured and its hostname "
+           "(TLS SNI / HTTP Host / QUIC) is re-resolved through the "
+           "Split config, even if the adapter answer was a private "
+           "filter address. If the adapter returns NXDOMAIN/no answer, "
+           "or the connection has no hostname (IP literal), there is "
+           "nothing to rescue."));
+    vbox->addWidget(dnsNote);
     bypassLanCheck = new QCheckBox(
         tr("Keep LAN destinations direct"), this);
     bypassLanCheck->setChecked(NekoRay::dataStore->appmode_bypass_lan);
     bypassLanCheck->setToolTip(
-        tr("Local network destinations stay direct even for selected apps."));
+        tr("Private/LAN destinations of selected apps stay direct, "
+           "unless a hostname was read from the connection (then it is "
+           "re-resolved through the tunnel — the poisoned-DNS rescue; "
+           "use the LAN device's IP address to keep it direct). "
+           "Unticked: private destinations go through the config too. "
+           "Loopback always stays direct."));
     vbox->addWidget(bypassLanCheck);
     // mod22: no-refresh option. Persisted immediately; the
     // effective value is captured at program startup, so a change
@@ -430,7 +470,7 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
         refreshStatus();
     });
     connect(closeBtn, &QPushButton::clicked, this, &QDialog::accept);
-    for (auto *check: {includeChildrenCheck, dnsProxyCheck, bypassLanCheck}) {
+    for (auto *check: {includeChildrenCheck, bypassLanCheck}) {
         connect(check, &QCheckBox::toggled, this, [this](bool) {
             saveSettings();
             refreshStatus();
@@ -666,8 +706,8 @@ void DialogAppMode::saveSettings() {
     NekoRay::dataStore->appmode_apps = NekoRay::SerializeAppRoutingEntries(entries);
     if (includeChildrenCheck != nullptr)
         NekoRay::dataStore->appmode_include_children = includeChildrenCheck->isChecked();
-    if (dnsProxyCheck != nullptr)
-        NekoRay::dataStore->appmode_dns_proxy = dnsProxyCheck->isChecked();
+    // mod31: appmode_dns_proxy is legacy and intentionally not
+    // written here, so the stored value survives untouched.
     if (bypassLanCheck != nullptr)
         NekoRay::dataStore->appmode_bypass_lan = bypassLanCheck->isChecked();
     if (noMainRefreshCheck != nullptr)
@@ -713,11 +753,10 @@ void DialogAppMode::refreshStatus() {
             // not spam the log every second; startAppMode() while
             // Running no-ops when nothing actually changed and
             // otherwise calls restartAppModeForConfigChange().
-            const QString key = QStringLiteral("%1|%2|%3%4%5")
+            const QString key = QStringLiteral("%1|%2|%3%4")
                                     .arg(NekoRay::dataStore->appmode_profile_id)
                                     .arg(NekoRay::dataStore->appmode_apps)
                                     .arg(NekoRay::dataStore->appmode_include_children ? 1 : 0)
-                                    .arg(NekoRay::dataStore->appmode_dns_proxy ? 1 : 0)
                                     .arg(NekoRay::dataStore->appmode_bypass_lan ? 1 : 0);
             if (key != lastAutoApplyKey) {
                 lastAutoApplyKey = key;
