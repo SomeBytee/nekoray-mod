@@ -1142,6 +1142,14 @@ namespace {
         newParams.relayBase = params.relayBase;
         newParams.captureApps = params.captureApps;
         bool captureGrows = params.options.includeChildren != newParams.options.includeChildren;
+        {   // mod51: catch-all on/off changes engine capture set
+            auto catchAllOn = [](const StartParams &p) {
+                for (const auto &e : p.apps)
+                    if (NekoRay::IsSplitCatchAllScope(e.text)) return e.enabled;
+                return false;
+            };
+            if (catchAllOn(params) != catchAllOn(newParams)) captureGrows = true;
+        }
         for (const auto &e : newParams.apps) {
             bool known = false;
             for (const auto &o : params.captureApps)
@@ -1563,8 +1571,12 @@ void MainWindow::startPermanentSplitPrivate() {
     const QList<int> avoid{NekoRay::dataStore->core_port,
                            NekoRay::dataStore->inbound_socks_port,
                            NekoRay::dataStore->inbound_http_port};
-    const auto startupApps =
+    auto startupApps =
         NekoRay::ParseAppRoutingEntries(NekoRay::dataStore->appmode_apps);
+    startupApps << NekoRay::AppRoutingEntry{ // mod51 catch-all slot
+        NekoRay::SplitCatchAllScope(),
+        NekoRay::dataStore->appmode_catchall_enabled,
+        NekoRay::ParseSplitDomainMode(NekoRay::dataStore->appmode_catchall_mode)};
     const int span = NekoRay::splitstats::SplitPortSpan(startupApps);
     QString allocDetail;
     const int socksPort = AllocSplitBasePort(span, avoid, &allocDetail); // relay base
@@ -1683,6 +1695,18 @@ void MainWindow::openAppModeDialog() {
 }
 
 namespace {
+    // mod51: synthetic bottom catch-all entry, always last.
+    QList<NekoRay::AppRoutingEntry> SplitAppsWithCatchAll(
+            QList<NekoRay::AppRoutingEntry> apps) {
+        for (int i = apps.size() - 1; i >= 0; i--)
+            if (NekoRay::IsSplitCatchAllScope(apps[i].text)) apps.removeAt(i);
+        apps << NekoRay::AppRoutingEntry{
+            NekoRay::SplitCatchAllScope(),
+            NekoRay::dataStore->appmode_catchall_enabled,
+            NekoRay::ParseSplitDomainMode(
+                NekoRay::dataStore->appmode_catchall_mode)};
+        return apps;
+    }
     // Shared Split start/reload validation + params from the
     // saved panel settings. UI thread only.
     bool BuildSplitStartParams(StartParams *params, QString *errorOut, bool allowNoEnabled = false) {
@@ -1698,7 +1722,7 @@ namespace {
                 *errorOut = QObject::tr("selected config is in an archived group.");
             return false;
         }
-        auto apps = NekoRay::ParseAppRoutingEntries(NekoRay::dataStore->appmode_apps);
+        auto apps = SplitAppsWithCatchAll(NekoRay::ParseAppRoutingEntries(NekoRay::dataStore->appmode_apps));
         if (!allowNoEnabled && NekoRay::appmode::EnabledAppCount(apps) == 0) {
             if (errorOut != nullptr)
                 *errorOut = QObject::tr("no enabled apps; add at least one app or folder first.");
@@ -1715,10 +1739,10 @@ namespace {
         // mod44/49: effective rules (legacy group cap folded
         // into rules by migration, global scope normalized);
         // stored rules keep "@group:" scopes.
-        params->options.domainRules = NekoRay::EffectiveSplitDomainRules(
+        params->options.domainRules = NekoRay::EffectiveSplitDomainRulesForApps(
             NekoRay::dataStore->appmode_domain_rules,
             NekoRay::dataStore->appmode_domain_groups,
-            NekoRay::dataStore->appmode_row_meta);
+            NekoRay::dataStore->appmode_row_meta, apps);
         params->appDir = QApplication::applicationDirPath();
         params->coreToken = NekoRay::dataStore->core_token;
         params->isNekoBox = IS_NEKO_BOX;
@@ -1933,6 +1957,8 @@ void MainWindow::snapshotAppliedSplitSettings() {
     appModeAppliedProfileSetting = ds->appmode_profile_id;
     appModeAppliedChildren = ds->appmode_include_children;
     appModeAppliedBypassLan = ds->appmode_bypass_lan;
+    appModeAppliedCatchAllEnabled = ds->appmode_catchall_enabled;
+    appModeAppliedCatchAllMode = ds->appmode_catchall_mode;
 }
 void MainWindow::restoreAppliedSplitSettings() {
     auto *ds = NekoRay::dataStore;
@@ -1943,6 +1969,8 @@ void MainWindow::restoreAppliedSplitSettings() {
     ds->appmode_profile_id = appModeAppliedProfileSetting;
     ds->appmode_include_children = appModeAppliedChildren;
     ds->appmode_bypass_lan = appModeAppliedBypassLan;
+    ds->appmode_catchall_enabled = appModeAppliedCatchAllEnabled;
+    ds->appmode_catchall_mode = appModeAppliedCatchAllMode;
     ds->Save();
 }
 bool MainWindow::restartAppModeForConfigChange(QString *errorOut) {

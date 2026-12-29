@@ -1577,3 +1577,20 @@ Row meta in `appmode_row_meta` (`main/SplitRowMeta.hpp`):
 domains on/off, visual order, custom name, icon path.
 Guidance text from `ExplainSplitRow`. Harness
 `test/mod50_harness.cpp`.
+
+## §57 mod51
+
+Fixed-width stats/Domains columns (240/112 px) in the Split
+panel. Domain manager Copy selected/all + Ctrl+C (patterns,
+one per line). Priority by list order:
+`EffectiveSplitDomainRulesForApps` expands a global group's
+rules only to apps below it (or Direct apps anywhere);
+Dom-off app blocks global too; per-app beats expanded global
+(builders emit per-app first, `fromGlobalGroup` second).
+Catch-all `@catchall` synthetic entry always last; stored
+`appmode_catchall_enabled/mode`; ProxiFyre `appNames: [""]`
+rule emitted last only when enabled (off = never captured);
+toggle = engine restart via captureGrows. Order/catch-all
+are pending Apply changes. Harness `test/mod51_harness.cpp`
+24/24. Not Windows-tested yet; catch-all relies on
+ProxiFyre's documented empty-appNames catch-all.

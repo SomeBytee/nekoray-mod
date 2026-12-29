@@ -1,4 +1,22 @@
-# Nekoray 2.28-mod50 — Windows x64 (portable) PRE-RELEASE
+# Nekoray 2.28-mod51 — Windows x64 (portable) PRE-RELEASE
+
+> **mod51 PRE-RELEASE:** Split fixes + priority. **Fixed-width
+> speed column** — rows no longer push left/right as speeds
+> change. **Copy selected / Copy all** in the domain/IP manager
+> (Ctrl+C too; one pattern per line, paste into another rule's
+> Domains… box and press Enter — patterns only, set the mode
+> there). **List order is priority now:** a global domain group
+> only affects app rows BELOW it; an app above keeps full
+> control of itself (its own domains / Dom off / row mode),
+> unless that app is Direct — then a group below can still
+> route its matched domains. Per-app domains still beat
+> global. Dragging rows is a pending change (Apply). New
+> bottom row **🌍 Everything else (catch-all, lowest
+> priority)**: always last, cannot move up or be removed.
+> Off (default) = unlisted programs untouched, exactly as
+> before. On: unlisted programs follow its TCP/UDP/Direct +
+> Domains… rules through the Split config. Latest mod44,
+> ⭐ perfect mod42.
 
 > **mod50 PRE-RELEASE:** Split rows: **Dom** on/off per row
 > (domain rules saved but ignored when off, live via Apply),

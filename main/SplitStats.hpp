@@ -615,11 +615,12 @@ namespace NekoRay::splitstats {
                 rules += rule;
             }
         };
-        // Per-app first.
+        // Per-app first, then mod51 expanded global-group rules.
+        for (int pass = 0; pass < 2; pass++)
         for (int i = 0; i < slotCount; i++) {
             if (SplitIsFillerEntry(apps[i])) continue;
             for (const auto &r : domainRules)
-                if (r.enabled && !r.scope.isEmpty() && SplitDomainRuleAppliesTo(r, apps[i]))
+                if (r.enabled && !r.scope.isEmpty() && r.fromGlobalGroup == (pass == 1) && SplitDomainRuleAppliesTo(r, apps[i]))
                     add(r, SplitEntryInboundTag(i),
                         r.mode == SplitAppMode::Direct ? QStringLiteral("bypass")
                         : entryOutbounds ? SplitEntryTag(i) : SplitProxyTag());
@@ -671,10 +672,11 @@ namespace NekoRay::splitstats {
                 rules += rule;
             }
         };
+        for (int pass = 0; pass < 2; pass++)
         for (int i = 0; i < slotCount; i++) {
             if (SplitIsFillerEntry(apps[i])) continue;
             for (const auto &r : domainRules)
-                if (r.enabled && !r.scope.isEmpty() && SplitDomainRuleAppliesTo(r, apps[i]))
+                if (r.enabled && !r.scope.isEmpty() && r.fromGlobalGroup == (pass == 1) && SplitDomainRuleAppliesTo(r, apps[i]))
                     add(r, QJsonArray{SplitEntryInboundTag(i)},
                         r.mode == SplitAppMode::Direct ? QStringLiteral("bypass")
                         : entryOutbounds ? SplitEntryTag(i) : SplitProxyTag());

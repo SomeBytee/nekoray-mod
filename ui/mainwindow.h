@@ -246,6 +246,8 @@ private:
     QString appModeAppliedApps, appModeAppliedRules, appModeAppliedGroups, appModeAppliedRowMeta;
     int appModeAppliedProfileSetting = -1919;
     bool appModeAppliedChildren = true, appModeAppliedBypassLan = true;
+    bool appModeAppliedCatchAllEnabled = false; // mod51
+    QString appModeAppliedCatchAllMode = "full";
     void snapshotAppliedSplitSettings();
     void restoreAppliedSplitSettings();
     // mod22 stats snapshot store: worker publishes (mutex),

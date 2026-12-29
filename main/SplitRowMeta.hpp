@@ -87,8 +87,10 @@ namespace NekoRay {
             lines << QStringLiteral("This row is disabled: it does nothing until you enable it and Apply.");
             return lines.join("\n");
         }
-        if (isGroup)
-            lines << QStringLiteral("Global domain group: its domain/IP rules apply to every captured Split app. Per-app rules beat these.");
+        if (IsSplitCatchAllScope(scope))
+            lines << QStringLiteral("Everything else (catch-all, always bottom / lowest priority): controls every program not listed above. Off = unlisted programs untouched. Row setting: %1. Global groups above it can still control matched domains; its own domain rules beat global.").arg(SplitModeExplain(mode));
+        else if (isGroup)
+            lines << QStringLiteral("Global domain group: its domain/IP rules only affect app rows BELOW it in the list (list order = priority). An app above keeps full control of itself, unless that app is Direct — then this group can route its matched domains. Per-app rules beat these.");
         else
             lines << QStringLiteral("App/folder rule: %1.").arg(SplitModeExplain(mode));
         int total = 0, on = 0; QStringList examples;
@@ -109,7 +111,7 @@ namespace NekoRay {
             lines << QStringLiteral("Domain/IP rules ON: %1 of %2 enabled%3. They beat %4. Routed domains re-resolve through the Split config; Direct domains stay on your system/adapter DNS.")
                          .arg(on).arg(total)
                          .arg(examples.isEmpty() ? QString() : QStringLiteral(": ") + examples.join(QStringLiteral(", ")))
-                         .arg(isGroup ? QStringLiteral("the app row") : QStringLiteral("global group rules and the app row"));
+                         .arg(isGroup ? QStringLiteral("app rows below this group") : QStringLiteral("global group rules and the app row"));
         if (!isGroup && mode == SplitAppMode::Direct && meta.domainsOn && on > 0)
             lines << QStringLiteral("Because the app is Direct but routed domain rules exist, only those domains go through the Split config; everything else stays direct with system DNS.");
         return lines.join("\n");

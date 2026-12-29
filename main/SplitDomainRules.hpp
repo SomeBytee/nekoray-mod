@@ -29,6 +29,8 @@
 // back to empty (global) scope, so the mod43 builders and
 // capture logic keep their exact priority/DNS behavior.
 #include <QList>
+#include <QMap>
+#include <algorithm>
 #include <QRegularExpression>
 #include <QString>
 #include <QStringList>
@@ -42,6 +44,7 @@ namespace NekoRay {
         QString pattern; // normalized domain / IP / CIDR
         bool enabled = true;
         SplitAppMode mode = SplitAppMode::Full;
+        bool fromGlobalGroup = false; // mod51 expanded global rule
         bool isIp() const {
             return pattern.contains(':') ||
                    QRegularExpression(QStringLiteral("^\\d{1,3}(\\.\\d{1,3}){3}(/\\d{1,2})?$"))
@@ -91,7 +94,15 @@ namespace NekoRay {
                                                : SplitAppMode::Full;
     }
 
-    // mod44 group scope helpers.
+    // mod51: bottom catch-all row ("Everything else"). Its
+// synthetic entry text / domain-rule scope; always lowest
+// priority, below every app/group row.
+inline QString SplitCatchAllScope() { return QStringLiteral("@catchall"); }
+inline bool IsSplitCatchAllScope(const QString &scope) {
+    return scope.compare(SplitCatchAllScope(), Qt::CaseInsensitive) == 0;
+}
+
+// mod44 group scope helpers.
     inline QString SplitDomainGroupScope(const QString &name) {
         return QStringLiteral("@group:") + name.trimmed();
     }
@@ -277,6 +288,89 @@ namespace NekoRay {
             if (group == nullptr || !group->enabled) continue; // dropped
             r.scope.clear(); // global, as mod43 builders expect
             effective << r; // r.mode is the domain's own (mod49)
+        }
+        return effective;
+    }
+
+    // mod51: priority by list order. A global domain group
+    // only affects app rows BELOW it; an app above the group
+    // keeps full control of itself (its own per-app rules /
+    // Dom off / row mode). Exception: a Direct app row can
+    // still be controlled by a group below it (matched
+    // domains route through the Split config). Per-app rules
+    // always beat global for that app (builders emit them
+    // first). The catch-all entry (apps last, if present) is
+    // below every group. Group rules are expanded to the
+    // scope of each app they may affect, so builders/capture
+    // need no global-scope special case. Dom off on an app
+    // also blocks global rules for that app.
+    inline QList<SplitDomainRule> EffectiveSplitDomainRulesForApps(
+            const QString &rulesStored, const QString &groupsStored,
+            const QString &rowMetaStored,
+            const QList<AppRoutingEntry> &apps) {
+        struct Meta { bool domainsOn = true; int order = -1; };
+        QMap<QString, Meta> meta;
+        for (const auto &line : rowMetaStored.split(QRegularExpression(QStringLiteral("[\\r\\n]")))) {
+            auto parts = line.split('\t');
+            if (parts.size() < 2 || parts[0].trimmed().isEmpty()) continue;
+            Meta m;
+            m.domainsOn = parts[1].trimmed() != QStringLiteral("0");
+            m.order = parts.size() >= 3 ? parts[2].trimmed().toInt() : -1;
+            const QString scope = parts[0].trimmed();
+            meta[IsSplitDomainGroupScope(scope) || IsSplitCatchAllScope(scope)
+                     ? scope.toLower() : AppRoutingEntryKey(scope)] = m;
+        }
+        auto metaFor = [&](const QString &scope) {
+            const QString key = IsSplitDomainGroupScope(scope) || IsSplitCatchAllScope(scope)
+                                    ? scope.toLower() : AppRoutingEntryKey(scope);
+            return meta.value(key, Meta());
+        };
+        auto rules = ParseSplitDomainRules(rulesStored);
+        auto groups = ParseSplitDomainGroups(groupsStored);
+        MigrateSplitDomainRules(rules, groups);
+        // Rank rows exactly as the panel shows them: saved
+        // order first, then unordered apps, then groups.
+        struct RowRank { QString key; int order; int seq; };
+        QList<RowRank> rows; int seq = 0;
+        for (const auto &e : apps) {
+            if (IsSplitCatchAllScope(e.text)) continue;
+            rows << RowRank{AppRoutingEntryKey(e.text), metaFor(e.text).order, seq++};
+        }
+        for (const auto &g : groups)
+            rows << RowRank{SplitDomainGroupScope(g.name).toLower(),
+                            metaFor(SplitDomainGroupScope(g.name)).order, seq++};
+        std::stable_sort(rows.begin(), rows.end(), [](const RowRank &a, const RowRank &b) {
+            if ((a.order >= 0) != (b.order >= 0)) return a.order >= 0;
+            if (a.order != b.order) return a.order < b.order;
+            return a.seq < b.seq;
+        });
+        QMap<QString, int> rank;
+        for (int i = 0; i < rows.size(); i++) rank[rows[i].key] = i;
+        QList<SplitDomainRule> effective;
+        for (auto r : rules) {
+            if (!IsSplitDomainGroupScope(r.scope)) {
+                if (metaFor(r.scope).domainsOn) effective << r; // per-app / catch-all
+                continue;
+            }
+            const QString name = SplitDomainGroupNameFromScope(r.scope);
+            const SplitDomainGroup *group = nullptr;
+            for (const auto &g : groups)
+                if (g.name.compare(name, Qt::CaseInsensitive) == 0) group = &g;
+            if (group == nullptr || !group->enabled) continue;
+            if (!metaFor(r.scope).domainsOn) continue;
+            const int groupRank = rank.value(r.scope.toLower(), 0);
+            for (const auto &e : apps) {
+                if (!metaFor(e.text).domainsOn) continue;
+                const bool catchAll = IsSplitCatchAllScope(e.text);
+                const int appRank = catchAll ? 1000000
+                                             : rank.value(AppRoutingEntryKey(e.text), 1000000);
+                if (groupRank < appRank || e.mode == SplitAppMode::Direct) {
+                    auto expanded = r;
+                    expanded.scope = e.text;
+                    expanded.fromGlobalGroup = true;
+                    effective << expanded;
+                }
+            }
         }
         return effective;
     }

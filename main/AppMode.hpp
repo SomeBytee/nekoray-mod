@@ -787,6 +787,7 @@ namespace NekoRay::appmode {
     // subfolders.
     inline QString ProxiFyreAppNameForEntry(const AppRoutingEntry &e) {
         if (!e.enabled) return QString();
+        if (IsSplitCatchAllScope(e.text)) return QString(); // mod51 handled last
         auto text = e.text.trimmed();
         if (text.length() > 2 && text.startsWith('"') && text.endsWith('"')) {
             text = text.mid(1, text.length() - 2).trimmed();
@@ -931,6 +932,21 @@ namespace NekoRay::appmode {
                 QStringLiteral("nekoray-split-%1").arg(i), QJsonArray{name},
                 QJsonArray{QStringLiteral("TCP"), QStringLiteral("UDP")},
                 splitstats::SplitEntryPort(socksPort, i));
+        }
+        // mod51 catch-all ("Everything else"): explicit empty
+        // appNames is ProxiFyre's catch-all, MUST be last (first
+        // match wins, so listed apps keep their own slot). Only
+        // emitted when enabled in the ORIGINAL snapshot -- off
+        // means unlisted apps are never captured, exactly as
+        // before mod51. Excludes (Nekoray/cores) still win.
+        for (int i = 0; i < apps.size(); i++) {
+            if (IsSplitCatchAllScope(apps[i].text) && apps[i].enabled) {
+                proxies += makeRule(
+                    QStringLiteral("nekoray-split-catchall"),
+                    QJsonArray{QString()},
+                    QJsonArray{QStringLiteral("TCP"), QStringLiteral("UDP")},
+                    splitstats::SplitEntryPort(socksPort, i));
+            }
         }
         // Excludes are ONLY Nekoray/cores/ProxiFyre itself
         // (loop prevention; they win over every rule, incl. a

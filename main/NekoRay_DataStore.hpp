@@ -176,6 +176,8 @@ namespace NekoRay {
         QString appmode_domain_rules = ""; // mod43
         QString appmode_domain_groups = ""; // mod44: named global domain groups
         QString appmode_row_meta = ""; // mod50: domains on/off, order, custom name
+        bool appmode_catchall_enabled = false; // mod51 Everything else (off = pre-mod51)
+        QString appmode_catchall_mode = "full"; // mod51 full|tcp|udp|direct
         // mod16 ProxiFyre options (all default on).
         bool appmode_include_children = true;
         bool appmode_dns_proxy = true;
