@@ -9,6 +9,8 @@
 #include "main/SplitExclusion.hpp"
 #include "main/SplitStats.hpp"
 #include "main/SplitRelay.hpp"
+#include "main/AppLog.hpp"
+#include "main/SplitAdapterDns.hpp"
 #include "sys/ExternalProcess.hpp"
 
 #ifndef NKR_NO_GRPC
@@ -295,6 +297,10 @@ namespace {
         std::mutex reloadMutex;
         bool reloadPending = false;
         StartParams reloadParams;
+        // mod55 adapter DNS + local listener + conn log dedupe
+        std::shared_ptr<NekoRay::splitdns::LocalDnsListener> dnsListener;
+        bool adapterDnsApplied = false;
+        QSet<QString> loggedConnKeys;
     };
     using SessionPtr = std::shared_ptr<AppModeSession>;
 
@@ -379,6 +385,13 @@ namespace {
     bool Cancelled(const SessionPtr &cycle) {
         return cycle != nullptr && cycle->cancel.load();
     }
+    // mod55 fast Apply: per-stage timing in the log system
+    // so a slow Applying... names its stage (pin / daemon /
+    // generation / engine restart / adapter DNS).
+    void ApplyTiming(const QString &stage, qint64 ms) {
+        NekoRay::applog::Event(QStringLiteral("[apply-timing] %1: %2 ms")
+                                   .arg(stage, QString::number(ms)));
+    }
 
     // Poll a localhost port until it accepts, the timeout passes,
     // or the cycle is cancelled (cycle==nullptr: rollback/idle
@@ -396,7 +409,7 @@ namespace {
                 return true;
             }
             DrainLogs(s, ui, 0);
-            QThread::msleep(80);
+            QThread::msleep(20); // mod55 fast Apply poll
         }
         return false;
     }
@@ -678,6 +691,7 @@ namespace {
 #ifndef NKR_NO_GRPC
         libcore::LoadConfigReq req;
         req.set_core_config(QJsonObject2QString(coreConfig, true).toStdString());
+        req.set_enable_nekoray_connections(true); // mod55 connection log
         for (const auto &tag: statsTags) req.add_stats_outbounds(tag.toStdString());
         bool rpcOK = false;
         auto loadErr = s->client->Start(&rpcOK, req);
@@ -826,7 +840,8 @@ namespace {
         proc.setProcessChannelMode(QProcess::MergedChannels);
         proc.start(QStringLiteral("ipconfig.exe"),
                    QStringList{QStringLiteral("/flushdns")});
-        if (proc.waitForFinished(5000) &&
+        QElapsedTimer flushTimer; flushTimer.start();
+        if (proc.waitForFinished(2000) &&
             proc.exitStatus() == QProcess::NormalExit &&
             proc.exitCode() == 0) {
             ui.log(QObject::tr("[Split] Windows DNS cache flushed "
@@ -835,8 +850,12 @@ namespace {
                                "Split runs. Restart the browser if it "
                                "still shows stale icons from its own "
                                "cache."));
+            ApplyTiming(QStringLiteral("dns-cache-flush"),
+                        flushTimer.elapsed());
         } else {
             proc.kill();
+            ApplyTiming(QStringLiteral("dns-cache-flush (failed)"),
+                        flushTimer.elapsed());
             ui.log(QObject::tr("[Split] WARNING: Windows DNS cache "
                                "flush failed; cached adapter answers "
                                "may persist until they expire. Run "
@@ -852,7 +871,7 @@ namespace {
     // waiting for its readiness log line. Bounded, cancel-aware.
     StepResult LaunchEngine(const InstancePtr &s, const SessionPtr &cycle,
                             const StartParams &params, const UiCallbacks &ui,
-                            QString *errorOut) {
+                            QString *errorOut, bool flushDnsCache = true) {
         auto fail = [&](const QString &msg) {
             if (errorOut != nullptr) *errorOut = msg;
             return StepResult::Failed;
@@ -950,7 +969,7 @@ namespace {
                 return fail(QObject::tr("private core instance exited during startup."));
             }
             DrainLogs(s, ui, 0);
-            QThread::msleep(100);
+            QThread::msleep(25); // mod55 fast Apply poll
         }
         if (!ready) {
             if (Cancelled(cycle)) return StepResult::Cancelled;
@@ -965,8 +984,11 @@ namespace {
         // mod54: engine (and DNS Proxy) is live -- now flush
         // the Windows DNS cache so stale poisoned adapter
         // answers are dropped and re-queried through the
-        // tunnel, not before capture existed.
-        FlushWindowsDnsCache(ui);
+        // tunnel, not before capture existed. mod55: skipped
+        // on live-Apply engine restarts while adapter DNS
+        // already points at the local listener (answers did
+        // not change; the switch itself flushed).
+        if (flushDnsCache) FlushWindowsDnsCache(ui);
         return StepResult::Ok;
     }
 
@@ -982,32 +1004,100 @@ namespace {
     // worker thread, before capture of this generation.
     // Returns "" when every endpoint fails.
     QString ResolveBootstrapHostViaDoh(const QString &host) {
+        // mod55 fast Apply: race all endpoints in parallel,
+        // first valid answer wins, 2.5 s total bound (was
+        // serial 3 x 4 s = up to 12 s per host).
+        QElapsedTimer dohTimer;
+        dohTimer.start();
+        QNetworkAccessManager nam;
+        QEventLoop loop;
+        QString winner;
+        int pending = 0;
         for (const auto &url :
              NekoRay::appmode::SplitBootstrapDohUrls(host)) {
-            QNetworkAccessManager nam;
             QNetworkRequest req{QUrl(url)};
             req.setRawHeader("Accept", "application/dns-json");
             req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                              QNetworkRequest::ManualRedirectPolicy);
             QNetworkReply *reply = nam.get(req);
-            QEventLoop loop;
-            QTimer timer;
-            timer.setSingleShot(true);
-            QObject::connect(reply, &QNetworkReply::finished, &loop,
-                             &QEventLoop::quit);
-            QObject::connect(&timer, &QTimer::timeout, &loop,
-                             &QEventLoop::quit);
-            timer.start(4000);
-            loop.exec();
-            QString ip;
-            if (reply->isFinished() &&
-                reply->error() == QNetworkReply::NoError)
-                ip = NekoRay::appmode::SplitParseDohJson(reply->readAll());
-            reply->abort();
-            reply->deleteLater();
-            if (!ip.isEmpty()) return ip;
+            pending++;
+            QObject::connect(
+                reply, &QNetworkReply::finished, &loop,
+                [&, reply] {
+                    if (winner.isEmpty() &&
+                        reply->error() == QNetworkReply::NoError)
+                        winner = NekoRay::appmode::SplitParseDohJson(
+                            reply->readAll());
+                    reply->deleteLater();
+                    if (!winner.isEmpty() || --pending <= 0) loop.quit();
+                });
         }
-        return QString();
+        QTimer timer;
+        timer.setSingleShot(true);
+        QObject::connect(&timer, &QTimer::timeout, &loop,
+                         &QEventLoop::quit);
+        timer.start(2500);
+        if (pending > 0) loop.exec();
+        ApplyTiming(QStringLiteral("bootstrap-doh-race"),
+                    dohTimer.elapsed());
+        return winner;
+    }
+
+    // mod55 fast Apply: pin cache (10 min TTL). Switching
+    // Split config back/forth reuses the pinned IP instead
+    // of re-resolving through possibly-slow adapter DNS.
+    struct PinCache {
+        std::mutex mutex;
+        QMap<QString, QPair<QString, qint64>> entries; // host -> ip,ms
+    };
+    PinCache &BootstrapPinCache() {
+        static PinCache cache;
+        return cache;
+    }
+    QString CachedBootstrapPin(const QString &host) {
+        auto &cache = BootstrapPinCache();
+        std::lock_guard<std::mutex> lock(cache.mutex);
+        const auto it = cache.entries.constFind(host.toLower());
+        if (it == cache.entries.constEnd()) return QString();
+        if (QDateTime::currentMSecsSinceEpoch() - it->second > 600000)
+            return QString();
+        return it->first;
+    }
+    void StoreBootstrapPin(const QString &host, const QString &ip) {
+        if (ip.isEmpty() ||
+            NekoRay::appmode::SplitPinIpLooksPoisoned(ip))
+            return;
+        auto &cache = BootstrapPinCache();
+        std::lock_guard<std::mutex> lock(cache.mutex);
+        cache.entries[host.toLower()] = {
+            ip, QDateTime::currentMSecsSinceEpoch()};
+    }
+    // Bounded system DNS: QHostInfo::fromName has no timeout
+    // and a dead adapter resolver can stall Apply for tens
+    // of seconds. Run it on a detached thread, wait 3 s.
+    QHostInfo ResolveSystemDnsBounded(const QString &host, int timeoutMs) {
+        struct Shared {
+            std::mutex mutex;
+            std::condition_variable cv;
+            bool done = false;
+            QHostInfo info;
+        };
+        auto shared = std::make_shared<Shared>();
+        std::thread([shared, host] {
+            QHostInfo info = QHostInfo::fromName(host);
+            {
+                std::lock_guard<std::mutex> lock(shared->mutex);
+                shared->info = info;
+                shared->done = true;
+            }
+            shared->cv.notify_all();
+        }).detach();
+        std::unique_lock<std::mutex> lock(shared->mutex);
+        if (!shared->cv.wait_for(
+                lock, std::chrono::milliseconds(timeoutMs),
+                [&] { return shared->done; }))
+            return QHostInfo(); // timed out: caller tries DoH
+        return shared->info;
     }
 
     // Build the private profile config (excludeSplit=false: this
@@ -1061,12 +1151,23 @@ namespace {
         QMap<QString, QString> pins;
         bool pinFailed = false;
         for (const auto &host : hosts) {
-            // System/adapter resolver, on the worker thread,
-            // before any capture of this session is live
-            // (live apply: old generation still routes, its
-            // pinned server resolves the new name via tunnel
-            // DNS if capture is already on).
-            const QHostInfo info = QHostInfo::fromName(host);
+            QElapsedTimer pinTimer;
+            pinTimer.start();
+            // mod55 fast Apply: cached pin (10 min) skips
+            // resolution entirely on config switch-back.
+            const QString cachedPin = CachedBootstrapPin(host);
+            if (!cachedPin.isEmpty()) {
+                pins[host] = cachedPin;
+                ApplyTiming(QStringLiteral("bootstrap-pin (cache)"),
+                            pinTimer.elapsed());
+                continue;
+            }
+            // System/adapter resolver, bounded 3 s (mod55:
+            // unbounded QHostInfo could stall Apply), before
+            // capture of this generation is live.
+            const QHostInfo info = ResolveSystemDnsBounded(host, 3000);
+            ApplyTiming(QStringLiteral("bootstrap-pin (system dns)"),
+                        pinTimer.elapsed());
             QString ip;
             for (const auto &addr : info.addresses()) {
                 if (addr.protocol() == QAbstractSocket::IPv4Protocol) {
@@ -1126,6 +1227,7 @@ namespace {
                                 .arg(host, info.errorString()));
             } else {
                 pins[host] = ip;
+                StoreBootstrapPin(host, ip);
                 if (ui != nullptr && ui->log &&
                     NekoRay::appmode::SplitPinIpLooksPoisoned(ip))
                     ui->log(QObject::tr("[Split] WARNING: server host %1 "
@@ -1293,6 +1395,8 @@ namespace {
         gp.fixedSocksPort = gen->socksPort;
         gp.fixedDaemonPort = gen->daemonPort;
         QString err;
+        QElapsedTimer genTimer;
+        genTimer.start();
         if (!EnsureDaemon(gen, cycle, gp, ui, &err)) {
             if (errorOut) *errorOut = err;
             return Cancelled(cycle) ? StepResult::Cancelled : StepResult::Failed;
@@ -1310,6 +1414,8 @@ namespace {
             }
             return StepResult::Ok;
         }
+        ApplyTiming(QStringLiteral("generation daemon"), genTimer.elapsed());
+        genTimer.restart();
         QSharedPointer<NekoRay::BuildConfigResult> result;
         QJsonObject coreConfig;
         StartParams cp = params;
@@ -1319,7 +1425,13 @@ namespace {
             if (errorOut) *errorOut = err;
             return StepResult::Failed;
         }
-        return LoadProfileAndExts(gen, cycle, cp, ui, result, coreConfig, errorOut);
+        ApplyTiming(QStringLiteral("generation build+pin"), genTimer.elapsed());
+        genTimer.restart();
+        const auto loadStep =
+            LoadProfileAndExts(gen, cycle, cp, ui, result, coreConfig, errorOut);
+        ApplyTiming(QStringLiteral("generation load+exts+wait-port"),
+                    genTimer.elapsed());
+        return loadStep;
     }
 
     // mod22: one QueryStats round. Deltas since the previous
@@ -1346,6 +1458,46 @@ namespace {
                 if (!DaemonAlive(g)) break;
                 deltas[tag].first += g->client->QueryStats(tag.toStdString(), "uplink");
                 deltas[tag].second += g->client->QueryStats(tag.toStdString(), "downlink");
+            }
+        }
+        // mod55 connection log: new connections from every
+        // live generation's private core. Tag split-entry-
+        // <slot> maps to the Split row; domain rule matched
+        // against effective rules. Core list limits (no
+        // process field, dns-out/direct omitted by v2ray,
+        // 100-entry cap) are documented in AppLog.hpp.
+        if (cycle->loggedConnKeys.size() > 20000)
+            cycle->loggedConnKeys.clear();
+        for (const auto &g : gens) {
+            if (g->client == nullptr || !DaemonAlive(g)) continue;
+            const auto doc = QJsonDocument::fromJson(
+                QByteArray::fromStdString(g->client->ListConnections()));
+            for (const auto &value : doc.array()) {
+                const auto item = value.toObject();
+                const QString tag = item.value("Tag").toString();
+                const QString key =
+                    QString::number(g->daemonPort) + "|" +
+                    QString::number(item.value("ID").toVariant().toLongLong()) +
+                    "|" +
+                    QString::number(item.value("Start").toVariant().toLongLong()) +
+                    "|" + tag + "|" + item.value("Dest").toString();
+                if (cycle->loggedConnKeys.contains(key)) continue;
+                cycle->loggedConnKeys.insert(key);
+                QString appRule;
+                if (tag.startsWith("split-entry-")) {
+                    bool ok = false;
+                    const int slot = tag.mid(12).toInt(&ok);
+                    if (ok && slot >= 0 && slot < cycle->statsApps.size())
+                        appRule = cycle->statsApps[slot].text;
+                } else if (tag == "proxy") {
+                    appRule = "unattributed (main-core chained or base inbound)";
+                }
+                const QString matched = NekoRay::applog::MatchDomainRule(
+                    cycle->appliedParams.options.domainRules,
+                    item.value("Dest").toString());
+                NekoRay::applog::Connection(
+                    NekoRay::applog::FormatConnectionLine(
+                        "split-private-core", item, appRule, matched));
             }
         }
         cycle->stats.ApplyPoll(deltas, intervalSec);
@@ -1495,19 +1647,26 @@ namespace {
             bool g = false;
             if (!captureGrows && ChangedSlots(params, newParams, &g).isEmpty() && !g) {
                 params = newParams; cycle->appliedParams = newParams;
+                ApplyTiming(QStringLiteral("apply no-op"), 0);
                 return ReloadResult::Ok;
             }
         }
         QString err;
+        QElapsedTimer applyTimer;
+        applyTimer.start();
         if (captureGrows && !PrecheckEngine(newParams, &err)) return failKept(err);
-        // Validate profile config builds before touching anything.
-        {
-            QSharedPointer<NekoRay::BuildConfigResult> r; QJsonObject c;
-            StartParams cp = newParams; cp.apps = PaddedApps(newParams);
-            if (!BuildPrivateProfileConfig(cp, 25000, &r, &c, &err)) return failKept(err);
-        }
+        // mod55 fast Apply: no separate validate build. It
+        // repeated the whole bootstrap pin (system DNS + DoH)
+        // and StartGeneration then did it again -- the main
+        // Applying... stall on config switch. A generation
+        // failure here still keeps the old generation/engine
+        // untouched (relay switches only after success).
         InstancePtr gen;
+        QElapsedTimer stageTimer;
+        stageTimer.start();
         auto step = StartGeneration(gen, cycle, newParams, ui, false, &err);
+        ApplyTiming(QStringLiteral("apply start-generation"),
+                    stageTimer.elapsed());
         if (step != StepResult::Ok) {
             if (gen) TeardownCoreOnly(gen, ui);
             return step == StepResult::Cancelled ? ReloadResult::Cancelled : failKept(err);
@@ -1530,8 +1689,13 @@ namespace {
             holder->appDir = s->appDir;
             MoveEngine(const_cast<InstancePtr&>(s), holder);
             holder->bootstrapPinFailed = gen->bootstrapPinFailed;
+            stageTimer.restart();
             StopEngine(holder, ui);
-            step = LaunchEngine(holder, cycle, ep, ui, &err);
+            ApplyTiming(QStringLiteral("apply engine-stop"),
+                        stageTimer.elapsed());
+            stageTimer.restart();
+            step = LaunchEngine(holder, cycle, ep, ui, &err,
+                                !cycle->adapterDnsApplied);
             if (step != StepResult::Ok) {
                 TeardownCoreOnly(gen, ui);
                 QString err2;
@@ -1541,6 +1705,8 @@ namespace {
                 MoveEngine(holder, const_cast<InstancePtr&>(s));
                 return failKept(err);
             }
+            ApplyTiming(QStringLiteral("apply engine-restart"),
+                        stageTimer.elapsed());
             MoveEngine(holder, gen);
             newParams.captureApps = newParams.apps;
         } else {
@@ -1569,7 +1735,110 @@ namespace {
         cycle->statsTimer.restart();
         if (ui.stats) ui.stats(ToUiSnapshot(cycle->stats.snapshot()));
         ui.log(QObject::tr("[Split] Rule changed live; existing connections keep the previous rule until they finish."));
+        ApplyTiming(QStringLiteral("apply TOTAL (worker)"),
+                    applyTimer.elapsed());
         return ReloadResult::Ok;
+    }
+
+    // mod55 stronger DNS: adapter DNS -> local listener.
+    // Order is the safety: pin already resolved in
+    // BuildPrivateProfileConfig (bootstrapPinFailed known),
+    // private core + engine running, listener bound,
+    // self-test through dns-out answered, only then the
+    // adapter snapshot/switch. Any failure leaves adapter
+    // DNS untouched (ProxiFyre DNS Proxy fallback) and
+    // logs loudly; Split itself keeps running.
+    bool DesiredAdapterDns(const StartParams &params, bool pinFailed) {
+        return !pinFailed &&
+               NekoRay::SplitDnsProxyNeeded(params.apps,
+                                            params.options.domainRules);
+    }
+    void EnsureAdapterDns(const InstancePtr &s, const SessionPtr &cycle,
+                          const StartParams &params, const UiCallbacks &ui) {
+        if (cycle->adapterDnsApplied) return;
+        if (!DesiredAdapterDns(params, s->bootstrapPinFailed)) {
+            if (s->bootstrapPinFailed &&
+                NekoRay::SplitDnsProxyNeeded(params.apps,
+                                             params.options.domainRules))
+                ui.log(QObject::tr("[Split] DNS adapter switch OFF this "
+                                   "session: server hostname could not be "
+                                   "pinned first, so switching adapter DNS "
+                                   "could bootstrap-loop. Adapter DNS "
+                                   "untouched."));
+            return;
+        }
+        QElapsedTimer adapterTimer;
+        adapterTimer.start();
+        const int socksPort = params.relayBase > 0 ? params.relayBase
+                                                   : s->socksPort;
+        auto listener =
+            std::make_shared<NekoRay::splitdns::LocalDnsListener>();
+        QString error;
+        bool v6Ok = false;
+        if (!listener->start(socksPort, &error, &v6Ok)) {
+            ui.log(QObject::tr("[Split] DNS WARNING: local DNS listener "
+                               "failed (%1); adapter DNS NOT switched, "
+                               "ProxiFyre DNS Proxy remains fallback.")
+                       .arg(error));
+            return;
+        }
+        ApplyTiming(QStringLiteral("adapter-dns listener-bind"),
+                    adapterTimer.elapsed());
+        QString detail;
+        QElapsedTimer selfTestTimer;
+        selfTestTimer.start();
+        const bool selfTestOk =
+            NekoRay::splitdns::SelfTest(socksPort, &detail);
+        ApplyTiming(QStringLiteral("adapter-dns self-test"),
+                    selfTestTimer.elapsed());
+        if (!selfTestOk) {
+            ui.log(QObject::tr("[Split] DNS WARNING: local DNS self-test "
+                               "failed (%1); adapter DNS NOT switched "
+                               "(no dead DNS), ProxiFyre DNS Proxy "
+                               "remains fallback.")
+                       .arg(detail));
+            listener->stop();
+            return;
+        }
+        ui.log(QObject::tr("[Split] DNS local listener ready on "
+                           "127.0.0.1:53%1, self-test OK (%2). "
+                           "Switching adapter DNS now (original "
+                           "snapshotted first, restored on Stop)...")
+                   .arg(v6Ok ? QStringLiteral(" + ::1:53") : QString(), detail));
+        cycle->dnsListener = listener;
+        if (!NekoRay::splitdns::ApplyAdapterDns(v6Ok, &error)) {
+            // ApplyAdapterDns already logged the fallback.
+            listener->stop();
+            cycle->dnsListener.reset();
+            return;
+        }
+        cycle->adapterDnsApplied = true;
+        ApplyTiming(QStringLiteral("adapter-dns ensure TOTAL"),
+                    adapterTimer.elapsed());
+        // No extra ipconfig flush: the elevated apply script
+        // already flushed after the switch (mod55 fast Apply).
+    }
+    void ReleaseAdapterDns(const SessionPtr &cycle, const UiCallbacks &ui,
+                           const QString &why) {
+        if (!cycle->adapterDnsApplied && !cycle->dnsListener) return;
+        ui.log(QObject::tr("[Split] DNS restoring adapter DNS (%1)...")
+                   .arg(why));
+        QElapsedTimer restoreTimer;
+        restoreTimer.start();
+        QString error;
+        const bool restored = NekoRay::splitdns::RestoreAdapterDns(&error);
+        ApplyTiming(QStringLiteral("adapter-dns restore"),
+                    restoreTimer.elapsed());
+        if (cycle->dnsListener) {
+            cycle->dnsListener->stop();
+            cycle->dnsListener.reset();
+        }
+        cycle->adapterDnsApplied = false;
+        if (!restored)
+            ui.log(QObject::tr("[Split] DNS WARNING: adapter DNS restore "
+                               "incomplete (%1); snapshot kept, retried "
+                               "on next program start.")
+                       .arg(error));
     }
 
     QString RunningStatusText(const StartParams &params) {
@@ -1594,6 +1863,10 @@ namespace {
         if (params.captureApps.isEmpty()) params.captureApps = params.apps;
         cycle->appliedParams = params;
         auto finish = [&](FinalKind kind, const QString &msg = QString(), int code = -1) {
+            // mod55: adapter DNS back to original BEFORE
+            // engine/core teardown, while the listener is
+            // still answering during the switch.
+            ReleaseAdapterDns(cycle, ui, QStringLiteral("Split stopping"));
             PollStats(s, cycle, ui);
             cycle->stats.Freeze();
             if (ui.stats) ui.stats(ToUiSnapshot(cycle->stats.snapshot()));
@@ -1668,6 +1941,9 @@ namespace {
         auto step = LaunchEngine(s, cycle, params, ui, &err);
         if (step == StepResult::Cancelled) { finish(FinalKind::CleanStop); return; }
         if (step == StepResult::Failed) { fail(err); return; }
+        // mod55: pin done (generation build), engine live;
+        // now listener + self-test + adapter DNS switch.
+        EnsureAdapterDns(s, cycle, params, ui);
         cycle->reachedRunning.store(true);
         cycle->statsTimer.restart();
         if (ui.stats) ui.stats(ToUiSnapshot(cycle->stats.snapshot()));
@@ -1733,6 +2009,13 @@ namespace {
                     auto reload = ReloadPrivateForConfigChange(
                         s, cycle, params, reloadParams, ui, &reloadErr);
                     if (reload == ReloadResult::Ok) {
+                        // mod55: live edit may flip routed-ness
+                        // or pin state; adapter DNS follows.
+                        if (DesiredAdapterDns(params, s->bootstrapPinFailed))
+                            EnsureAdapterDns(s, cycle, params, ui);
+                        else
+                            ReleaseAdapterDns(cycle, ui,
+                                              QStringLiteral("live apply: no routed entry or pin failed"));
                         if (ui.reloaded)
                             ui.reloaded(params.ent->id, RunningStatusText(params));
                     } else if (reload == ReloadResult::KeptOld) {
@@ -2155,6 +2438,10 @@ bool MainWindow::startAppMode(QString *errorOut) {
         return failNow(tr("no-refresh private instance is not running; restart Nekoray."));
     }
 
+    // mod55: Start event + snapshots (redacted)
+    NekoRay::applog::Event("[event] Split START requested");
+    logSettingsSnapshot("Split start");
+    logSplitSnapshot("Split start");
     auto session = std::make_shared<AppModeSession>();
     session->generation = ++nextGeneration;
     currentSession = session;
@@ -2216,6 +2503,8 @@ bool MainWindow::startAppMode(QString *errorOut) {
             if (currentSession == nullptr || currentSession->generation != gen) return;
             if (appModeState != AppModeState::Starting) return;
             appModeSocksPort = socksPort; // mod13: HTTP ping target
+            NekoRay::applog::Event("[event] Split RUNNING: " + statusText);
+            logSplitSnapshot("Split running");
             setAppModeState(AppModeState::Running, statusText);
             show_log_impl("[AppMode] " + statusText);
             if (noRefresh) {
@@ -2266,6 +2555,9 @@ bool MainWindow::startAppMode(QString *errorOut) {
             appModeProfileId = profileId;
             appModeLiveLastError.clear(); appModeLiveResultSeq++;
             snapshotAppliedSplitSettings();
+            NekoRay::applog::Event("[event] Split Apply SUCCEEDED");
+            logSettingsSnapshot("Split Apply");
+            logSplitSnapshot("Split Apply");
             setAppModeState(AppModeState::Running, statusText);
             show_log_impl(tr("[Split] Changed Split config applied: %1 Main "
                              "connection was not reloaded.")
@@ -2278,6 +2570,9 @@ bool MainWindow::startAppMode(QString *errorOut) {
             appModeLiveApplying = false; appModeLiveLastOk = false;
             appModeLiveLastError = error; appModeLiveResultSeq++;
             appModeAppliedConfigKey.clear(); // mod46 pending kept for retry/discard
+            NekoRay::applog::Event("[event] Split Apply FAILED: " + error +
+                                   " (pending kept)");
+            logSplitSnapshot("Split Apply failed, pending kept");
             show_log_impl(tr("[Split] Changed Split config was not applied (%1); "
                              "the previous Split config keeps running.")
                               .arg(error));
@@ -2348,6 +2643,9 @@ bool MainWindow::checkLiveApplyTimeout() {
     appModeLiveLastError = tr("apply timed out after 20 s (config may be unavailable; rules stay pending); controls unlocked, pending changes kept — Apply again or Discard.");
     appModeLiveResultSeq++;
     appModeAppliedConfigKey.clear(); // allow retry of same change
+    NekoRay::applog::Event("[event] Split Apply TIMEOUT after 20 s "
+                           "(pending kept, controls unlocked)");
+    logSplitSnapshot("Split Apply timeout");
     show_log_impl("[Split] " + appModeLiveLastError);
     return true;
 }
@@ -2369,6 +2667,8 @@ bool MainWindow::applyLiveSplitEdit(QString *errorOut) {
     QString validationError;
     if (!BuildSplitStartParams(&params, &validationError, true))
         return failNow(validationError);
+    NekoRay::applog::Event("[event] Split Apply requested (live edit)");
+    logSplitSnapshot("Split Apply requested");
     if (SplitConfigKey(params) == appModeAppliedConfigKey) {
         // mod48/49: no-op apply must still complete the queue
         // (empty/disabled group edits, Direct-over-Direct, and
@@ -2377,6 +2677,9 @@ bool MainWindow::applyLiveSplitEdit(QString *errorOut) {
         snapshotAppliedSplitSettings();
         appModeLiveApplying = false; appModeLiveLastOk = true;
         appModeLiveLastError.clear(); appModeLiveResultSeq++;
+        NekoRay::applog::Event("[event] Split Apply no-op (effective "
+                               "config unchanged), completed instantly");
+        logSettingsSnapshot("Split Apply no-op");
         return true;
     }
     auto session = currentSession;
@@ -2406,6 +2709,13 @@ void MainWindow::applyAppModeFinal(quint64 generation) {
     const QString msg = session->finalMsg;
     const int code = session->finalCode;
     const bool noRefresh = NekoRay::dataStore->split_no_refresh_effective;
+    NekoRay::applog::Event(QString("[event] Split final: %1 %2")
+                               .arg(kind == FinalKind::CleanStop    ? "stopped"
+                                    : kind == FinalKind::StartFailed ? "start failed"
+                                    : kind == FinalKind::EngineExited
+                                        ? "engine exited"
+                                        : "core died",
+                                    msg));
     if (!noRefresh) {
         appModeSocksPort = 0;
         appModeDaemonPid.store(0);
@@ -2543,6 +2853,7 @@ void MainWindow::reloadMainForSplitExclusion() {
 void MainWindow::stopAppMode(bool logIt, bool reloadMainFirst) {
     if (appModeState == AppModeState::Stopped || appModeState == AppModeState::Stopping)
         return;
+    NekoRay::applog::Event("[event] Split STOP requested");
     auto session = currentSession;
     if (session == nullptr) {
         setAppModeState(AppModeState::Stopped, tr("Stopped."));

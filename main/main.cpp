@@ -9,6 +9,7 @@
 #include <QLocalServer>
 
 #include "3rdparty/RunGuard.hpp"
+#include "main/AppLog.hpp"
 #include "main/NekoRay.hpp"
 
 #include "ui/mainwindow_interface.h"
@@ -21,6 +22,7 @@
 void signal_handler(int signum) {
     if (qApp) {
         GetMainWindow()->on_commitDataRequest();
+        NekoRay::applog::Shutdown(); // mod55 clean-exit marker
         qApp->exit();
     }
 }
@@ -133,6 +135,15 @@ int main(int argc, char* argv[]) {
         return 0;
     }
     MF_release_runguard = [&] { guard.release(); };
+
+    // mod55: continuous logs in logs/ beside the exe.
+    // Started only after RunGuard passes, so the
+    // second-instance wake-up path above cannot overwrite
+    // the session marker or fake an unclean shutdown.
+    // -many disables the marker (shared by live instances).
+    NekoRay::applog::Init(QApplication::applicationDirPath(),
+                          QStringLiteral(NKR_VERSION),
+                          !NekoRay::dataStore->flag_many);
 
     // icons
     QIcon::setFallbackSearchPaths(QStringList{

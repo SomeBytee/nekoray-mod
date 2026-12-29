@@ -20,6 +20,7 @@
 #include <QToolButton>
 #include <QTimer>
 #include <QVector>
+#include <QSet>
 
 #include <atomic>
 #include <mutex>
@@ -102,6 +103,18 @@ public:
     void start_select_mode(QObject *context, const std::function<void(int)> &callback);
 
     void refresh_connection_list(const QJsonArray &arr);
+
+    // mod55 continuous logs (logs/ beside the exe, redacted).
+    // Snapshot builders are allowlist-only: profile name +
+    // protocol, never credentials or subscription URLs.
+    QString settingsSnapshotJson() const;
+    QString splitSnapshotText() const;
+    void logSettingsSnapshot(const QString &reason);
+    void logSplitSnapshot(const QString &reason);
+    void logDiagnosticsEvent(const QString &message);
+    void logConnectionList(const QJsonArray &arr, const QString &source);
+    void openLogsFolder();
+    void exportDiagnosticsZip();
 
     void RegisterHotkey(bool unregister);
 
@@ -324,6 +337,7 @@ private:
     //
     bool qvLogAutoScoll = true;
     QTextDocument *qvLogDocument = new QTextDocument(this);
+    QSet<QString> loggedConnectionKeys; // mod55 connection-log dedupe
     //
     QString title_error;
     int icon_status = -1;

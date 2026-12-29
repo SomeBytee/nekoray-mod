@@ -13,6 +13,8 @@
 #include "main/TabMenu.hpp"
 #include "main/VpnToggle.hpp"
 #include "main/VpnTunDns.hpp"
+#include "main/AppLog.hpp"
+#include "main/SplitAdapterDns.hpp"
 
 #include "ui/ThemeManager.hpp"
 #include "ui/Icon.hpp"
@@ -359,6 +361,15 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWi
                                            openProgramFolder);
         else
             ui->menu_program->addAction(openProgramFolder);
+        // mod55: logs folder + diagnostics ZIP (redacted).
+        auto *openLogs = new QAction(tr("Open logs folder"), this);
+        openLogs->setToolTip(tr("Continuous redacted logs in the logs folder beside Nekoray"));
+        connect(openLogs, &QAction::triggered, this, [=] { openLogsFolder(); });
+        auto *exportDiag = new QAction(tr("Export diagnostics ZIP"), this);
+        exportDiag->setToolTip(tr("ZIP with recent redacted logs + settings/Split snapshots, written in the program folder"));
+        connect(exportDiag, &QAction::triggered, this, [=] { exportDiagnosticsZip(); });
+        ui->menu_program->insertAction(openProgramFolder, openLogs);
+        ui->menu_program->insertAction(openProgramFolder, exportDiag);
     }
     connect(ui->actionShow_window, &QAction::triggered, this, [=] { tray->activated(QSystemTrayIcon::ActivationReason::Trigger); });
     //
@@ -671,6 +682,18 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWi
     // already chains to a live port. No-op in default mode.
     startPermanentSplitPrivate();
 
+    // mod55: crash recovery for adapter DNS (previous run
+    // left adapters pointing at the local Split DNS
+    // listener), then start snapshots. Split never
+    // auto-starts, so an applied snapshot at startup is
+    // always leftover state to restore exactly.
+    NekoRay::splitdns::RecoverOnStartup();
+    logSettingsSnapshot("program start");
+    logSplitSnapshot("program start");
+    if (NekoRay::applog::PreviousUnclean())
+        show_log_impl(tr("[logs] Previous session did not exit cleanly; "
+                         "see logs/app-*.log in the program folder."));
+
     // mod5 crash recovery: a previous run left WinHTTP/loopback
     // applied but system proxy will not be restored this run.
     // mod31: same for the Games compatibility bypass merge, restored
@@ -971,6 +994,11 @@ void MainWindow::on_menu_exit_triggered() {
     NekoRay::dataStore->core_prepare_exit = true;
     hide();
     stop_core_daemon();
+    // mod55: clean-exit marker BEFORE releasing RunGuard /
+    // spawning a restarted instance, so the new session
+    // cannot race the marker.
+    NekoRay::applog::Event("[event] program exit (clean)");
+    NekoRay::applog::Shutdown();
     //
     MF_release_runguard();
     if (exit_reason == 1) {
@@ -1005,6 +1033,9 @@ void MainWindow::on_menu_exit_triggered() {
     return;
 
 void MainWindow::neko_set_spmode_system_proxy(bool enable, bool save) {
+    NekoRay::applog::Event(QString("[event] System Proxy %1 requested (was %2)")
+                               .arg(enable ? "START" : "STOP",
+                                    NekoRay::dataStore->spmode_system_proxy ? "on" : "off"));
     if (enable != NekoRay::dataStore->spmode_system_proxy) {
         if (enable) {
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
@@ -1062,6 +1093,8 @@ void MainWindow::neko_set_spmode_system_proxy(bool enable, bool save) {
     }
 
     NekoRay::dataStore->spmode_system_proxy = enable;
+    NekoRay::applog::Event(QString("[event] System Proxy now %1")
+                               .arg(enable ? "ON" : "OFF"));
     refresh_status();
 }
 
@@ -1082,6 +1115,9 @@ void MainWindow::neko_set_spmode_vpn(bool enable, bool save, bool restartProfile
     // rebuilt main config / sidecar config carry the Split
     // chain rules again.
     const bool wasEnabled = NekoRay::dataStore->spmode_vpn;
+    NekoRay::applog::Event(QString("[event] VPN %1 requested (was %2)")
+                               .arg(enable ? "START" : "STOP",
+                                    wasEnabled ? "on" : "off"));
     const int runningId = NekoRay::dataStore->started_id;
     const bool profileRunning = restartProfileAllowed && runningId >= 0 && !running.isNull();
     const auto plan = NekoRay::vpntoggle::MakePlan(enable, wasEnabled, profileRunning,
@@ -1185,6 +1221,8 @@ void MainWindow::neko_set_spmode_vpn(bool enable, bool save, bool restartProfile
         }
     }
 
+    NekoRay::applog::Event(QString("[event] VPN now %1")
+                               .arg(enable ? "ON" : "OFF"));
     show_log_impl(enable ? tr("[VPN] VPN mode on.") : tr("[VPN] VPN mode off."));
     // mod36: TUN adapter gets 8.8.8.8/8.8.4.4 DNS (async poll
     // for the adapter; decline only warns, VPN keeps running).
@@ -2085,6 +2123,239 @@ void MainWindow::keyPressEvent(QKeyEvent *event) {
     }
 }
 
+// mod55 continuous logs: allowlist snapshots + diagnostics.
+// Profile credentials and subscription URLs are NEVER put
+// in a snapshot; only name + protocol. applog redacts again.
+namespace {
+    QString ProfileNameProtocol(const QSharedPointer<NekoRay::ProxyEntity> &ent,
+                                QString *protocolOut = nullptr) {
+        if (ent == nullptr || ent->bean == nullptr) {
+            if (protocolOut) *protocolOut = QString();
+            return QString();
+        }
+        if (protocolOut) {
+            *protocolOut = ent->bean->DisplayType();
+            if (protocolOut->isEmpty()) *protocolOut = ent->type;
+        }
+        return ent->bean->name;
+    }
+} // namespace
+
+QString MainWindow::splitSnapshotText() const {
+    auto *ds = NekoRay::dataStore;
+    QString protocol;
+    auto ent = NekoRay::profileManager->GetProfile(ds->appmode_profile_id);
+    QString name = ProfileNameProtocol(ent, &protocol);
+    if (name.isEmpty()) name = ds->appmode_profile_name;
+    return NekoRay::applog::SplitSnapshotText(
+        ds->appmode_apps, ds->appmode_domain_rules, ds->appmode_domain_groups,
+        ds->appmode_row_meta, ds->appmode_catchall_enabled,
+        ds->appmode_catchall_mode, name, protocol,
+        appModeState == AppModeState::Running, ds->spmode_system_proxy,
+        ds->spmode_vpn);
+}
+
+QString MainWindow::settingsSnapshotJson() const {
+    auto *ds = NekoRay::dataStore;
+    QJsonObject o;
+    o["version"] = QStringLiteral(NKR_VERSION);
+    o["core_type"] = IS_NEKO_BOX ? "sing-box" : "v2ray";
+    o["log_level"] = ds->log_level;
+    o["language"] = ds->language;
+    o["theme"] = ds->theme;
+    o["connection_statistics_ui"] = ds->connection_statistics;
+    o["traffic_loop_interval_ms"] = ds->traffic_loop_interval;
+    o["max_log_line_ui"] = ds->max_log_line;
+    QJsonObject inbound;
+    inbound["address"] = ds->inbound_address;
+    inbound["socks_port"] = ds->inbound_socks_port;
+    inbound["http_port"] = ds->inbound_http_port;
+    inbound["auth_enabled"] = ds->inbound_auth->NeedAuth(); // never user/pass
+    inbound["custom"] = NekoRay::applog::RedactedCustomJson(ds->custom_inbound);
+    o["inbound"] = inbound;
+    QJsonObject dns;
+    dns["remote_dns"] = ds->remote_dns;
+    dns["remote_dns_strategy"] = ds->remote_dns_strategy;
+    dns["direct_dns"] = ds->direct_dns;
+    dns["direct_dns_strategy"] = ds->direct_dns_strategy;
+    dns["dns_routing"] = ds->dns_routing;
+    dns["fake_dns"] = ds->fake_dns;
+    dns["domain_strategy"] = ds->domain_strategy;
+    dns["outbound_domain_strategy"] = ds->outbound_domain_strategy;
+    dns["sniffing_mode"] = ds->sniffing_mode;
+    dns["proxifier_compat"] = ds->proxifier_compat;
+    o["dns"] = dns;
+    QJsonObject routing;
+    routing["active"] = ds->active_routing;
+    if (ds->routing != nullptr) {
+        routing["def_outbound"] = ds->routing->def_outbound;
+        routing["direct_ip"] = ds->routing->direct_ip;
+        routing["direct_domain"] = ds->routing->direct_domain;
+        routing["proxy_ip"] = ds->routing->proxy_ip;
+        routing["proxy_domain"] = ds->routing->proxy_domain;
+        routing["block_ip"] = ds->routing->block_ip;
+        routing["block_domain"] = ds->routing->block_domain;
+        routing["custom"] = NekoRay::applog::RedactedCustomJson(ds->routing->custom);
+    }
+    routing["custom_route_global"] =
+        NekoRay::applog::RedactedCustomJson(ds->custom_route_global);
+    routing["app_proxy_process"] = ds->app_proxy_process;
+    routing["app_direct_process"] = ds->app_direct_process;
+    routing["app_block_process"] = ds->app_block_process;
+    o["routing"] = routing;
+    QJsonObject modes;
+    modes["system_proxy"] = ds->spmode_system_proxy;
+    modes["vpn"] = ds->spmode_vpn;
+    modes["split_state"] = appModeState == AppModeState::Running   ? "running"
+                           : appModeState == AppModeState::Starting ? "starting"
+                           : appModeState == AppModeState::Stopping ? "stopping"
+                                                                    : "stopped";
+    modes["microsoft_services_proxy"] = ds->ms_services_proxy;
+    modes["games_compat_proxy"] = ds->games_compat_proxy;
+    modes["remember_enable"] = ds->remember_enable;
+    modes["remember_spmode"] = QJsonArray::fromStringList(ds->remember_spmode);
+    o["modes"] = modes;
+    QString startedProtocol;
+    auto started = NekoRay::profileManager->GetProfile(ds->started_id);
+    QJsonObject startedObj;
+    startedObj["name"] = ProfileNameProtocol(started, &startedProtocol);
+    startedObj["protocol"] = startedProtocol;
+    o["started_profile"] = startedObj;
+    QString splitProtocol;
+    auto splitEnt = NekoRay::profileManager->GetProfile(ds->appmode_profile_id);
+    QJsonObject split;
+    split["config_name"] = ProfileNameProtocol(splitEnt, &splitProtocol);
+    split["config_protocol"] = splitProtocol;
+    split["apps"] = ds->appmode_apps;
+    split["domain_rules"] = ds->appmode_domain_rules;
+    split["domain_groups"] = ds->appmode_domain_groups;
+    split["row_meta"] = ds->appmode_row_meta;
+    split["catchall_enabled"] = ds->appmode_catchall_enabled;
+    split["catchall_mode"] = ds->appmode_catchall_mode;
+    split["include_children"] = ds->appmode_include_children;
+    split["bypass_lan"] = ds->appmode_bypass_lan;
+    split["no_main_refresh_saved"] = ds->appmode_no_main_refresh;
+    split["no_main_refresh_effective"] = ds->split_no_refresh_effective;
+    split["adapter_dns_applied"] = ds->split_adapter_dns_applied;
+    split["adapter_dns_snapshot"] =
+        NekoRay::applog::RedactedCustomJson(ds->split_adapter_dns_snapshot);
+    o["split"] = split;
+    QJsonObject vpn;
+    vpn["internal_tun"] = ds->vpn_internal_tun;
+    vpn["implementation"] = ds->vpn_implementation;
+    vpn["mtu"] = ds->vpn_mtu;
+    vpn["ipv6"] = ds->vpn_ipv6;
+    vpn["strict_route"] = ds->vpn_strict_route;
+    vpn["rule_white"] = ds->vpn_rule_white;
+    vpn["rule_process"] = ds->vpn_rule_process;
+    vpn["rule_cidr"] = ds->vpn_rule_cidr;
+    o["vpn"] = vpn;
+    QJsonObject misc;
+    misc["sub_use_proxy"] = ds->sub_use_proxy; // subscription URL never logged
+    misc["sub_clear"] = ds->sub_clear;
+    misc["sub_insecure"] = ds->sub_insecure;
+    misc["skip_cert"] = ds->skip_cert;
+    misc["utls_fingerprint"] = ds->utlsFingerprint;
+    misc["check_include_pre"] = ds->check_include_pre;
+    misc["start_minimal"] = ds->start_minimal;
+    misc["core_box_clash_api_port"] = ds->core_box_clash_api;
+    misc["core_box_clash_api_secret"] = QStringLiteral("<redacted>");
+    misc["extra_core_map"] =
+        NekoRay::applog::RedactedCustomJson(ds->extraCore->core_map);
+    o["misc"] = misc;
+    return NekoRay::applog::SnapshotJsonString(o);
+}
+
+void MainWindow::logSettingsSnapshot(const QString &reason) {
+    const QString json = settingsSnapshotJson();
+    NekoRay::applog::WriteSnapshotFile("settings-snapshot.json", json);
+    NekoRay::applog::Event("[snapshot] settings (" + reason +
+                           ", redacted, allowlist only):\n" + json);
+}
+
+void MainWindow::logSplitSnapshot(const QString &reason) {
+    const QString text = splitSnapshotText();
+    NekoRay::applog::WriteSnapshotFile("split-snapshot.txt", text);
+    NekoRay::applog::Event("[snapshot] Split rules (" + reason + "):\n" + text);
+}
+
+void MainWindow::logDiagnosticsEvent(const QString &message) {
+    NekoRay::applog::Event(message);
+    show_log_impl(message);
+}
+
+void MainWindow::openLogsFolder() {
+    const QString dir = NekoRay::applog::LogsDir();
+    if (dir.isEmpty()) {
+        QMessageBox::warning(this, software_name,
+                             tr("Logs folder could not be created in the program folder."));
+        return;
+    }
+    QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
+}
+
+void MainWindow::exportDiagnosticsZip() {
+    logSettingsSnapshot("diagnostics export");
+    logSplitSnapshot("diagnostics export");
+    QString error;
+    const QString zip = NekoRay::applog::ExportDiagnostics(
+        settingsSnapshotJson(), splitSnapshotText(),
+        QApplication::applicationDirPath() + "/proxifyre/logs", &error);
+    if (zip.isEmpty()) {
+        QMessageBox::warning(this, software_name,
+                             tr("Diagnostics export failed: %1").arg(error));
+        show_log_impl(tr("[logs] Diagnostics export failed: %1").arg(error));
+        return;
+    }
+    show_log_impl(tr("[logs] Diagnostics ZIP written: %1").arg(zip));
+    QMessageBox::information(
+        this, software_name,
+        tr("Diagnostics ZIP written:\n%1\n\nIt contains recent redacted logs "
+           "and settings/Split snapshots (no passwords/tokens).")
+            .arg(QDir::toNativeSeparators(zip)));
+}
+
+// mod55 connection log for the main core. The core list has
+// no process field; app/rule is matched from Split domain
+// rules only, honestly labelled unknown otherwise.
+void MainWindow::logConnectionList(const QJsonArray &arr,
+                                   const QString &source) {
+    if (arr.isEmpty()) return;
+    auto *ds = NekoRay::dataStore;
+    auto apps = NekoRay::ParseAppRoutingEntries(ds->appmode_apps);
+    apps << NekoRay::AppRoutingEntry{
+        NekoRay::SplitCatchAllScope(), ds->appmode_catchall_enabled,
+        NekoRay::ParseSplitDomainMode(ds->appmode_catchall_mode)};
+    const auto effective = NekoRay::EffectiveSplitDomainRulesForApps(
+        ds->appmode_domain_rules, ds->appmode_domain_groups,
+        ds->appmode_row_meta, apps);
+    if (loggedConnectionKeys.size() > 20000) loggedConnectionKeys.clear();
+    for (const auto &value : arr) {
+        const auto item = value.toObject();
+        const QString tag = item.value("Tag").toString();
+        if (ds->ignoreConnTag.contains(tag)) continue;
+        const QString key = source + "|" +
+                            QString::number(item.value("ID").toVariant().toLongLong()) +
+                            "|" +
+                            QString::number(item.value("Start").toVariant().toLongLong()) +
+                            "|" + tag + "|" + item.value("Dest").toString();
+        if (loggedConnectionKeys.contains(key)) continue;
+        loggedConnectionKeys.insert(key);
+        QString appRule;
+        if (tag.startsWith("split-entry-")) {
+            bool ok = false;
+            const int slot = tag.mid(12).toInt(&ok);
+            const auto stats = splitStatsSnapshot();
+            if (ok && stats.entries.contains(slot))
+                appRule = stats.entries.value(slot).entryText;
+        }
+        const QString matched = NekoRay::applog::MatchDomainRule(
+            effective, item.value("Dest").toString());
+        NekoRay::applog::Connection(NekoRay::applog::FormatConnectionLine(
+            source, item, appRule, matched));
+    }
+}
+
 // Log
 
 inline void FastAppendTextDocument(const QString &message, QTextDocument *doc) {
@@ -2099,6 +2370,19 @@ inline void FastAppendTextDocument(const QString &message, QTextDocument *doc) {
 void MainWindow::show_log_impl(const QString &log) {
     auto lines = SplitLines(log.trimmed());
     if (lines.isEmpty()) return;
+    // mod55: every UI log line also goes to logs/app-*.log
+    // (continuous flush, secrets redacted in applog). Split
+    // core/engine/ext blocks additionally go to core-*.log.
+    // log_ignore below only filters the UI, never the file:
+    // diagnostics must not lose lines to a display filter.
+    NekoRay::applog::Event(lines.join("\n"));
+    for (const auto &line : lines) {
+        if (line.startsWith("[AppMode core]") ||
+            line.startsWith("[ProxiFyre]") ||
+            line.startsWith("[AppMode ext]") ||
+            line.startsWith("[main core]"))
+            NekoRay::applog::Core(line);
+    }
 
     QStringList newLines;
     auto log_ignore = NekoRay::dataStore->log_ignore;

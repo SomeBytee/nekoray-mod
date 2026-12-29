@@ -1735,3 +1735,98 @@ runs in `LaunchEngine` after engine-ready. Live apply
 restarts the engine when the DNS-Proxy boolean or the pin
 state flips. Harness `test/mod54_harness.cpp`. Not
 Windows-tested yet.
+
+## 61. mod55 (PRE-RELEASE): continuous logs + adapter DNS switch
+
+On top of mod54; Latest/stable/perfect = mod53
+(only perfect build). Two user-visible changes, nothing else:
+
+1. **Continuous log system** (`main/AppLog.hpp`, header-only,
+   wired from `main/main.cpp`, `ui/mainwindow.cpp`,
+   `ui/app_mode.cpp`, `ui/dialog_app_mode.cpp`,
+   `db/TrafficLooper.cpp`, `sys/ExternalProcess.cpp`):
+   `logs/` beside the exe (fallback `config/logs`),
+   `app-`/`core-`/`connections-YYYY-MM-DD.log`, timestamped,
+   open-append-flush-close per line, 10 MiB size rotation,
+   keep 14 files per channel. Settings snapshot (allowlist
+   keys only; secret keys redacted structurally, custom JSON
+   parsed-and-redacted or omitted) and Split snapshot (rows
+   in priority order, TCP/UDP/Direct, Dom, domain rules,
+   global groups, Everything catch-all, effective rules,
+   config name/protocol only) on program start, Split start
+   and Apply, also written as `logs/settings-snapshot.json`
+   / `logs/split-snapshot.txt`. Every line passes
+   `applog::Redact` (share links, URL userinfo, Bearer/Basic,
+   key=value secrets, `-token` args, UUIDs, long hex/base64);
+   the external-core environment is no longer logged at all.
+   Connection log from main core + Split private core
+   (`enable_nekoray_connections` always on; UI list still
+   opt-in): app/rule via `split-entry-<slot>`, domain/IP,
+   TCP/UDP, routed/direct/blocked/dns-tunnel, matched domain
+   rule, DNS decision. Honest limits: core list has no
+   process field, v2ray omits dns-out/direct, 100-entry cap.
+   Apply/Discard log the pending list + result/timeout;
+   Split/System Proxy/VPN Start/Stop events; session marker
+   + clean-exit marker, previous unclean shutdown detected
+   and logged (second-instance wake-up cannot fake it: init
+   is after RunGuard; `-many` disables the marker). UI:
+   Program menu + Split panel **Open logs folder** /
+   **Export diagnostics ZIP** (stored ZIP written by
+   `applog::ExportDiagnostics` in the program folder: recent
+   redacted log tails capped at 1 MiB each + snapshots +
+   ProxiFyre log tails, path shown to the user).
+
+2. **Stronger Split DNS: adapter switch**
+   (`main/SplitAdapterDns.hpp/.cpp`, lifecycle in
+   `ui/app_mode.cpp`). While Split runs with a routed entry:
+   local DNS listener on 127.0.0.1:53 (+ ::1:53 if bindable)
+   forwarding DNS-over-TCP via SOCKS5 to the stable relay
+   base inbound → private-core port-53 rule → dns-out
+   through the pinned Split config; every query logged.
+   Adapter DNS is switched to the listener only after, in
+   order: server-hostname pin succeeded (pin failure = no
+   switch), private core + engine running, listener bound,
+   self-test query answered through the tunnel. Exact
+   original adapter DNS (per adapter, per IPv4/IPv6: static
+   list in order or DHCP mode, from registry
+   NameServer/DhcpNameServer) is persisted (DataStore
+   `split_adapter_dns_applied`/`split_adapter_dns_snapshot`
+   + `logs/adapter-dns-snapshot.json` + marker) BEFORE the
+   elevated netsh switch; before/during/after-restore states
+   are logged and verified (`SnapshotPointsAtLocal`,
+   `SnapshotRestoredEqual`; DHCP lease changes still count
+   as exact). Restore on Stop, live Apply to no-routed,
+   finish(), and next program start after a crash
+   (`RecoverOnStartup`). Any pin/bind/self-test/UAC failure
+   leaves adapter DNS untouched with a loud log and the
+   mod54 ProxiFyre DNS Proxy as fallback. Direct traffic
+   stays direct; only its conventional DNS tunnels while
+   Split runs.
+
+Harness: `test/mod55_harness.cpp` (redaction, snapshot
+redaction/structure, Split snapshot, connection formatting,
+logger rotation/keep-N/crash markers, diagnostics ZIP
+contents + no secrets, adapter snapshot parse/apply/restore
+exactness incl. order and DHCP, DNS packet helpers, source
+checks). GUI cross-compile clean. **Not tested on real
+Windows**: adapter switch, UAC prompts, port-53 conflicts,
+Dnscache behavior and exact restore need the user's test;
+mod55 stays PRE-RELEASE until then.
+
+Fast Apply (same mod55): removed the validate build in
+`ReloadPrivateForConfigChange` (it repeated the full
+bootstrap pin, then `StartGeneration` repeated it again --
+main Applying... stall on config switch to e.g. Hysteria;
+generation failure still keeps old generation/engine).
+Pin cache 10 min (`CachedBootstrapPin`), system DNS
+bounded 3 s on a detached thread (`ResolveSystemDnsBounded`,
+QHostInfo has no timeout), DoH endpoints race in parallel
+2.5 s total (was serial 3x4 s), DNS-cache flush bounded
+2 s and skipped on live-Apply engine restart while adapter
+DNS already applied, no redundant flush after adapter
+switch (netsh script flushes), readiness polls 100/80 ms
+-> 25/20 ms, self-test bound 3.5 s. Per-stage
+`[apply-timing]` lines in the app log (pin/cache/DoH,
+daemon, build+pin, load+exts+wait-port, engine stop/
+restart, adapter-dns bind/self-test/ensure/restore, Apply
+total).

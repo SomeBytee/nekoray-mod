@@ -1,4 +1,73 @@
-# Nekoray 2.28-mod54 — Windows x64 (portable) PRE-RELEASE
+# Nekoray 2.28-mod55 — Windows x64 (portable) PRE-RELEASE
+
+> **mod55 PRE-RELEASE:** continuous redacted logs + stronger
+> Split DNS (adapter switch). Testing mod54 showed Chromium
+> routed but Dnscache queries still reaching the custom
+> adapter DNS (AdGuard) and Twitch icons broken, so mod55
+> stops trusting per-app DNS capture: while Split runs with
+> any routed entry, adapter DNS is temporarily pointed at a
+> **local private-core DNS listener** (127.0.0.1:53, plus
+> ::1:53 when available) that forwards through the pinned
+> Split config's dns-out (resolver 1.1.1.1), so Dnscache
+> queries cannot escape to adapter/AdGuard. Safety order:
+> server hostname **pinned first** (pin failure = no switch,
+> no bootstrap loop), private core + engine running, local
+> listener bound, **self-test query answered through the
+> tunnel**, only then is the **exact original adapter DNS
+> snapshotted** (static lists in order, or DHCP mode, per
+> adapter and per IPv4/IPv6) and switched with an elevated
+> netsh script (UAC may prompt). Stop / live Apply to
+> no-routed / program exit restores the **exact original**
+> and verifies it; a persisted snapshot + crash marker make
+> the **next program start restore it** if the previous
+> session crashed or was killed. If the pin, listener bind
+> (port 53 busy), self-test, or UAC fails, adapter DNS is
+> left untouched, the log says so loudly, and the mod54
+> ProxiFyre DNS Proxy remains the fallback. Direct/unlisted
+> traffic itself stays direct; only its conventional DNS
+> goes through the tunnel listener while Split runs (global
+> Dnscache cannot be attributed per app).
+>
+> **Logs:** a `logs/` folder beside the exe with daily,
+> size-rotated (10 MiB, keep 14 per channel) timestamped
+> files — `app-*.log` (events: Start/Stop Split/System
+> Proxy/VPN, Apply/Discard with pending list + result/
+> timeout, adapter DNS before/during/after-restore),
+> `core-*.log` (main core + Split core + ProxiFyre engine
+> output), `connections-*.log` (app/rule, domain/IP,
+> TCP/UDP, routed/direct, matched rule, DNS decision, plus
+> every local-listener DNS query), `settings-snapshot.json`
+> and `split-snapshot.txt` (rows in priority order, modes,
+> Dom, domain rules, groups, Everything, effective rules,
+> config name/protocol only). Snapshots are taken on
+> program start, Split start, and Apply. **Passwords,
+> tokens, UUIDs, keys, share links and subscription URLs
+> are redacted and never logged** (the external-core
+> environment is no longer logged at all). Crash markers:
+> a session marker while running, a clean-exit marker on
+> exit; an unclean previous shutdown is detected and
+> logged. **Program menu + Split panel: Open logs folder /
+> Export diagnostics ZIP** (recent redacted logs +
+> snapshots zipped in the program folder, path shown).
+> Honest limits: the core connection list has no owning
+> process, omits dns-out/direct entries, and caps at 100,
+> so very short connections can be missed and unattributed
+> ones say so; the local listener logs every DNS query it
+> answers. **Fast Apply:** config switch no longer builds/
+> pins twice (the validate build repeated system-DNS + DoH
+> pinning, then the real generation did it again); pins are
+> cached 10 minutes, system DNS is bounded at 3 s, DoH
+> endpoints race in parallel (2.5 s total, was serial
+> 3×4 s), no DNS-cache flush on live-Apply engine restarts
+> while adapter DNS already points at the listener, and
+> every Apply logs per-stage timing (`[apply-timing]` in
+> `logs/app-*.log`: pin, daemon, generation, engine
+> restart, adapter DNS) so a slow Applying… names its
+> stage. **mod55 PRE-RELEASE; Latest/stable/perfect =
+> mod53 ⭐ PERFECT BUILD**; mod55 is a pre-release on top
+> of mod54 until tested on Windows.
+>
+
 
 > **mod54 PRE-RELEASE:** Split DNS finally reaches the
 > tunnel with Everything off. Diagnosis: the engine `dns`
@@ -32,12 +101,12 @@
 > traffic itself stays direct/untouched, and Everything
 > OFF still captures no unlisted traffic (mod50 traffic
 > behavior). No routed entry (all Direct/disabled) = no
-> DNS Proxy, exactly mod50. **mod50 is the stable ground +
-> ⭐ PERFECT BUILD, Latest mod50**; mod54 is a pre-release
+> DNS Proxy, exactly mod50. **Latest/stable/perfect =
+> mod53 ⭐ PERFECT BUILD**; mod54 was a pre-release
 > on top of mod53 until tested.
 >
 
-> **mod53 PRE-RELEASE:** Split bootstrap loop fixed —
+> **mod53 — Latest/stable + ⭐ PERFECT BUILD:** Split bootstrap loop fixed —
 > Everything TCP+UDP (and TCP-only) works with UDP on.
 > The Split config's server hostname (e.g. a VMess
 > server) is now **pre-resolved via system/adapter DNS
@@ -65,8 +134,7 @@
 > loopback/LAN direct rule), and external Xray cores
 > re-resolve destination hostnames via IP-literal DoH
 > through the tunnel instead of adapter DNS.
-> **mod50 is the stable ground + ⭐ PERFECT BUILD, Latest
-> mod50** (superseding mod44 Latest / mod42 perfect);
+> **Latest/stable/perfect = mod53 ⭐ PERFECT BUILD**;
 > mod53 is a pre-release on top of mod52 until tested.
 >
 > **mod52 PRE-RELEASE:** Split priority simplified (mod51's
@@ -106,8 +174,7 @@
 > = not there, exactly mod50 behavior. Guidance (? per
 > rule + Routing summary), tooltips and pending text
 > updated to match. Nothing else changed from mod51.
-> **mod50 is the stable ground + ⭐ PERFECT BUILD, Latest
-> mod50** (superseding mod44 Latest / mod42 perfect);
+> **Latest/stable/perfect = mod53 ⭐ PERFECT BUILD**;
 > mod52 is a pre-release on top of mod51 until tested.
 
 > **mod51 PRE-RELEASE:** Split fixes + priority. **Fixed-width
@@ -125,8 +192,7 @@
 > priority)**: always last, cannot move up or be removed.
 > Off (default) = unlisted programs untouched, exactly as
 > before. On: unlisted programs follow its TCP/UDP/Direct +
-> Domains… rules through the Split config. Latest mod44,
-> ⭐ perfect mod42.
+> Domains… rules through the Split config. 
 
 > **mod50 PRE-RELEASE:** Split rows: **Dom** on/off per row
 > (domain rules saved but ignored when off, live via Apply),
@@ -137,7 +203,7 @@
 > summary of all rules (pending vs applied), and click the
 > rule icon to change it — pick from running processes,
 > browse a file, or reset to default (persisted).
-> Latest mod44, ⭐ perfect mod42.
+> 
 >
 > **mod49 PRE-RELEASE:** Global domain group rows no longer
 > have TCP/UDP/Direct checkboxes — only Enable + Domains…;
@@ -149,7 +215,7 @@
 > completion path unlocks (incl. Split leaving Running
 > mid-apply), Discard is never greyed by the queue, no-op
 > applies complete instantly, 20 s watchdog remains.
-> Latest mod44, ⭐ perfect mod42.
+> 
 >
 > **mod48 PRE-RELEASE:** Update-cache management in the
 > Downgrade picker (total size, Delete cached version, Clear
@@ -161,7 +227,7 @@
 > (e.g. global group cap) complete the queue instead of
 > locking on Applying… forever, plus a 20 s watchdog that
 > unlocks Apply/Discard (panel or manager) if the worker
-> hangs. Latest mod44, ⭐ perfect mod42.
+> hangs. 
 >
 > **mod47 PRE-RELEASE:** Split UI fixes. Domain/IP manager
 > has its own **Apply/Discard** (no back-and-forth to the
@@ -171,7 +237,7 @@
 > Panel **Apply/Discard + pending summary moved to the top**,
 > always visible. Panel and manager layouts shrink/grow with
 > the window (no scrolling to reach controls) and remember
-> their window size. Latest mod44, ⭐ perfect mod42.
+> their window size. 
 >
 > **mod46 PRE-RELEASE:** Live-edit isolation fix + staged
 > Apply. Changing one rule switches only that entry's slot
@@ -182,7 +248,7 @@
 > Edits now pend: **Apply** (greyed until pending) shows the
 > pending change list, **Discard** reverts; config selector +
 > HTTP ping first, then Apply. Apply is queued/locked
-> (Applying… → Rule changed!). Latest mod44, ⭐ perfect mod42.
+> (Applying… → Rule changed!). 
 
 > **mod45 PRE-RELEASE:** Live Split editing while Split is
 > active — TCP/UDP/Direct, domain/IP add/remove/edit/toggle
@@ -215,7 +281,7 @@
 > rules = mod42 exactly.
 >
 > **⚠ BUG — mod38, mod39, mod40: do not download/test.**
-> mod41 = mod37 ⭐ PERFECT BUILD base exactly (VPN/Split/System
+> mod41 = mod37 base exactly (VPN/Split/System
 > Proxy untouched) + glow only for a higher Latest stable
 > release + update ZIP cache: every downloaded release ZIP is
 > kept in `config/update-cache/`, so downgrading back needs no
@@ -223,35 +289,36 @@
 >
 > **⚠ BUG — mod26, mod27, mod28: do not download/test.**
 > The DNS changes in mod26–mod28 broke Split connection.
-> (Historical note at the time: Latest was mod44, perfect
-> mod42. Superseded — **Latest + ⭐ PERFECT BUILD is now
-> mod50**, the stable ground.) Every new build is a
+> (**Latest/stable/perfect = mod53 ⭐ PERFECT BUILD**.) Every new build is a
 > **pre-release** until tested and promoted to latest.
 >
 > **⚠ BUG — mod23: do not download/test.** Split connection
 > fails to start ("could not allocate local ports") and the
 > bottom Split speed is missing. Fixed in mod24.
 >
-> **⭐ PERFECT BUILD (2026-12-29): mod42** — best System Proxy,
-> best VPN mode (Microsoft Store/Xbox login error still appears,
-> accepted for now), best Split tunnel, all config types work.
-> **Latest release.** (Earlier perfect build: mod18, 2026-12-26.)
+> **mod42 (2026-12-29)** — System Proxy, VPN mode
+> (Microsoft Store/Xbox login error still appears, accepted
+> for now), Split tunnel, all config types work.
+> **Latest/stable/perfect = mod53 ⭐ PERFECT BUILD.**
 
 | Release | Status |
 |---|---|
-| mod44 | Latest (Split UI correction + domain groups) |
+| mod55 | PRE-RELEASE (continuous logs + adapter DNS switch) |
+| mod54 | PRE-RELEASE (Split DNS Proxy for any routed entry) |
+| mod53 | ⭐ PERFECT BUILD — Latest/stable (Split bootstrap pin) |
+| mod44 | stable (Split UI correction + domain groups) |
 | mod49 | PRE-RELEASE (domain groups: no group TCP/UDP/Direct, Apply audit) |
 | mod48 | PRE-RELEASE (update-cache clear, Apply crash/stuck fixes) |
 | mod47 | PRE-RELEASE (Split UI: manager Apply/Discard, presets, top Apply, shrinkable) |
 | mod46 | PRE-RELEASE (live-edit isolation + staged Apply) |
 | mod45 | PRE-RELEASE (live Split editing, queued) |
 | mod43 | PRE-RELEASE (Split domain/IP rules) |
-| mod42 | ⭐ PERFECT BUILD — Latest (checkable IP/Domain routing lists) |
-| mod41 | Latest (mod37 base + glow Latest-only + update ZIP cache) |
+| mod42 | stable (checkable IP/Domain routing lists) |
+| mod41 | stable (mod37 base + glow Latest-only + update ZIP cache) |
 | mod40 | ⚠ BUG (pre-release) |
 | mod39 | ⚠ BUG (pre-release) |
 | mod38 | ⚠ BUG (pre-release, VPN DNS deadlock) |
-| mod37 | ⭐ PERFECT BUILD |
+| mod37 | stable |
 | mod36 | stable (VPN TUN adapter DNS 8.8.8.8) |
 | mod35 | PRE-RELEASE (games fix for external configs) |
 | mod34 | PRE-RELEASE (VPN reverted to mod30) |
@@ -264,7 +331,7 @@
 | mod25 | stable ground |
 | mod24, mod22–mod17 | stable |
 | mod23, mod16–mod10 | ⚠ BUG (pre-release) |
-| mod18 | ⭐ PERFECT BUILD |
+| mod18 | stable |
 
 Our modded build of Nekoray 2.28, kept exactly as the original
 looks and works, with modern protocol support and UI/routing
@@ -522,7 +589,7 @@ New in mod22:
   scrolling; the long explanation moved behind the **?** help
   button (same help as the top bar). Panel fits without
   scrolling on first open; a remembered size still wins.
-- All mod18 PERFECT BUILD features retained (Split + System
+- All mod18 features retained (Split + System
   Proxy chain, normal exe, proxifyre/ folder + Download
   engine, Install/Uninstall driver, release guard), plus
   mod19 per-entry [TCP]/[UDP], mod20 Downgrade version and
@@ -547,7 +614,7 @@ New in mod20:
 - **Downgrade version**: small hyperlink exactly below the
   **Update app** button. Click it to list **all releases** from
   the GitHub repo (version, date, size; current version
-  marked, mod18 marked ⭐ PERFECT BUILD, BUG mod10–mod16
+  marked, BUG mod10–mod16
   warned in red) and pick any of them — older or newer. The
   chosen ZIP downloads with the same total/downloaded/
   remaining MB + speed/ETA dialog as Update app, SHA-256 is
@@ -576,11 +643,11 @@ New in mod19:
   both-ticked; mode stored per entry (disabled keeps mode).
   Applies on next Start if Split is running; restart the app
   for existing connections.
-- All mod18 features kept (the perfect build): Split + System
+- All mod18 features kept: Split + System
   Proxy chain, normal exe, proxifyre/ folder + Download
   engine, Install/Uninstall driver, release guard.
 
-New in mod18 — ⭐ PERFECT BUILD:
+New in mod18:
 - Split connection + System Proxy conflict fixed. Apps that use
   the Windows system proxy themselves (Chrome, Discord) connect
   to the main connection on loopback, where the ProxiFyre driver

@@ -187,6 +187,14 @@ namespace NekoRay {
         // start/stop). Captured into split_no_refresh_effective
         // at startup only; toggling it requires a restart.
         bool appmode_no_main_refresh = false;
+        // mod55: adapter DNS pointed at the local Split DNS
+        // listener while Split runs with routed entries.
+        // Snapshot (JSON, exact static lists / DHCP mode per
+        // adapter) persisted BEFORE the change so a crash
+        // can restore it on next start; see
+        // main/SplitAdapterDns.hpp. No secrets in it.
+        bool split_adapter_dns_applied = false;
+        QString split_adapter_dns_snapshot = "";
         bool ms_services_proxy = true;
         bool ms_applied = false;
         QString ms_prev_winhttp_proxy = "";

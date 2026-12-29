@@ -151,6 +151,7 @@ set(PROJECT_SOURCES
         main/MsServices.cpp
         main/GamesCompat.cpp
         main/VpnTunDns.cpp
+        main/SplitAdapterDns.cpp
 
         3rdparty/base64.cpp
         3rdparty/qrcodegen.cpp

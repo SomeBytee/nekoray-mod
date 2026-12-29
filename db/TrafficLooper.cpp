@@ -108,10 +108,10 @@ namespace NekoRay::traffic {
             UpdateAll();
 
             // do conn list update
-            QJsonArray conn_list;
-            if (dataStore->connection_statistics) {
-                conn_list = get_connection_list();
-            }
+            // mod55: always poll for the connection log file;
+            // the UI connection list still only refreshes
+            // when the user enabled connection statistics.
+            QJsonArray conn_list = get_connection_list();
 
             loop_mutex.unlock();
 
@@ -125,6 +125,7 @@ namespace NekoRay::traffic {
                     if (item->id < 0) continue;
                     m->refresh_proxy_list(item->id);
                 }
+                m->logConnectionList(conn_list, "main-core");
                 if (dataStore->connection_statistics) {
                     m->refresh_connection_list(conn_list);
                 }

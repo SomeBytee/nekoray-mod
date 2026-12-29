@@ -1,4 +1,5 @@
 #include "ExternalProcess.hpp"
+#include "main/AppLog.hpp"
 #include "main/NekoRay.hpp"
 
 #include <QTimer>
@@ -21,10 +22,15 @@ namespace NekoRay::sys {
 
         if (managed) {
             connect(this, &QProcess::readyReadStandardOutput, this, [&]() {
-                MW_show_log_ext_vt100(readAllStandardOutput().trimmed());
+                auto out = readAllStandardOutput().trimmed();
+                // mod55: external-core output to logs/core-*.log
+                NekoRay::applog::Core("[" + tag + "] " + QString::fromUtf8(out));
+                MW_show_log_ext_vt100(out);
             });
             connect(this, &QProcess::readyReadStandardError, this, [&]() {
-                MW_show_log_ext_vt100(readAllStandardError().trimmed());
+                auto out = readAllStandardError().trimmed();
+                NekoRay::applog::Core("[" + tag + "] " + QString::fromUtf8(out));
+                MW_show_log_ext_vt100(out);
             });
             connect(this, &QProcess::errorOccurred, this, [&](QProcess::ProcessError error) {
                 if (!killed) {
@@ -45,7 +51,7 @@ namespace NekoRay::sys {
                     }
                 }
             });
-            MW_show_log_ext(tag, "[Starting] " + env.join(" ") + " " + program + " " + arguments.join(" "));
+            MW_show_log_ext(tag, "[Starting] " + program + " " + arguments.join(" ")); // mod55: env never logged (can carry secrets); applog redacts args
         }
 
         QProcess::setEnvironment(env);
@@ -76,11 +82,14 @@ namespace NekoRay::sys {
         ExternalProcess::arguments = args;
 
         connect(this, &QProcess::readyReadStandardOutput, this, [&]() {
-            MW_show_log(readAllStandardOutput().trimmed());
+            auto out = readAllStandardOutput().trimmed();
+            NekoRay::applog::Core("[main core] " + QString::fromUtf8(out)); // mod55
+            MW_show_log(out);
         });
         connect(this, &QProcess::readyReadStandardError, this, [&]() {
             auto log = readAllStandardError().trimmed();
             if (show_stderr) {
+                NekoRay::applog::Core("[main core] " + QString::fromUtf8(log)); // mod55
                 MW_show_log(log);
                 return;
             }

@@ -980,6 +980,22 @@ Full details: %1</source>
         <source>DNS: whenever any routed entry exists, conventional DNS (Windows Dnscache/svchost) is tunneled through the Split config, so AdGuard/adapter sees no query. Global scope: Direct/unlisted DNS queries may also be tunneled; their traffic stays direct. No routed entry: DNS untouched.</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Open logs folder</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Continuous redacted logs in the logs folder beside Nekoray</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Export diagnostics ZIP</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>ZIP with recent redacted logs + settings/Split snapshots, written in the program folder</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>DialogBasicSettings</name>
@@ -3883,6 +3899,49 @@ The file(s) may be in use. They are still in config/update-cache/.</source>
         <source>[Split] DNS Proxy off: no routed entry, so conventional DNS stays on your adapter DNS untouched (mod50).</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Open logs folder</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Export diagnostics ZIP</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Continuous redacted logs in the logs folder beside Nekoray</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>ZIP with recent redacted logs + settings/Split snapshots, written in the program folder</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[logs] Previous session did not exit cleanly; see logs/app-*.log in the program folder.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Logs folder could not be created in the program folder.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Diagnostics export failed: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[logs] Diagnostics export failed: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[logs] Diagnostics ZIP written: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Diagnostics ZIP written:
+%1
+
+It contains recent redacted logs and settings/Split snapshots (no passwords/tokens).</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>ProxyItem</name>
@@ -4345,6 +4404,30 @@ No profile is connected right now, so Through Nekoray proxy is unavailable — s
     </message>
     <message>
         <source>failed (%1)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split] DNS adapter switch OFF this session: server hostname could not be pinned first, so switching adapter DNS could bootstrap-loop. Adapter DNS untouched.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split] DNS WARNING: local DNS listener failed (%1); adapter DNS NOT switched, ProxiFyre DNS Proxy remains fallback.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split] DNS WARNING: local DNS self-test failed (%1); adapter DNS NOT switched (no dead DNS), ProxiFyre DNS Proxy remains fallback.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split] DNS local listener ready on 127.0.0.1:53%1, self-test OK (%2). Switching adapter DNS now (original snapshotted first, restored on Stop)...</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split] DNS restoring adapter DNS (%1)...</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split] DNS WARNING: adapter DNS restore incomplete (%1); snapshot kept, retried on next program start.</source>
         <translation type="unfinished"></translation>
     </message>
 </context>

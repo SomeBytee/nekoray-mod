@@ -529,6 +529,17 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
         tr("Total Split traffic since Split start, all entries plus "
            "any traffic that could not be attributed to an entry."));
     bottomRow->addWidget(totalSpeedLabel, 1);
+    // mod55: continuous logs + diagnostics export.
+    auto *openLogsBtn = new QPushButton(tr("Open logs folder"), this);
+    openLogsBtn->setToolTip(tr("Continuous redacted logs in the logs folder beside Nekoray"));
+    connect(openLogsBtn, &QPushButton::clicked, this,
+            [this] { mw->openLogsFolder(); });
+    bottomRow->addWidget(openLogsBtn);
+    auto *exportDiagBtn = new QPushButton(tr("Export diagnostics ZIP"), this);
+    exportDiagBtn->setToolTip(tr("ZIP with recent redacted logs + settings/Split snapshots, written in the program folder"));
+    connect(exportDiagBtn, &QPushButton::clicked, this,
+            [this] { mw->exportDiagnosticsZip(); });
+    bottomRow->addWidget(exportDiagBtn);
     auto *closeBtn = new QPushButton(tr("Close"), this);
     closeBtn->setObjectName(QStringLiteral("closeBtn"));
     bottomRow->addWidget(closeBtn);
@@ -667,6 +678,12 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
     connect(closeBtn, &QPushButton::clicked, this, &QDialog::accept);
     connect(applyBtn, &QPushButton::clicked, this, [this] {
         saveSettings();
+        // mod55: Apply event with the pending list
+        mw->logDiagnosticsEvent(
+            "[event] Split Apply clicked (panel), pending: " +
+            (pendingChanges().isEmpty()
+                 ? QString("(none)")
+                 : pendingChanges().join("; ")));
         QString err;
         setLiveLock(true);
         hintLabel->setText(tr("Applying…"));
@@ -680,7 +697,13 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
         refreshStatus();
     });
     connect(discardBtn, &QPushButton::clicked, this, [this] {
+        mw->logDiagnosticsEvent(
+            "[event] Split Discard clicked (panel), discarding pending: " +
+            (pendingChanges().isEmpty()
+                 ? QString("(none)")
+                 : pendingChanges().join("; ")));
         mw->restoreAppliedSplitSettings();
+        mw->logSplitSnapshot("Split Discard");
         fillProfiles(); fillApps();
         includeChildrenCheck->setChecked(NekoRay::dataStore->appmode_include_children);
         bypassLanCheck->setChecked(NekoRay::dataStore->appmode_bypass_lan);
@@ -1526,6 +1549,11 @@ void DialogAppMode::openDomainManager(const QString &scope, const QString &title
     });
     connect(applyBtn, &QPushButton::clicked, &dialog, [this, hint, refreshPending] {
         saveSettings();
+        mw->logDiagnosticsEvent(
+            "[event] Split Apply clicked (domain manager), pending: " +
+            (pendingChanges().isEmpty()
+                 ? QString("(none)")
+                 : pendingChanges().join("; ")));
         QString err;
         hint->setText(tr("Applying…"));
         if (!mw->applyLiveSplitEdit(&err))
@@ -1537,7 +1565,14 @@ void DialogAppMode::openDomainManager(const QString &scope, const QString &title
     });
     connect(discardBtn, &QPushButton::clicked, &dialog,
             [this, fill, hint, refreshPending] {
+                mw->logDiagnosticsEvent(
+                    "[event] Split Discard clicked (domain manager), "
+                    "discarding pending: " +
+                    (pendingChanges().isEmpty()
+                         ? QString("(none)")
+                         : pendingChanges().join("; ")));
                 mw->restoreAppliedSplitSettings();
+                mw->logSplitSnapshot("Split Discard (domain manager)");
                 fillProfiles();
                 fillApps();
                 includeChildrenCheck->setChecked(
