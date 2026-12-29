@@ -1,8 +1,15 @@
-# Nekoray 2.28-mod42 — Windows x64 (portable) PRE-RELEASE
+# Nekoray 2.28-mod43 — Windows x64 (portable) PRE-RELEASE
 
-> **mod42 PRE-RELEASE:** Routing IP/Domain lists are now
-> checkable like exe/folder lists — type/paste + Enter to add,
-> uncheck to disable without deleting, double-click to edit.
+> **mod43 PRE-RELEASE:** Split connection domain/IP rules —
+> global + per-app/folder lists, wildcard `*.example.com`,
+> [enable][TCP][UDP][Direct] per row, Direct checkbox on app
+> rows too (greys TCP/UDP). Per-app rules beat global, global
+> beats the app mode: Chrome Direct + `*.filtered.com` routed
+> tunnels only that domain; a Direct domain inside a tunneled
+> app stays direct on your system/adapter DNS. DNS follows
+> the final decision per connection (direct = system DNS,
+> routed = re-resolved through the Split config). No domain
+> rules = mod42 exactly.
 >
 > **⚠ BUG — mod38, mod39, mod40: do not download/test.**
 > mod41 = mod37 ⭐ PERFECT BUILD base exactly (VPN/Split/System
@@ -13,7 +20,7 @@
 >
 > **⚠ BUG — mod26, mod27, mod28: do not download/test.**
 > The DNS changes in mod26–mod28 broke Split connection.
-> **Latest is mod41. ⭐ PERFECT BUILD mod37.** Every new build is a
+> **Latest is mod42. ⭐ PERFECT BUILD mod42.** Every new build is a
 > **pre-release** until tested and promoted to latest.
 >
 > **⚠ BUG — mod23: do not download/test.** Split connection
@@ -27,6 +34,7 @@
 
 | Release | Status |
 |---|---|
+| mod43 | PRE-RELEASE (Split domain/IP rules) |
 | mod42 | ⭐ PERFECT BUILD — Latest (checkable IP/Domain routing lists) |
 | mod41 | Latest (mod37 base + glow Latest-only + update ZIP cache) |
 | mod40 | ⚠ BUG (pre-release) |

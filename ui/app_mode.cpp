@@ -972,7 +972,9 @@ namespace {
         const bool engineRestart =
             NekoRay::SerializeAppRoutingEntries(params.apps) !=
                 NekoRay::SerializeAppRoutingEntries(newParams.apps) ||
-            params.options.includeChildren != newParams.options.includeChildren;
+            params.options.includeChildren != newParams.options.includeChildren ||
+            NekoRay::SerializeSplitDomainRules(params.options.domainRules) !=
+                NekoRay::SerializeSplitDomainRules(newParams.options.domainRules);
         QString err;
         if (engineRestart && !PrecheckEngine(newParams, &err)) return failKept(err);
         QSharedPointer<NekoRay::BuildConfigResult> result;
@@ -1499,6 +1501,8 @@ namespace {
         // captures DNS (see main/AppMode.hpp). The stored value
         // stays in the config file, harmless.
         params->options.bypassLan = NekoRay::dataStore->appmode_bypass_lan;
+        params->options.domainRules =
+            NekoRay::ParseSplitDomainRules(NekoRay::dataStore->appmode_domain_rules);
         params->appDir = QApplication::applicationDirPath();
         params->coreToken = NekoRay::dataStore->core_token;
         params->isNekoBox = IS_NEKO_BOX;
@@ -1516,9 +1520,10 @@ namespace {
     QString SplitConfigKey(const StartParams &params) {
         // mod31: no DNS digit (option removed/ignored); LAN
         // digit stays because it changes the private config.
-        return QStringLiteral("%1|%2|%3%4")
+        return QStringLiteral("%1|%2|%3%4|%5")
             .arg(params.ent != nullptr ? params.ent->id : -1919)
             .arg(NekoRay::SerializeAppRoutingEntries(params.apps))
+            .arg(NekoRay::SerializeSplitDomainRules(params.options.domainRules))
             .arg(params.options.includeChildren ? 1 : 0)
             .arg(params.options.bypassLan ? 1 : 0);
     }
@@ -1599,8 +1604,9 @@ bool MainWindow::startAppMode(QString *errorOut) {
                      "through the Split config."));
 
     int exclusionCount = 0;
-    const QString exclusionSnapshot =
-        NekoRay::SplitExclusionSnapshot(params.apps, &exclusionCount);
+    const QString exclusionSnapshot = NekoRay::SplitExclusionSnapshot(
+        NekoRay::SplitEntriesWithEffectiveModes(params.apps, params.options.domainRules),
+        &exclusionCount);
     const bool noRefresh = params.noRefresh;
     const quint64 gen = session->generation;
     UiCallbacks ui;

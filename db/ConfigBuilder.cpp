@@ -129,7 +129,9 @@ namespace NekoRay {
         // toggle). Default: the snapshot fixed at Split start.
         const QString snapshot =
             dataStore->split_no_refresh_effective
-                ? SplitExclusionSnapshot(ParseAppRoutingEntries(dataStore->appmode_apps))
+                ? SplitExclusionSnapshot(SplitEntriesWithEffectiveModes(
+                      ParseAppRoutingEntries(dataStore->appmode_apps),
+                      ParseSplitDomainRules(dataStore->appmode_domain_rules)))
                 : dataStore->split_exclusion_entries;
         QStringList classifyWarnings;
         (void)SplitExclusionEntrySets(snapshot, &classifyWarnings);

@@ -1511,3 +1511,6 @@ test/mod41_harness.cpp 21 checks both trees.
 
 ## §48 mod42
 Routing IP/Domain six lists checkable like app lists: checkbox enable/disable (#disabled: lines in existing keys, config generation skips #), input type/paste Enter/Add multi-entry, Remove selected/Delete, double-click edit. Preset/Custom/Default unchanged. Harness test/mod42_harness.cpp 18 checks both trees.
+
+## §49 mod43
+Split domain/IP rules: storage appmode_domain_rules (scope TAB mode TAB pattern, #disabled: prefix; empty scope=global, else app entry text). Direct checkbox per app/domain row greys TCP/UDP. Effective capture = app routed protocols union applicable routed domain protocols (engine + main chain snapshot); private core rule order per-app domain/IP > global domain/IP > sniffed-domain rescue > LAN > entry inbound, direct/unchecked protocols bypass when domain rules exist. Direct DNS: V2Ray freedom AsIs + localhost DNS server for direct domains; sing-box dns-direct underlying:// detour bypass + DNS rules (routed patterns first). Routed re-resolves by hostname through Split config. No domain rules = mod42 exactly. Harness test/mod43_harness.cpp 33 checks.

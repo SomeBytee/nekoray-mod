@@ -173,6 +173,7 @@ namespace NekoRay {
         int appmode_profile_id = -1919;
         QString appmode_profile_name = "";
         QString appmode_apps = "";
+        QString appmode_domain_rules = ""; // mod43
         // mod16 ProxiFyre options (all default on).
         bool appmode_include_children = true;
         bool appmode_dns_proxy = true;

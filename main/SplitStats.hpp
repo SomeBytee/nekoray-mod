@@ -87,6 +87,7 @@
 
 #include "main/AppRoutingEntries.hpp"
 #include "main/SplitExclusion.hpp"
+#include "main/SplitDomainRules.hpp"
 
 namespace NekoRay::splitstats {
 
@@ -416,7 +417,8 @@ namespace NekoRay::splitstats {
     // rules either target the same entry outbound or are the
     // deliberate direct exceptions.
     inline QJsonArray SplitEntryInboundRulesV2Ray(const QList<AppRoutingEntry> &apps,
-                                                  int span) {
+                                                  int span,
+                                                  const QList<SplitDomainRule> &domainRules = {}) {
         QJsonArray rules;
         const auto enabled = SplitEnabledEntries(apps);
         for (int i = 0; i < span - 1; i++) {
@@ -440,11 +442,26 @@ namespace NekoRay::splitstats {
                 if (!network.isEmpty()) rule[QStringLiteral("network")] = network;
                 rules += rule;
             }
+            // mod43: with domain rules, protocols the app leaves
+            // direct stay direct in the private core too (they
+            // were captured only so domain rules could match).
+            if (HasEnabledSplitDomainRules(domainRules) && i < enabled.size()) {
+                for (const auto &network : {QStringLiteral("tcp"), QStringLiteral("udp")}) {
+                    if (networks.contains(network)) continue;
+                    rules += QJsonObject{
+                        {QStringLiteral("type"), QStringLiteral("field")},
+                        {QStringLiteral("inboundTag"), QJsonArray{SplitEntryInboundTag(i)}},
+                        {QStringLiteral("network"), network},
+                        {QStringLiteral("outboundTag"), QStringLiteral("bypass")},
+                    };
+                }
+            }
         }
         return rules;
     }
     inline QJsonArray SplitEntryInboundRulesSingBox(const QList<AppRoutingEntry> &apps,
-                                                    int span) {
+                                                    int span,
+                                                    const QList<SplitDomainRule> &domainRules = {}) {
         QJsonArray rules;
         const auto enabled = SplitEnabledEntries(apps);
         for (int i = 0; i < span - 1; i++) {
@@ -466,6 +483,117 @@ namespace NekoRay::splitstats {
                 };
                 if (!network.isEmpty()) rule[QStringLiteral("network")] = network;
                 rules += rule;
+            }
+            if (HasEnabledSplitDomainRules(domainRules) && i < enabled.size()) {
+                for (const auto &network : {QStringLiteral("tcp"), QStringLiteral("udp")}) {
+                    if (networks.contains(network)) continue;
+                    rules += QJsonObject{
+                        {QStringLiteral("inbound"), QJsonArray{SplitEntryInboundTag(i)}},
+                        {QStringLiteral("network"), network},
+                        {QStringLiteral("outbound"), QStringLiteral("bypass")},
+                    };
+                }
+            }
+        }
+        return rules;
+    }
+
+    QJsonArray SplitAllInboundTags(const QString &baseTag, int span);
+    // ---- mod43 domain/IP rule builders ----
+    // Per-app rules first (own inbound only), then global rules
+    // (per inbound, routed traffic attributed to that entry).
+    // Direct rule -> bypass: destination hostname is resolved
+    // by the direct outbound via system/underlying DNS (wired
+    // in AppMode.hpp), never Split DNS. Routed rule -> entry
+    // outbound, hostname re-resolved through Split config.
+    inline QJsonArray SplitDomainRulesV2Ray(const QList<AppRoutingEntry> &apps, int span,
+                                            bool entryOutbounds,
+                                            const QList<SplitDomainRule> &domainRules) {
+        QJsonArray rules;
+        if (!HasEnabledSplitDomainRules(domainRules)) return rules;
+        const auto enabled = SplitEnabledEntries(apps);
+        auto add = [&](const SplitDomainRule &r, const QString &inbound, const QString &outbound) {
+            QStringList networks;
+            if (r.mode == SplitAppMode::Direct) networks = QStringList{QString()};
+            else {
+                if (SplitModeTcpViaConfig(r.mode)) networks << QStringLiteral("tcp");
+                if (SplitModeUdpViaConfig(r.mode)) networks << QStringLiteral("udp");
+                if (networks.size() == 2) networks = QStringList{QString()};
+            }
+            for (const auto &network : networks) {
+                QJsonObject rule{{QStringLiteral("type"), QStringLiteral("field")},
+                                 {QStringLiteral("inboundTag"), QJsonArray{inbound}},
+                                 {QStringLiteral("outboundTag"), outbound}};
+                if (r.isIp()) rule[QStringLiteral("ip")] = QJsonArray{r.pattern};
+                else rule[QStringLiteral("domain")] =
+                    QJsonArray{QStringLiteral("domain:") + r.domainSuffix()};
+                if (!network.isEmpty()) rule[QStringLiteral("network")] = network;
+                rules += rule;
+            }
+        };
+        // Per-app first.
+        for (int i = 0; i < enabled.size(); i++)
+            for (const auto &r : domainRules)
+                if (r.enabled && !r.scope.isEmpty() && SplitDomainRuleAppliesTo(r, enabled[i]))
+                    add(r, SplitEntryInboundTag(i),
+                        r.mode == SplitAppMode::Direct ? QStringLiteral("bypass")
+                        : entryOutbounds ? SplitEntryTag(i) : SplitProxyTag());
+        // Global, per inbound.
+        for (const auto &r : domainRules) {
+            if (!r.enabled || !r.scope.isEmpty()) continue;
+            if (r.mode == SplitAppMode::Direct) {
+                // one rule, all inbounds
+                QJsonObject rule{{QStringLiteral("type"), QStringLiteral("field")},
+                                 {QStringLiteral("inboundTag"), SplitAllInboundTags(QStringLiteral("socks-in"), span)},
+                                 {QStringLiteral("outboundTag"), QStringLiteral("bypass")}};
+                if (r.isIp()) rule[QStringLiteral("ip")] = QJsonArray{r.pattern};
+                else rule[QStringLiteral("domain")] = QJsonArray{QStringLiteral("domain:") + r.domainSuffix()};
+                rules += rule;
+            } else {
+                for (int i = 0; i < enabled.size(); i++)
+                    add(r, SplitEntryInboundTag(i), entryOutbounds ? SplitEntryTag(i) : SplitProxyTag());
+                add(r, QStringLiteral("socks-in"), SplitProxyTag());
+            }
+        }
+        return rules;
+    }
+    inline QJsonArray SplitDomainRulesSingBox(const QList<AppRoutingEntry> &apps, int span,
+                                              bool entryOutbounds,
+                                              const QList<SplitDomainRule> &domainRules) {
+        QJsonArray rules;
+        if (!HasEnabledSplitDomainRules(domainRules)) return rules;
+        const auto enabled = SplitEnabledEntries(apps);
+        auto add = [&](const SplitDomainRule &r, const QJsonArray &inbounds, const QString &outbound) {
+            QStringList networks;
+            if (r.mode == SplitAppMode::Direct) networks = QStringList{QString()};
+            else {
+                if (SplitModeTcpViaConfig(r.mode)) networks << QStringLiteral("tcp");
+                if (SplitModeUdpViaConfig(r.mode)) networks << QStringLiteral("udp");
+                if (networks.size() == 2) networks = QStringList{QString()};
+            }
+            for (const auto &network : networks) {
+                QJsonObject rule{{QStringLiteral("inbound"), inbounds},
+                                 {QStringLiteral("outbound"), outbound}};
+                if (r.isIp()) rule[QStringLiteral("ip_cidr")] = QJsonArray{r.pattern};
+                else rule[QStringLiteral("domain_suffix")] = QJsonArray{r.domainSuffix()};
+                if (!network.isEmpty()) rule[QStringLiteral("network")] = network;
+                rules += rule;
+            }
+        };
+        for (int i = 0; i < enabled.size(); i++)
+            for (const auto &r : domainRules)
+                if (r.enabled && !r.scope.isEmpty() && SplitDomainRuleAppliesTo(r, enabled[i]))
+                    add(r, QJsonArray{SplitEntryInboundTag(i)},
+                        r.mode == SplitAppMode::Direct ? QStringLiteral("bypass")
+                        : entryOutbounds ? SplitEntryTag(i) : SplitProxyTag());
+        for (const auto &r : domainRules) {
+            if (!r.enabled || !r.scope.isEmpty()) continue;
+            if (r.mode == SplitAppMode::Direct) {
+                add(r, SplitAllInboundTags(QStringLiteral("mixed-in"), span), QStringLiteral("bypass"));
+            } else {
+                for (int i = 0; i < enabled.size(); i++)
+                    add(r, QJsonArray{SplitEntryInboundTag(i)}, entryOutbounds ? SplitEntryTag(i) : SplitProxyTag());
+                add(r, QJsonArray{QStringLiteral("mixed-in")}, SplitProxyTag());
             }
         }
         return rules;
@@ -584,7 +712,8 @@ namespace NekoRay::splitstats {
     // poisoned IP). entryOutbounds=false (no "proxy" outbound
     // to duplicate): one rule, everything -> proxy.
     inline QJsonArray SplitSniffedDomainRulesV2Ray(const QList<AppRoutingEntry> &apps,
-                                                   int span, bool entryOutbounds) {
+                                                   int span, bool entryOutbounds,
+                                                   const QList<SplitDomainRule> &domainRules = {}) {
         QJsonArray rules;
         const auto enabled = SplitEnabledEntries(apps);
         QJsonArray unattributed{QStringLiteral("socks-in")};
@@ -592,7 +721,17 @@ namespace NekoRay::splitstats {
             const bool entryRule = entryOutbounds && i < enabled.size() &&
                                    !SplitEntryNetworks(enabled[i]).isEmpty();
             if (!entryRule) {
-                unattributed += SplitEntryInboundTag(i);
+                if (HasEnabledSplitDomainRules(domainRules) && i < enabled.size() &&
+                    enabled[i].mode == SplitAppMode::Direct) {
+                    // mod43: Direct app captured only for domain
+                    // rules; unmatched sniffed domains stay direct.
+                    rules += QJsonObject{
+                        {QStringLiteral("type"), QStringLiteral("field")},
+                        {QStringLiteral("inboundTag"), QJsonArray{SplitEntryInboundTag(i)}},
+                        {QStringLiteral("domain"), QJsonArray{QStringLiteral("regexp:.+")}},
+                        {QStringLiteral("outboundTag"), QStringLiteral("bypass")},
+                    };
+                } else unattributed += SplitEntryInboundTag(i);
                 continue;
             }
             const auto networks = SplitEntryNetworks(enabled[i]);
@@ -610,6 +749,18 @@ namespace NekoRay::splitstats {
                 if (!network.isEmpty()) rule[QStringLiteral("network")] = network;
                 rules += rule;
             }
+            if (HasEnabledSplitDomainRules(domainRules)) {
+                for (const auto &network : {QStringLiteral("tcp"), QStringLiteral("udp")}) {
+                    if (networks.contains(network)) continue;
+                    rules += QJsonObject{
+                        {QStringLiteral("type"), QStringLiteral("field")},
+                        {QStringLiteral("inboundTag"), QJsonArray{SplitEntryInboundTag(i)}},
+                        {QStringLiteral("domain"), QJsonArray{QStringLiteral("regexp:.+")}},
+                        {QStringLiteral("network"), network},
+                        {QStringLiteral("outboundTag"), QStringLiteral("bypass")},
+                    };
+                }
+            }
         }
         rules += QJsonObject{
             {QStringLiteral("type"), QStringLiteral("field")},
@@ -620,7 +771,8 @@ namespace NekoRay::splitstats {
         return rules;
     }
     inline QJsonArray SplitSniffedDomainRulesSingBox(const QList<AppRoutingEntry> &apps,
-                                                     int span, bool entryOutbounds) {
+                                                     int span, bool entryOutbounds,
+                                                     const QList<SplitDomainRule> &domainRules = {}) {
         QJsonArray rules;
         const auto enabled = SplitEnabledEntries(apps);
         QJsonArray unattributed{QStringLiteral("mixed-in")};
@@ -628,7 +780,14 @@ namespace NekoRay::splitstats {
             const bool entryRule = entryOutbounds && i < enabled.size() &&
                                    !SplitEntryNetworks(enabled[i]).isEmpty();
             if (!entryRule) {
-                unattributed += SplitEntryInboundTag(i);
+                if (HasEnabledSplitDomainRules(domainRules) && i < enabled.size() &&
+                    enabled[i].mode == SplitAppMode::Direct) {
+                    rules += QJsonObject{
+                        {QStringLiteral("inbound"), QJsonArray{SplitEntryInboundTag(i)}},
+                        {QStringLiteral("domain_regex"), QJsonArray{QStringLiteral(".+")}},
+                        {QStringLiteral("outbound"), QStringLiteral("bypass")},
+                    };
+                } else unattributed += SplitEntryInboundTag(i);
                 continue;
             }
             const auto networks = SplitEntryNetworks(enabled[i]);
@@ -643,6 +802,17 @@ namespace NekoRay::splitstats {
                 };
                 if (!network.isEmpty()) rule[QStringLiteral("network")] = network;
                 rules += rule;
+            }
+            if (HasEnabledSplitDomainRules(domainRules)) {
+                for (const auto &network : {QStringLiteral("tcp"), QStringLiteral("udp")}) {
+                    if (networks.contains(network)) continue;
+                    rules += QJsonObject{
+                        {QStringLiteral("inbound"), QJsonArray{SplitEntryInboundTag(i)}},
+                        {QStringLiteral("domain_regex"), QJsonArray{QStringLiteral(".+")}},
+                        {QStringLiteral("network"), network},
+                        {QStringLiteral("outbound"), QStringLiteral("bypass")},
+                    };
+                }
             }
         }
         rules += QJsonObject{

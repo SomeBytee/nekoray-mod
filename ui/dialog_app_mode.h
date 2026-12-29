@@ -11,6 +11,7 @@ class QComboBox;
 class QFile;
 class QLabel;
 class QListWidget;
+class QLineEdit;
 class QNetworkAccessManager;
 class QNetworkReply;
 class QPlainTextEdit;
@@ -41,6 +42,11 @@ private:
     QLabel *hintLabel = nullptr;
     QPushButton *startStopBtn = nullptr; // mod22: at TOP of panel
     QPushButton *removeBtn = nullptr;
+    // mod43 domain/IP rules
+    QListWidget *domainList = nullptr;
+    QComboBox *domainScopeCombo = nullptr;
+    QLineEdit *domainInput = nullptr;
+    QPushButton *domainRemoveBtn = nullptr;
     QPushButton *pingBtn = nullptr; // mod13
     QLabel *pingLabel = nullptr;    // mod13
     QSharedPointer<std::atomic<bool>> pingCancel; // mod13, non-null while pinging
@@ -81,6 +87,8 @@ private:
 
     void fillProfiles();
     void fillApps();
+    void fillDomainRules();
+    void saveDomainRules();
     void refreshAppItem(class QListWidgetItem *item); // mod19 mode label/tooltip
     void saveSettings();
     void refreshStatus();
