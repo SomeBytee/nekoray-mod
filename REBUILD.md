@@ -1543,3 +1543,19 @@ top; panel+manager no scroll wrapper, layout shrinks with
 window (list takes slack), sizes remembered
 config/dialog-sizes.ini keys app-mode-mod47 /
 app-mode-domain-manager. Harness test/mod47_harness.cpp.
+
+## §54 mod48
+Update-cache management: AppUpdate helpers list/total/remove
+one/clear all (known release ZIP names + .sha256 sidecars
+only, symlinks/dirs/unknown files refused); Downgrade picker
+cache row size + Delete cached version + Clear cache with
+confirm + in-place refresh. Crash fix: Split rows looked up
+by text+group (findSplitItem), refreshAppItem validates
+membership by pointer comparison — Domains lambda no longer
+dereferences an item fillApps() deleted during the modal
+manager (dump c0000005 refreshAppItem vtable garbage).
+Stuck-Apply fix: no-op apply (config key unchanged, e.g.
+global group cap) bumps result seq + snapshots; 20 s
+checkLiveApplyTimeout watchdog in panel/manager/apply
+unlocks and keeps pending for retry/Discard.
+Harness test/mod48_harness.cpp.

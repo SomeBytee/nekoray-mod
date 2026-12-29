@@ -1,5 +1,17 @@
-# Nekoray 2.28-mod47 — Windows x64 (portable) PRE-RELEASE
+# Nekoray 2.28-mod48 — Windows x64 (portable) PRE-RELEASE
 
+> **mod48 PRE-RELEASE:** Update-cache management in the
+> Downgrade picker (total size, Delete cached version, Clear
+> cache — confirm first, installed version/config untouched).
+> Crash fix (dump 2026-12-29): Domains button refreshed a
+> list item deleted while the modal manager was open
+> (fillApps on Discard) — rows now looked up by text, stale
+> items never dereferenced. Stuck-Apply fix: no-op applies
+> (e.g. global group cap) complete the queue instead of
+> locking on Applying… forever, plus a 20 s watchdog that
+> unlocks Apply/Discard (panel or manager) if the worker
+> hangs. Latest mod44, ⭐ perfect mod42.
+>
 > **mod47 PRE-RELEASE:** Split UI fixes. Domain/IP manager
 > has its own **Apply/Discard** (no back-and-forth to the
 > panel) and **Import preset** domain sets (YouTube, Twitch,
@@ -75,6 +87,7 @@
 | Release | Status |
 |---|---|
 | mod44 | Latest (Split UI correction + domain groups) |
+| mod48 | PRE-RELEASE (update-cache clear, Apply crash/stuck fixes) |
 | mod47 | PRE-RELEASE (Split UI: manager Apply/Discard, presets, top Apply, shrinkable) |
 | mod46 | PRE-RELEASE (live-edit isolation + staged Apply) |
 | mod45 | PRE-RELEASE (live Split editing, queued) |

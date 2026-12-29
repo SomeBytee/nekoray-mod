@@ -237,6 +237,8 @@ private:
     QString appModeAppliedConfigKey;
     // mod45 live edit queue: one change at a time while Running.
     bool appModeLiveApplying = false;
+    qint64 appModeLiveApplyStartedMs = 0; // mod48 watchdog
+    bool checkLiveApplyTimeout(); // mod48: unlock if worker stuck >30s
     quint64 appModeLiveResultSeq = 0; // bumped on each live result
     bool appModeLiveLastOk = true;
     QString appModeLiveLastError;

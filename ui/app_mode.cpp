@@ -19,6 +19,7 @@
 #include <QColor>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QDateTime>
 #include <QFile>
 #include <QFileInfo>
 #include <QIcon>
@@ -856,7 +857,7 @@ namespace {
         bool ready = false;
         QElapsedTimer wait;
         wait.start();
-        while (wait.elapsed() < 30000) {
+        while (wait.elapsed() < 20000) {
             if (Cancelled(cycle)) return StepResult::Cancelled;
             if (!EngineAlive(s)) break;
             if (NewEngineLogContains(proxifyreDir, logSnapshot,
@@ -1936,7 +1937,22 @@ void MainWindow::restoreAppliedSplitSettings() {
 bool MainWindow::restartAppModeForConfigChange(QString *errorOut) {
     return applyLiveSplitEdit(errorOut);
 }
+bool MainWindow::checkLiveApplyTimeout() {
+    if (!appModeLiveApplying || appModeLiveApplyStartedMs <= 0) return false;
+    if (QDateTime::currentMSecsSinceEpoch() - appModeLiveApplyStartedMs < 20000)
+        return false;
+    // mod48: never stay Applying... forever. Unlock; the worker
+    // may still finish later and report its real result then.
+    appModeLiveApplying = false;
+    appModeLiveLastOk = false;
+    appModeLiveLastError = tr("apply timed out after 20 s (config may be unavailable; rules stay pending); controls unlocked, pending changes kept — Apply again or Discard.");
+    appModeLiveResultSeq++;
+    appModeAppliedConfigKey.clear(); // allow retry of same change
+    show_log_impl("[Split] " + appModeLiveLastError);
+    return true;
+}
 bool MainWindow::applyLiveSplitEdit(QString *errorOut) {
+    checkLiveApplyTimeout();
     auto failNow = [&](const QString &msg) {
         if (errorOut != nullptr) *errorOut = msg;
         show_log_impl("[Split] " + msg);
@@ -1953,7 +1969,15 @@ bool MainWindow::applyLiveSplitEdit(QString *errorOut) {
     QString validationError;
     if (!BuildSplitStartParams(&params, &validationError, true))
         return failNow(validationError);
-    if (SplitConfigKey(params) == appModeAppliedConfigKey) return true;
+    if (SplitConfigKey(params) == appModeAppliedConfigKey) {
+        // mod48: no-op apply must still complete the queue
+        // (global group cap edits can land here) — otherwise
+        // the panel stayed locked on Applying... forever.
+        snapshotAppliedSplitSettings();
+        appModeLiveApplying = false; appModeLiveLastOk = true;
+        appModeLiveLastError.clear(); appModeLiveResultSeq++;
+        return true;
+    }
     auto session = currentSession;
     {
         std::lock_guard<std::mutex> lock(session->reloadMutex);
@@ -1963,6 +1987,7 @@ bool MainWindow::applyLiveSplitEdit(QString *errorOut) {
         session->reloadPending = true;
     }
     appModeLiveApplying = true;
+    appModeLiveApplyStartedMs = QDateTime::currentMSecsSinceEpoch();
     appModeAppliedConfigKey = SplitConfigKey(params);
     show_log_impl(tr("[Split] Applying live change…"));
     return true;
@@ -1970,6 +1995,9 @@ bool MainWindow::applyLiveSplitEdit(QString *errorOut) {
 }
 
 void MainWindow::applyAppModeFinal(quint64 generation) {
+    if (appModeLiveApplying) { // mod48: never leave Apply locked
+        appModeLiveApplying = false; appModeLiveResultSeq++;
+    }
     auto session = currentSession;
     if (session == nullptr || session->generation != generation) return; // stale
     if (session->finalApplied.exchange(true)) return;                    // already applied

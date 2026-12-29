@@ -21,6 +21,8 @@
 #include <QVector>
 #include <QtMath>
 
+#include <algorithm>
+
 namespace NekoRay::appupdate {
 
     inline const QString &RepoApiLatestUrl() {
@@ -722,7 +724,9 @@ namespace NekoRay::appupdate {
     // version already downloaded needs no re-download. config/
     // is excluded from the update copy, so the cache survives
     // every upgrade/downgrade. All versions are kept (no
-    // pruning); delete files there manually to reclaim space.
+    // automatic pruning); mod48 adds cache management to the
+    // Downgrade version picker (total size, delete one cached
+    // version, clear the whole cache) to reclaim space.
     // A "<zip>.sha256" sidecar records the verified hash.
     inline QString UpdateCacheDir(const QString &appDir) {
         return appDir + QStringLiteral("/config/update-cache");
@@ -779,6 +783,168 @@ namespace NekoRay::appupdate {
                 side.write(sha256.trimmed().toLower().toUtf8() + "\n");
         }
         return dest;
+    }
+
+    // mod48: update-cache management for the Downgrade version
+    // picker. Safety rule for every helper below: only a known
+    // release ZIP name (nekoray-<version>-windows64.zip, exact
+    // file name, no path separators, no .part) and its
+    // "<zip>.sha256" sidecar, directly inside
+    // config/update-cache/, are ever listed, counted or
+    // deleted. Anything else there (the user's own files,
+    // other ZIPs, .part leftovers, subfolders and their
+    // contents, directories or symlinks wearing a cache name)
+    // is never touched.
+    inline bool IsKnownCacheZipName(const QString &name) {
+        return QRegularExpression(
+                   QStringLiteral("^nekoray-\\d+\\.\\d+(?:-mod\\d+)?"
+                                  "-windows64\\.zip$"),
+                   QRegularExpression::CaseInsensitiveOption)
+            .match(name)
+            .hasMatch();
+    }
+    inline bool IsKnownCacheSidecarName(const QString &name) {
+        return name.endsWith(QStringLiteral(".sha256"), Qt::CaseInsensitive) &&
+               IsKnownCacheZipName(name.left(name.size() - 7));
+    }
+    inline bool IsKnownCacheFileName(const QString &name) {
+        return IsKnownCacheZipName(name) || IsKnownCacheSidecarName(name);
+    }
+
+    // One cached version: its ZIP plus sidecar (either may be
+    // absent alone — an orphan sidecar is still listed/counted
+    // so Clear cache can reclaim it). Sizes in bytes.
+    struct UpdateCacheEntry {
+        QString name; // ZIP file name, e.g. nekoray-2.28-mod42-windows64.zip
+        QString path; // full path of the ZIP inside the cache dir
+        qint64 zipSize = 0;
+        qint64 sidecarSize = 0;
+        bool hasZip = false;
+        qint64 totalSize() const { return zipSize + sidecarSize; }
+    };
+
+    // All cache entries, oldest version first. A missing cache
+    // dir lists as empty. Symlinks are not cache files and are
+    // skipped (never counted, never deleted).
+    inline QVector<UpdateCacheEntry> ListUpdateCacheEntries(const QString &appDir) {
+        QVector<UpdateCacheEntry> entries;
+        const QDir dir(UpdateCacheDir(appDir));
+        const auto infos =
+            dir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot, QDir::Name);
+        for (const auto &fi: infos) {
+            const QString name = fi.fileName();
+            if (fi.isSymLink() || !IsKnownCacheFileName(name)) continue;
+            const bool sidecar = IsKnownCacheSidecarName(name);
+            const QString base = sidecar ? name.left(name.size() - 7) : name;
+            UpdateCacheEntry *entry = nullptr;
+            for (auto &e: entries) {
+                if (e.name == base) {
+                    entry = &e;
+                    break;
+                }
+            }
+            if (entry == nullptr) {
+                entries += UpdateCacheEntry{base, dir.filePath(base), 0, 0, false};
+                entry = &entries.last();
+            }
+            if (sidecar) entry->sidecarSize = fi.size();
+            else {
+                entry->zipSize = fi.size();
+                entry->hasZip = true;
+            }
+        }
+        std::sort(entries.begin(), entries.end(),
+                  [](const UpdateCacheEntry &a, const UpdateCacheEntry &b) {
+                      const int cmp = CompareVersions(VersionFromFileName(a.name),
+                                                      VersionFromFileName(b.name));
+                      if (cmp != 0) return cmp < 0;
+                      return a.name.compare(b.name, Qt::CaseInsensitive) < 0;
+                  });
+        return entries;
+    }
+
+    // Total bytes the cache occupies (ZIPs + sidecars, orphan
+    // sidecars included; unknown files never counted).
+    inline qint64 UpdateCacheTotalSize(const QString &appDir) {
+        qint64 total = 0;
+        for (const auto &e: ListUpdateCacheEntries(appDir)) total += e.totalSize();
+        return total;
+    }
+
+    // "0 B", "512 B", "1.5 KB", "120.7 MB", "1.2 GB" (1024-based,
+    // matching FormatMb's MiB).
+    inline QString FormatUpdateCacheSize(qint64 bytes) {
+        if (bytes < 1024) return QStringLiteral("%1 B").arg(qMax<qint64>(0, bytes));
+        if (bytes < 1024 * 1024)
+            return QStringLiteral("%1 KB")
+                .arg(QString::number(bytes / 1024.0, 'f', 1));
+        if (bytes < qint64(1024) * 1024 * 1024)
+            return QStringLiteral("%1 MB").arg(FormatMb(bytes));
+        return QStringLiteral("%1 GB")
+            .arg(QString::number(bytes / 1073741824.0, 'f', 1));
+    }
+
+    struct UpdateCacheRemovalResult {
+        QStringList removedNames;
+        QStringList failedNames; // known cache files left in place
+        qint64 removedBytes = 0;
+        bool ok() const { return failedNames.isEmpty(); }
+    };
+
+    // Delete one known cache file by full path. Absent is fine
+    // (idempotent); a directory/symlink wearing the name, or a
+    // remove() failure (e.g. locked), is reported in
+    // failedNames and left exactly as it was.
+    inline void RemoveOneCacheFile(const QString &path, const QString &name,
+                                   UpdateCacheRemovalResult *result) {
+        const QFileInfo fi(path);
+        if (!fi.exists() && !fi.isSymLink()) return;
+        if (fi.isSymLink() || !fi.isFile() || !QFile::remove(path)) {
+            result->failedNames << name;
+            return;
+        }
+        result->removedNames << name;
+        result->removedBytes += fi.size();
+    }
+
+    // Delete one cached version (ZIP + sidecar) by asset name.
+    // The name must be an exact known release ZIP name — a
+    // path, an unknown file or a .part is refused (reported in
+    // failedNames, nothing deleted), so this can never reach
+    // outside config/update-cache/. Deleting a version that is
+    // not cached is a no-op success. If the ZIP cannot be
+    // removed its sidecar is kept, so the pair stays coherent
+    // for a retry.
+    inline UpdateCacheRemovalResult RemoveCachedZip(const QString &appDir,
+                                                    const QString &assetName) {
+        UpdateCacheRemovalResult result;
+        if (!IsKnownCacheZipName(assetName)) {
+            result.failedNames << assetName;
+            return result;
+        }
+        const QString path = UpdateCacheDir(appDir) + "/" + assetName;
+        RemoveOneCacheFile(path, assetName, &result);
+        if (result.ok())
+            RemoveOneCacheFile(path + QStringLiteral(".sha256"),
+                               assetName + QStringLiteral(".sha256"), &result);
+        return result;
+    }
+
+    // Delete every cached ZIP + sidecar (orphan sidecars
+    // included). Only known cache file names directly inside
+    // config/update-cache/ are removed; every other file,
+    // subfolder and symlink there is left alone. A missing
+    // cache dir is a no-op success.
+    inline UpdateCacheRemovalResult ClearUpdateCache(const QString &appDir) {
+        UpdateCacheRemovalResult result;
+        const QDir dir(UpdateCacheDir(appDir));
+        const auto infos =
+            dir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot, QDir::Name);
+        for (const auto &fi: infos) {
+            if (!IsKnownCacheFileName(fi.fileName())) continue;
+            RemoveOneCacheFile(fi.filePath(), fi.fileName(), &result);
+        }
+        return result;
     }
 
     // The apply-update .bat: waits for Nekoray + its cores to exit

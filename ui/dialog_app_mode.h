@@ -102,6 +102,10 @@ private:
     void openDomainManager(const QString &scope, const QString &title);
     void migrateDomainStorage(); // mod44: mod43 global -> Global group
     void refreshAppItem(class QListWidgetItem *item); // mod19 mode label/tooltip
+    // mod48 crash fix: rows are looked up by text+group, never
+    // captured raw — fillApps() (Discard/add/remove) deletes
+    // items while modal/lambda captures may still fire.
+    class QListWidgetItem *findSplitItem(const QString &text, bool isGroup);
     void saveSettings();
     void refreshStatus();
     void refreshStats(); // mod22: per-entry + total live speed (1 s timer)

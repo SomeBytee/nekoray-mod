@@ -870,6 +870,10 @@ void MainWindow::downloadAndInstallRelease(const ReleaseInfo &info,
 // the current version, mod18 PERFECT BUILD and BUG mod10-16+23;
 // the picked version (older or newer) downloads and installs
 // through the same verified path as Update app.
+// mod48: the picker also manages the mod41 update cache — it
+// shows the total cache size, can delete the selected
+// version's cached ZIP, and can clear the whole cache (both
+// confirmed first, picker markers/size refreshed in place).
 void MainWindow::DowngradeVersion() {
     if (updateBusy) {
         show_log_impl(tr("[Update] Already checking/downloading..."));
@@ -919,7 +923,9 @@ void MainWindow::DowngradeVersion() {
             return;
         }
         const QString current = NKR_VERSION;
+        const QString appDir = QApplication::applicationDirPath();
         QDialog picker(this);
+        QDialog *pickerPtr = &picker; // for lambdas (picker is not copyable)
         picker.setWindowTitle(title);
         picker.resize(580, 480);
         auto *layout = new QVBoxLayout(&picker);
@@ -939,8 +945,7 @@ void MainWindow::DowngradeVersion() {
             const auto rowAsset = SelectZipAsset(info);
             auto *item = new QListWidgetItem(
                 FormatReleaseRow(info, current,
-                                 IsZipCached(QApplication::applicationDirPath(),
-                                             rowAsset.name, rowAsset.size)),
+                                 IsZipCached(appDir, rowAsset.name, rowAsset.size)),
                 list);
             item->setData(Qt::UserRole, i);
             if (SelectZipAsset(info).name.isEmpty()) {
@@ -959,6 +964,26 @@ void MainWindow::DowngradeVersion() {
         auto *detail = new QLabel(&picker);
         detail->setWordWrap(true);
         layout->addWidget(detail);
+        // mod48: update-cache row — total size on the left,
+        // delete-selected / clear-all on the right. Both ask
+        // first and refresh the picker in place (see
+        // refreshCacheUi below); the installed version and
+        // config/ outside update-cache/ are never touched.
+        auto *cacheRow = new QHBoxLayout();
+        auto *cacheLabel = new QLabel(&picker);
+        cacheLabel->setWordWrap(true);
+        auto *btnDeleteCached =
+            new QPushButton(tr("Delete cached version"), &picker);
+        btnDeleteCached->setToolTip(
+            tr("Delete the selected version's ZIP from "
+               "config/update-cache/"));
+        auto *btnClearCache = new QPushButton(tr("Clear cache"), &picker);
+        btnClearCache->setToolTip(
+            tr("Delete every cached ZIP in config/update-cache/"));
+        cacheRow->addWidget(cacheLabel, 1);
+        cacheRow->addWidget(btnDeleteCached);
+        cacheRow->addWidget(btnClearCache);
+        layout->addLayout(cacheRow);
         auto *buttons = new QDialogButtonBox(&picker);
         auto *btnInstall = buttons->addButton(tr("Download && install"),
                                               QDialogButtonBox::AcceptRole);
@@ -975,9 +1000,16 @@ void MainWindow::DowngradeVersion() {
         };
         auto refreshDetail = [=] {
             const auto *info = selectedInfo();
-            btnInstall->setEnabled(info != nullptr &&
-                                   !SelectZipAsset(*info).name.isEmpty());
+            const auto selAsset =
+                info != nullptr ? SelectZipAsset(*info) : ReleaseAsset();
+            // mod48: same "cached" test as the 💾 row marker, so
+            // Delete cached version is enabled exactly when the
+            // selected row shows as cached.
+            const bool selCached = info != nullptr &&
+                                   IsZipCached(appDir, selAsset.name, selAsset.size);
+            btnInstall->setEnabled(info != nullptr && !selAsset.name.isEmpty());
             btnPage->setEnabled(info != nullptr);
+            btnDeleteCached->setEnabled(selCached);
             if (info == nullptr) {
                 detail->setText(tr("Select a version."));
                 return;
@@ -987,14 +1019,10 @@ void MainWindow::DowngradeVersion() {
                 text += tr("This is your current version.\n");
             if (IsPerfectBuild(info->tag))
                 text += tr("Marked PERFECT BUILD.\n");
-            {
-                const auto selAsset = SelectZipAsset(*info);
-                if (IsZipCached(QApplication::applicationDirPath(),
-                                selAsset.name, selAsset.size))
-                    text += tr("💾 Cached locally in "
-                               "config/update-cache/ — installs with "
-                               "no download.\n");
-            }
+            if (selCached)
+                text += tr("💾 Cached locally in "
+                           "config/update-cache/ — installs with "
+                           "no download.\n");
             if (IsBugVersion(info->tag))
                 text += tr("BUG version: Split connection is broken in "
                            "mod10-mod15, mod16 is flagged by Windows "
@@ -1006,6 +1034,119 @@ void MainWindow::DowngradeVersion() {
             if (!notes.isEmpty()) text += notes;
             detail->setText(text.trimmed());
         };
+        // mod48: re-read the cache from disk and refresh the
+        // 💾 row markers, the total-size label, Clear cache's
+        // enabled state and the detail/Delete-cached state.
+        // Selection, order and row styling are left as they are.
+        auto refreshCacheUi = [=] {
+            for (int i = 0; i < list->count(); i++) {
+                auto *item = list->item(i);
+                const int idx = item->data(Qt::UserRole).toInt();
+                if (idx < 0 || idx >= st->releases.size()) continue;
+                const auto &info = st->releases[idx];
+                const auto rowAsset = SelectZipAsset(info);
+                item->setText(FormatReleaseRow(
+                    info, current,
+                    IsZipCached(appDir, rowAsset.name, rowAsset.size)));
+            }
+            const auto entries = ListUpdateCacheEntries(appDir);
+            qint64 totalBytes = 0;
+            int cachedVersions = 0;
+            for (const auto &e: entries) {
+                totalBytes += e.totalSize();
+                if (e.hasZip) cachedVersions++;
+            }
+            if (entries.isEmpty()) {
+                cacheLabel->setText(tr("💾 Update cache: empty (%1)")
+                                        .arg(FormatUpdateCacheSize(0)));
+            } else {
+                cacheLabel->setText(
+                    tr("💾 Update cache: %1 (%2 cached version%3)")
+                        .arg(FormatUpdateCacheSize(totalBytes))
+                        .arg(cachedVersions)
+                        .arg(cachedVersions == 1 ? QString()
+                                                 : QStringLiteral("s")));
+            }
+            btnClearCache->setEnabled(!entries.isEmpty());
+            refreshDetail();
+        };
+        connect(btnDeleteCached, &QPushButton::clicked, &picker, [=] {
+            const auto *info = selectedInfo();
+            if (info == nullptr) return;
+            const auto asset = SelectZipAsset(*info);
+            if (!IsZipCached(appDir, asset.name, asset.size)) {
+                refreshCacheUi(); // cache changed under us; resync
+                return;
+            }
+            qint64 cachedBytes = 0;
+            for (const auto &e: ListUpdateCacheEntries(appDir)) {
+                if (e.name.compare(asset.name, Qt::CaseInsensitive) == 0)
+                    cachedBytes = e.totalSize();
+            }
+            const auto answer = QMessageBox::question(
+                pickerPtr, title,
+                tr("Delete the cached %1 (%2) from "
+                   "config/update-cache/?\n\n"
+                   "Only the downloaded ZIP is deleted — your "
+                   "installed version, config folder, profiles and "
+                   "settings are not touched. You can download "
+                   "this version again later.")
+                    .arg(info->tag, FormatUpdateCacheSize(cachedBytes)));
+            if (answer != QMessageBox::Yes) return;
+            const auto result = RemoveCachedZip(appDir, asset.name);
+            show_log_impl(tr("[Update] Deleted cached %1 (%2).")
+                              .arg(asset.name,
+                                   FormatUpdateCacheSize(result.removedBytes)));
+            refreshCacheUi();
+            if (!result.ok()) {
+                QMessageBox::warning(
+                    pickerPtr, title,
+                    tr("Could not delete: %1\n\nThe file may be in "
+                       "use. It is still in config/update-cache/.")
+                        .arg(result.failedNames.join(QStringLiteral(", "))));
+            }
+        });
+        connect(btnClearCache, &QPushButton::clicked, &picker, [=] {
+            const auto entries = ListUpdateCacheEntries(appDir);
+            if (entries.isEmpty()) {
+                refreshCacheUi();
+                return;
+            }
+            qint64 totalBytes = 0;
+            int cachedVersions = 0;
+            for (const auto &e: entries) {
+                totalBytes += e.totalSize();
+                if (e.hasZip) cachedVersions++;
+            }
+            const auto answer = QMessageBox::question(
+                pickerPtr, title,
+                tr("Clear the whole update cache (%1, %2 cached "
+                   "version%3)?\n\n"
+                   "Every cached ZIP in config/update-cache/ will "
+                   "be deleted. Only those ZIPs are deleted — your "
+                   "installed version, config folder, profiles and "
+                   "settings are not touched. Versions can be "
+                   "downloaded again later.")
+                    .arg(FormatUpdateCacheSize(totalBytes))
+                    .arg(cachedVersions)
+                    .arg(cachedVersions == 1 ? QString()
+                                             : QStringLiteral("s")));
+            if (answer != QMessageBox::Yes) return;
+            const auto result = ClearUpdateCache(appDir);
+            show_log_impl(tr("[Update] Cleared update cache: %1 "
+                             "file(s), %2.")
+                              .arg(result.removedNames.size())
+                              .arg(FormatUpdateCacheSize(result.removedBytes)));
+            refreshCacheUi();
+            if (!result.ok()) {
+                QMessageBox::warning(
+                    pickerPtr, title,
+                    tr("Could not delete: %1\n\nThe file(s) may be "
+                       "in use. They are still in "
+                       "config/update-cache/.")
+                        .arg(result.failedNames.join(QStringLiteral(", "))));
+            }
+        });
         connect(list, &QListWidget::currentItemChanged, &picker,
                 [=](QListWidgetItem *, QListWidgetItem *) { refreshDetail(); });
         connect(list, &QListWidget::itemDoubleClicked, &picker,
@@ -1032,7 +1173,7 @@ void MainWindow::DowngradeVersion() {
             }
         }
         list->setCurrentRow(preselect);
-        refreshDetail();
+        refreshCacheUi(); // markers + cache size + detail/buttons
 
         while (true) {
             if (picker.exec() != QDialog::Accepted) {
@@ -1067,8 +1208,7 @@ void MainWindow::DowngradeVersion() {
                    "replace its files (config folder, profiles and "
                    "settings kept), and restart as %6.")
                     .arg(direction,
-                         IsZipCached(QApplication::applicationDirPath(),
-                                     asset.name, asset.size)
+                         IsZipCached(appDir, asset.name, asset.size)
                              ? tr("Cached locally, no download")
                              : tr("Download"),
                          asset.name)

@@ -593,6 +593,9 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
         if (!mw->applyLiveSplitEdit(&err)) {
             setLiveLock(false);
             hintLabel->setText(tr("Apply failed: %1 Pending changes kept.").arg(err));
+        } else if (!mw->appModeLiveApplying) {
+            setLiveLock(false); // mod48 no-op completed instantly
+            hintLabel->setText(tr("Rule changed!"));
         }
         refreshStatus();
     });
@@ -681,7 +684,25 @@ void DialogAppMode::fillProfiles() {
     if (selectIndex >= 0) profileCombo->setCurrentIndex(selectIndex);
 }
 
+QListWidgetItem *DialogAppMode::findSplitItem(const QString &text, bool isGroup) {
+    for (int i = 0; i < appList->count(); i++) {
+        auto *it = appList->item(i);
+        if (it->data(Qt::UserRole + 3).toBool() == isGroup &&
+            it->data(Qt::UserRole).toString() == text)
+            return it;
+    }
+    return nullptr;
+}
+
 void DialogAppMode::refreshAppItem(QListWidgetItem *item) {
+    // mod48: never dereference a stale item (dump 2026-12-29:
+    // Domains lambda refreshed an item deleted by fillApps()
+    // during the modal manager -> vtable garbage, c0000005).
+    if (item == nullptr || appList == nullptr) return;
+    bool alive = false;
+    for (int i = 0; i < appList->count(); i++)
+        if (appList->item(i) == item) { alive = true; break; }
+    if (!alive) return;
     const auto text = item->data(Qt::UserRole).toString();
     const auto mode = static_cast<NekoRay::SplitAppMode>(item->data(Qt::UserRole + 1).toInt());
     const bool enabled = item->data(Qt::UserRole + 2).toBool();
@@ -871,21 +892,25 @@ void DialogAppMode::addSplitRow(const QString &text, int modeInt, bool enabled,
     item->setSizeHint(QSize(0, qMax(28, row->sizeHint().height())));
     appList->setItemWidget(item, row);
     refreshAppItem(item);
-    connect(domainsBtn, &QPushButton::clicked, this, [this, item, text, isGroup] {
+    connect(domainsBtn, &QPushButton::clicked, this, [this, text, isGroup] {
         openDomainManager(isGroup ? NekoRay::SplitDomainGroupScope(text) : text,
                           isGroup ? tr("Domain / IP rules — 🌐 %1 (global domain group)")
                                         .arg(text)
                                   : tr("Domain / IP rules — %1").arg(text));
-        refreshAppItem(item); // rule count on the button
+        refreshAppItem(findSplitItem(text, isGroup)); // count; item may be rebuilt
         refreshStatus();
     });
-    connect(enableCheck, &QCheckBox::toggled, this, [this, item](bool checked) {
+    connect(enableCheck, &QCheckBox::toggled, this, [this, text, isGroup](bool checked) {
+        auto *item = findSplitItem(text, isGroup);
+        if (item == nullptr) return;
         item->setData(Qt::UserRole + 2, checked);
         refreshAppItem(item);
         saveSettings();
         refreshStatus();
     });
-    auto protocolToggled = [this, item, isGroup](bool tcp, bool checked) {
+    auto protocolToggled = [this, text, isGroup](bool tcp, bool checked) {
+        auto *item = findSplitItem(text, isGroup);
+        if (item == nullptr) return;
         auto mode = static_cast<NekoRay::SplitAppMode>(item->data(Qt::UserRole + 1).toInt());
         const bool tcpVia = tcp ? checked : NekoRay::SplitModeTcpViaConfig(mode);
         const bool udpVia = tcp ? NekoRay::SplitModeUdpViaConfig(mode) : checked;
@@ -921,7 +946,9 @@ void DialogAppMode::addSplitRow(const QString &text, int modeInt, bool enabled,
             [protocolToggled](bool checked) { protocolToggled(true, checked); });
     connect(udpCheck, &QCheckBox::toggled, this,
             [protocolToggled](bool checked) { protocolToggled(false, checked); });
-    connect(directCheck, &QCheckBox::toggled, this, [this, item, isGroup](bool checked) {
+    connect(directCheck, &QCheckBox::toggled, this, [this, text, isGroup](bool checked) {
+        auto *item = findSplitItem(text, isGroup);
+        if (item == nullptr) return;
         item->setData(Qt::UserRole + 1, static_cast<int>(
             checked ? NekoRay::SplitAppMode::Direct : NekoRay::SplitAppMode::Full));
         refreshAppItem(item);
@@ -1262,6 +1289,7 @@ void DialogAppMode::openDomainManager(const QString &scope, const QString &title
     connect(liveTimer, &QTimer::timeout, &dialog,
             [this, &dialog, hint, closeBtn, applyBtn, discardBtn, removeBtn,
              list, refreshPending, &seenSeq] {
+        mw->checkLiveApplyTimeout(); // mod48
         const bool applying = mw->appModeLiveApplying;
         for (auto *w : dialog.findChildren<QWidget *>()) {
             if (w == closeBtn || w == applyBtn || w == discardBtn ||
@@ -1275,7 +1303,7 @@ void DialogAppMode::openDomainManager(const QString &scope, const QString &title
         if (applying) {
             hint->setText(tr("Applying…"));
             applyBtn->setEnabled(false);
-            discardBtn->setEnabled(false);
+            discardBtn->setEnabled(true); // mod48 always escapable
             removeBtn->setEnabled(false);
         } else {
             removeBtn->setEnabled(!list->selectedItems().isEmpty());
@@ -1377,7 +1405,7 @@ void DialogAppMode::saveSettings() {
 void DialogAppMode::setLiveLock(bool locked) {
     liveLocked = locked;
     for (auto *w : findChildren<QWidget *>()) {
-        if (w == startStopBtn || w == pingBtn) continue;
+        if (w == startStopBtn || w == pingBtn || w == discardBtn) continue; // mod48 Discard always
         if (qobject_cast<QCheckBox *>(w) || qobject_cast<QPushButton *>(w) ||
             qobject_cast<QComboBox *>(w) || qobject_cast<QPlainTextEdit *>(w) ||
             qobject_cast<QListWidget *>(w)) {
@@ -1442,6 +1470,7 @@ QStringList DialogAppMode::pendingChanges() const {
     return out;
 }
 void DialogAppMode::refreshStatus() {
+    mw->checkLiveApplyTimeout(); // mod48
     refreshDriverStatus();
     // mod15: reflect the authoritative MainWindow state machine.
     const auto state = mw->appModeState;
