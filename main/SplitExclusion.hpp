@@ -71,6 +71,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 
@@ -436,14 +437,23 @@ namespace NekoRay {
 
     // mod23 per-entry chain outbounds: base split-socks plus
     // split-socks-<i> per chainable entry to its entry port.
+    // mod52: chain target slot of an entry (stable core slot,
+    // not list position; see AppRoutingEntry.chainSlot).
+    inline int SplitChainSlotFor(const AppRoutingEntry &e, int index) {
+        return e.chainSlot >= 0 ? e.chainSlot : index;
+    }
     inline QJsonArray SplitChainOutboundsV2Ray(int basePort,
                                                const QList<AppRoutingEntry> &entries) {
         QJsonArray out;
         out += SplitSocksOutboundV2Ray(basePort);
+        QSet<int> done;
         for (int i = 0; i < entries.size(); i++) {
             if (entries[i].mode == SplitAppMode::Direct) continue;
-            out += SplitSocksOutboundV2Ray(SplitEntryChainPort(basePort, i),
-                                           SplitSocksTagFor(i));
+            const int slot = SplitChainSlotFor(entries[i], i);
+            if (done.contains(slot)) continue;
+            done << slot;
+            out += SplitSocksOutboundV2Ray(SplitEntryChainPort(basePort, slot),
+                                           SplitSocksTagFor(slot));
         }
         return out;
     }
@@ -451,10 +461,14 @@ namespace NekoRay {
                                                  const QList<AppRoutingEntry> &entries) {
         QJsonArray out;
         out += SplitSocksOutboundSingBox(basePort);
+        QSet<int> done;
         for (int i = 0; i < entries.size(); i++) {
             if (entries[i].mode == SplitAppMode::Direct) continue;
-            out += SplitSocksOutboundSingBox(SplitEntryChainPort(basePort, i),
-                                             SplitSocksTagFor(i));
+            const int slot = SplitChainSlotFor(entries[i], i);
+            if (done.contains(slot)) continue;
+            done << slot;
+            out += SplitSocksOutboundSingBox(SplitEntryChainPort(basePort, slot),
+                                             SplitSocksTagFor(slot));
         }
         return out;
     }
@@ -503,14 +517,14 @@ namespace NekoRay {
             ClassifyProcessEntries(e.text, set.names, set.paths, set.folders);
             auto emitRules = [&](auto &&addOne) {
                 if (tcpChain == udpChain) {
-                    addOne(tcpChain ? SplitSocksTagFor(i)
+                    addOne(tcpChain ? SplitSocksTagFor(SplitChainSlotFor(e, i))
                                     : QStringLiteral("bypass"),
                            QString());
                 } else {
-                    addOne(tcpChain ? SplitSocksTagFor(i)
+                    addOne(tcpChain ? SplitSocksTagFor(SplitChainSlotFor(e, i))
                                     : QStringLiteral("bypass"),
                            QStringLiteral("tcp"));
-                    addOne(udpChain ? SplitSocksTagFor(i)
+                    addOne(udpChain ? SplitSocksTagFor(SplitChainSlotFor(e, i))
                                     : QStringLiteral("bypass"),
                            QStringLiteral("udp"));
                 }
@@ -550,11 +564,11 @@ namespace NekoRay {
             ClassifyProcessEntries(e.text, set.names, set.paths, set.folders);
             auto emitRules = [&](auto &&addOne) {
                 if (tcpChain == udpChain) {
-                    addOne(tcpChain ? SplitSocksTagFor(i) : directTag, QString());
+                    addOne(tcpChain ? SplitSocksTagFor(SplitChainSlotFor(e, i)) : directTag, QString());
                 } else {
-                    addOne(tcpChain ? SplitSocksTagFor(i) : directTag,
+                    addOne(tcpChain ? SplitSocksTagFor(SplitChainSlotFor(e, i)) : directTag,
                            QStringLiteral("tcp"));
-                    addOne(udpChain ? SplitSocksTagFor(i) : directTag,
+                    addOne(udpChain ? SplitSocksTagFor(SplitChainSlotFor(e, i)) : directTag,
                            QStringLiteral("udp"));
                 }
             };

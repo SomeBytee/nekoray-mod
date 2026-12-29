@@ -101,6 +101,41 @@ inline QString SplitCatchAllScope() { return QStringLiteral("@catchall"); }
 inline bool IsSplitCatchAllScope(const QString &scope) {
     return scope.compare(SplitCatchAllScope(), Qt::CaseInsensitive) == 0;
 }
+// mod52: Everything else ON ignores apps with an active
+// (enabled) own rule; a listed rule that is OFF/disabled is
+// treated as not there -- Everything controls/routes that
+// app. Everything OFF = completely not there, exactly the
+// mod50 behavior (disabled listed app untouched as before).
+inline const AppRoutingEntry *SplitCatchAllEntry(
+        const QList<AppRoutingEntry> &apps) {
+    for (const auto &e : apps)
+        if (IsSplitCatchAllScope(e.text)) return &e;
+    return nullptr;
+}
+inline bool SplitCatchAllEnabled(const QList<AppRoutingEntry> &apps) {
+    const auto *c = SplitCatchAllEntry(apps);
+    return c != nullptr && c->enabled;
+}
+// Private-core view of the entries: with Everything ON, a
+// disabled listed entry's slot enforces the Everything
+// mode (its traffic arrives there via the main-core chain
+// or a stale capture rule; ProxiFyre capture itself omits
+// disabled entries so they fall through to the catch-all
+// rule). Enabled entries and Everything OFF are unchanged.
+inline QList<AppRoutingEntry> SplitCoreEffectiveApps(
+        QList<AppRoutingEntry> apps) {
+    const auto *c = SplitCatchAllEntry(apps);
+    if (c == nullptr || !c->enabled) return apps;
+    const SplitAppMode catchAllMode = c->mode;
+    for (auto &e : apps) {
+        if (!e.enabled && !IsSplitCatchAllScope(e.text) &&
+            !e.text.trimmed().isEmpty()) {
+            e.enabled = true;
+            e.mode = catchAllMode;
+        }
+    }
+    return apps;
+}
 
 // mod44 group scope helpers.
     inline QString SplitDomainGroupScope(const QString &name) {
@@ -292,18 +327,22 @@ inline bool IsSplitCatchAllScope(const QString &scope) {
         return effective;
     }
 
-    // mod51: priority by list order. A global domain group
-    // only affects app rows BELOW it; an app above the group
-    // keeps full control of itself (its own per-app rules /
-    // Dom off / row mode). Exception: a Direct app row can
-    // still be controlled by a group below it (matched
-    // domains route through the Split config). Per-app rules
-    // always beat global for that app (builders emit them
-    // first). The catch-all entry (apps last, if present) is
-    // below every group. Group rules are expanded to the
-    // scope of each app they may affect, so builders/capture
-    // need no global-scope special case. Dom off on an app
-    // also blocks global rules for that app.
+    // mod51: priority by list order. mod52 simplifies it:
+    // a global domain group BELOW an app row can NEVER touch
+    // that app, even if the app is Direct (the mod51 Direct
+    // exception is removed). A group ABOVE an app row can
+    // touch it ONLY if the app is not using its own domains:
+    // its Dom toggle is OFF (own rules saved but ignored) or
+    // the row is Direct. Dom ON + routed (TCP and/or UDP) =
+    // the app's own domains control it and a group above is
+    // ignored for that app. Per-app rules beat expanded
+    // global rules where both apply (Direct + Dom on;
+    // builders emit per-app first). The catch-all entry
+    // (apps last, if present) is unchanged: below every
+    // group, group rules expand to it as in mod51. Group
+    // rules are expanded to the scope of each app they may
+    // affect, so builders/capture need no global-scope
+    // special case.
     inline QList<SplitDomainRule> EffectiveSplitDomainRulesForApps(
             const QString &rulesStored, const QString &groupsStored,
             const QString &rowMetaStored,
@@ -346,9 +385,23 @@ inline bool IsSplitCatchAllScope(const QString &scope) {
         });
         QMap<QString, int> rank;
         for (int i = 0; i < rows.size(); i++) rank[rows[i].key] = i;
+        const bool catchAllOn = SplitCatchAllEnabled(apps);
+        auto isDisabledAppScope = [&](const QString &scope) {
+            if (!catchAllOn || IsSplitCatchAllScope(scope)) return false;
+            for (const auto &e : apps)
+                if (!e.enabled && !IsSplitCatchAllScope(e.text) &&
+                    AppRoutingEntryKey(e.text) == AppRoutingEntryKey(scope))
+                    return true;
+            return false;
+        };
         QList<SplitDomainRule> effective;
         for (auto r : rules) {
             if (!IsSplitDomainGroupScope(r.scope)) {
+                // mod52: disabled listed app = not there when
+                // Everything is ON; its own domain rules do
+                // not apply (Everything's rules are cloned to
+                // it below). Everything OFF: unchanged.
+                if (isDisabledAppScope(r.scope)) continue;
                 if (metaFor(r.scope).domainsOn) effective << r; // per-app / catch-all
                 continue;
             }
@@ -360,19 +413,73 @@ inline bool IsSplitCatchAllScope(const QString &scope) {
             if (!metaFor(r.scope).domainsOn) continue;
             const int groupRank = rank.value(r.scope.toLower(), 0);
             for (const auto &e : apps) {
-                if (!metaFor(e.text).domainsOn) continue;
                 const bool catchAll = IsSplitCatchAllScope(e.text);
-                const int appRank = catchAll ? 1000000
-                                             : rank.value(AppRoutingEntryKey(e.text), 1000000);
-                if (groupRank < appRank || e.mode == SplitAppMode::Direct) {
-                    auto expanded = r;
-                    expanded.scope = e.text;
-                    expanded.fromGlobalGroup = true;
-                    effective << expanded;
+                // mod52: no direct group expansion to a
+                // disabled app under Everything ON -- it gets
+                // exactly Everything's rules (cloned below).
+                if (catchAllOn && !e.enabled && !catchAll) continue;
+                if (catchAll) {
+                    // mod52: catch-all unchanged from mod51.
+                    if (!metaFor(e.text).domainsOn) continue;
+                } else {
+                    const int appRank = rank.value(AppRoutingEntryKey(e.text), 1000000);
+                    // mod52: group below the app never touches
+                    // it (Direct included); group above touches
+                    // it only when Dom is OFF or the row is
+                    // Direct. Dom ON + routed = own domains
+                    // control, group above ignored.
+                    if (groupRank >= appRank) continue;
+                    if (metaFor(e.text).domainsOn &&
+                        e.mode != SplitAppMode::Direct) continue;
+                }
+                auto expanded = r;
+                expanded.scope = e.text;
+                expanded.fromGlobalGroup = true;
+                effective << expanded;
+            }
+        }
+        if (catchAllOn) {
+            // mod52: Everything's own + group-expanded rules
+            // also govern disabled listed apps (their slot
+            // enforces Everything mode in the private core,
+            // and capture falls through to Everything).
+            const auto base = effective;
+            for (const auto &r : base) {
+                if (!IsSplitCatchAllScope(r.scope)) continue;
+                for (const auto &e : apps) {
+                    if (e.enabled || IsSplitCatchAllScope(e.text) ||
+                        e.text.trimmed().isEmpty()) continue;
+                    auto clone = r;
+                    clone.scope = e.text;
+                    effective << clone;
                 }
             }
         }
         return effective;
+    }
+
+    // mod52: DNS suffixes by decision for the private core.
+    // Routed suffixes always win: a Direct suffix equal to or
+    // under a routed suffix is dropped from the direct list,
+    // so core-internal resolution of a routed domain can
+    // never fall back to adapter/system DNS (Direct traffic
+    // itself still dials via system DNS in the bypass
+    // outbound; only the shared DNS module is routed-first).
+    inline void SplitDnsSuffixes(const QList<SplitDomainRule> &rules,
+                                 QStringList &routed, QStringList &direct) {
+        for (const auto &r : rules) {
+            if (!r.enabled || r.isIp()) continue;
+            (r.mode == SplitAppMode::Direct ? direct : routed) << r.domainSuffix();
+        }
+        routed.removeDuplicates(); direct.removeDuplicates();
+        QStringList kept;
+        for (const auto &d : direct) {
+            bool covered = false;
+            for (const auto &r : routed)
+                if (d == r || d.endsWith(QStringLiteral(".") + r)) covered = true;
+            if (!covered) kept << d;
+        }
+        direct = kept;
     }
 
     inline bool HasEnabledSplitDomainRules(const QList<SplitDomainRule> &rules) {

@@ -813,7 +813,7 @@ namespace {
             return StepResult::Failed;
         };
         auto cfgJson = NekoRay::appmode::BuildProxiFyreConfigJson(params.relayBase > 0 ? params.relayBase : s->socksPort, params.captureApps.isEmpty() ? params.apps : params.captureApps,
-                                                                   params.options, params.appDir);
+                                                                   params.options, params.appDir, params.slotMap);
         QString writeError;
         if (!NekoRay::appmode::win::WriteFileAtomically(
                 NekoRay::appmode::win::ProxiFyreConfigPath(params.appDir),
@@ -1142,13 +1142,40 @@ namespace {
         newParams.relayBase = params.relayBase;
         newParams.captureApps = params.captureApps;
         bool captureGrows = params.options.includeChildren != newParams.options.includeChildren;
-        {   // mod51: catch-all on/off changes engine capture set
+        {   // mod51: catch-all on/off changes engine capture set.
+            // mod52: with Everything ON (either side), a listed
+            // rule enabling/disabling (or being added/removed)
+            // also changes capture -- disabled falls through to
+            // Everything, enabled must win its own rule back --
+            // so the engine restarts. Everything OFF both
+            // sides: exactly as before, no restart for that.
             auto catchAllOn = [](const StartParams &p) {
                 for (const auto &e : p.apps)
                     if (NekoRay::IsSplitCatchAllScope(e.text)) return e.enabled;
                 return false;
             };
             if (catchAllOn(params) != catchAllOn(newParams)) captureGrows = true;
+            {   // mod52: Everything Full toggles engine DNS
+                // Proxy mode; mode change must restart engine.
+                auto catchAllFull = [](const StartParams &p) {
+                    for (const auto &e : p.apps)
+                        if (NekoRay::IsSplitCatchAllScope(e.text))
+                            return e.enabled && e.mode == NekoRay::SplitAppMode::Full;
+                    return false;
+                };
+                if (catchAllFull(params) != catchAllFull(newParams))
+                    captureGrows = true;
+            }
+            if (catchAllOn(params) || catchAllOn(newParams)) {
+                QMap<QString, bool> oldEnabled, newEnabled;
+                for (const auto &e : params.apps)
+                    if (!NekoRay::IsSplitCatchAllScope(e.text))
+                        oldEnabled[NekoRay::AppRoutingEntryKey(e.text)] = e.enabled;
+                for (const auto &e : newParams.apps)
+                    if (!NekoRay::IsSplitCatchAllScope(e.text))
+                        newEnabled[NekoRay::AppRoutingEntryKey(e.text)] = e.enabled;
+                if (oldEnabled != newEnabled) captureGrows = true;
+            }
         }
         for (const auto &e : newParams.apps) {
             bool known = false;
@@ -1594,7 +1621,7 @@ void MainWindow::startPermanentSplitPrivate() {
 
     int exclusionCount = 0;
     const QString exclusionSnapshot = NekoRay::SerializeAppRoutingEntries(
-        NekoRay::splitstats::SplitCaptureSupersetApps(startupApps));
+        NekoRay::splitstats::SplitExclusionSnapshotApps(startupApps));
     exclusionCount = startupApps.size();
     NekoRay::dataStore->split_socks_port = socksPort;
     NekoRay::dataStore->split_exclusion_entries = exclusionSnapshot;
@@ -1833,8 +1860,14 @@ bool MainWindow::startAppMode(QString *errorOut) {
                      "through the Split config."));
 
     int exclusionCount = 0;
+    // mod52: chain by stable slot (no-refresh slotMap is
+    // frozen at startup; fresh start slot = list position).
     const QString exclusionSnapshot = NekoRay::SerializeAppRoutingEntries(
-        NekoRay::splitstats::SplitCaptureSupersetApps(params.apps));
+        NekoRay::splitstats::SplitExclusionSnapshotApps(
+            params.apps,
+            params.noRefresh && permanentPrivate != nullptr
+                ? permanentPrivate->baseParams.slotMap
+                : QMap<QString, int>{}));
     exclusionCount = params.apps.size();
     const bool noRefresh = params.noRefresh;
     const quint64 gen = session->generation;

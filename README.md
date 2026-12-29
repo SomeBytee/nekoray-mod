@@ -1,4 +1,45 @@
-# Nekoray 2.28-mod51 — Windows x64 (portable) PRE-RELEASE
+# Nekoray 2.28-mod52 — Windows x64 (portable) PRE-RELEASE
+
+> **mod52 PRE-RELEASE:** Split priority simplified (mod51's
+> global group never took effect wherever placed). Simply:
+> a global domain group **below** an app/folder row can
+> **never** touch it, even if that row is Direct (mod51's
+> Direct exception removed). A group **above** a row can
+> control its matched domains **only** if that program is
+> not using its own domains — its **Dom** toggle is OFF, or
+> its row is Direct. Example: Chromium Dom OFF + Direct
+> with a group above it — the group's matched domains go
+> through the Split config, everything else stays direct.
+> Dom ON + routed (TCP/UDP) = the app's own domains
+> control it, groups above are ignored for it; per-app
+> rules still beat group rules where both apply. The
+> Everything works alongside listed rules (capture/chain
+> now use stable core slots, not list position — reordering
+> or adding rules no longer sends Everything traffic to
+> the wrong slot). Routed traffic never resolves via
+> adapter DNS: sniffed hostname (SNI/Host/QUIC override)
+> re-resolves through the Split config even when adapter
+> DNS returned a filtered 127.0.0.1/private answer (CDN/
+> avatar domains included), captured port-53/DoH goes
+> through the tunnel, and only Direct decisions use
+> adapter DNS. 🌍 Everything ON + TCP+UDP also tunnels
+> conventional DNS itself (engine DNS Proxy via the
+> Everything rule, resolver 1.1.1.1, Windows DNS Client
+> included) — no AdGuard/adapter query, no real IP; in
+> that mode Direct listed apps' DNS is tunneled too
+> (Dnscache cannot be attributed per app), traffic stays
+> direct. Everything OFF: no DNS capture, exactly mod50
+> for unselected/Direct.
+> bottom 🌍 Everything else catch-all: it ignores programs
+> with an active/enabled own rule; a listed rule that is
+> OFF/disabled is treated as not there, so Everything
+> controls/routes that program; Everything OFF completely
+> = not there, exactly mod50 behavior. Guidance (? per
+> rule + Routing summary), tooltips and pending text
+> updated to match. Nothing else changed from mod51.
+> **mod50 is the stable ground + ⭐ PERFECT BUILD, Latest
+> mod50** (superseding mod44 Latest / mod42 perfect);
+> mod52 is a pre-release on top of mod51 until tested.
 
 > **mod51 PRE-RELEASE:** Split fixes + priority. **Fixed-width
 > speed column** — rows no longer push left/right as speeds
@@ -113,7 +154,9 @@
 >
 > **⚠ BUG — mod26, mod27, mod28: do not download/test.**
 > The DNS changes in mod26–mod28 broke Split connection.
-> **Latest is mod44. ⭐ PERFECT BUILD mod42.** Every new build is a
+> (Historical note at the time: Latest was mod44, perfect
+> mod42. Superseded — **Latest + ⭐ PERFECT BUILD is now
+> mod50**, the stable ground.) Every new build is a
 > **pre-release** until tested and promoted to latest.
 >
 > **⚠ BUG — mod23: do not download/test.** Split connection

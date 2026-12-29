@@ -121,9 +121,13 @@ namespace NekoRay::appmode {
     // inbounds). Pass it explicitly with a padded snapshot;
     // span <= 0 derives SplitPortSpan(apps) (unpadded apps).
     inline QJsonObject MakeAppModeCoreConfig(QJsonObject cfg, bool isSingBox, int socksPort,
-                                             const QList<AppRoutingEntry> &apps,
+                                             const QList<AppRoutingEntry> &appsIn,
                                              const ProxiFyreOptions &options,
                                              int span) {
+        // mod52: Everything ON -> disabled listed slots
+        // enforce the Everything mode (chain/stale-capture
+        // traffic); Everything OFF -> apps unchanged (mod50).
+        const QList<AppRoutingEntry> apps = SplitCoreEffectiveApps(appsIn);
         // Duplicate before rewriting rules; if there is no proxy
         // outbound to duplicate, entry rules must not be emitted
         // (they would reference missing outbounds).
@@ -269,17 +273,32 @@ namespace NekoRay::appmode {
                 for (const auto &rule :
                      splitstats::SplitDnsPortRulesSingBox(apps, span))
                     rules += rule;
-            // 4. Loopback/link-local/multicast always direct.
-            rules += splitstats::SplitCidrDirectRuleSingBox(
-                splitstats::SplitAlwaysDirectCidrs(), span);
-            // 4b. mod43 domain/IP rules (per-app > global).
+            // 4. mod52: localhost by NAME always direct, then
+            // domain/IP rules and sniffed-domain rescue BEFORE
+            // loopback/LAN CIDR-direct: a filtered adapter-DNS
+            // answer (127.0.0.1/private) for a routed CDN/
+            // avatar domain must not bypass -- the sniffed
+            // hostname is re-resolved through the Split
+            // config, never adapter DNS. Only Direct decisions
+            // (Direct entry/protocol/domain rule) bypass to
+            // system/adapter DNS. Genuine loopback IP-literal
+            // (no sniffed domain) still hits CIDR-direct below.
+            rules += QJsonObject{
+                {QStringLiteral("inbound"),
+                 splitstats::SplitAllInboundTags(QStringLiteral("mixed-in"), span)},
+                {QStringLiteral("domain_suffix"),
+                 QJsonArray{QStringLiteral("localhost")}},
+                {QStringLiteral("outbound"), QStringLiteral("bypass")},
+            };
             for (const auto &rule: splitstats::SplitDomainRulesSingBox(
                      apps, span, entryOutbounds, options.domainRules))
                 rules += rule;
-            // 5. Sniffed domain -> entry (poisoned-IP rescue).
             for (const auto &rule: splitstats::SplitSniffedDomainRulesSingBox(
                      apps, span, entryOutbounds, options.domainRules))
                 rules += rule;
+            // 5. Loopback/link-local/multicast IP-literal direct.
+            rules += splitstats::SplitCidrDirectRuleSingBox(
+                splitstats::SplitAlwaysDirectCidrs(), span);
             // 6. Private/LAN, no sniffed domain -> direct.
             if (options.bypassLan) {
                 rules += splitstats::SplitCidrDirectRuleSingBox(
@@ -335,12 +354,7 @@ namespace NekoRay::appmode {
                     {QStringLiteral("detour"), QStringLiteral("bypass")},
                 };
                 QStringList routedSuffixes, directSuffixes;
-                for (const auto &r : options.domainRules) {
-                    if (!r.enabled || r.isIp()) continue;
-                    (r.mode == SplitAppMode::Direct ? directSuffixes : routedSuffixes)
-                        << r.domainSuffix();
-                }
-                routedSuffixes.removeDuplicates(); directSuffixes.removeDuplicates();
+                SplitDnsSuffixes(options.domainRules, routedSuffixes, directSuffixes);
                 if (!routedSuffixes.isEmpty())
                     dnsRules += QJsonObject{{QStringLiteral("domain_suffix"), QJsonArray::fromStringList(routedSuffixes)},
                                             {QStringLiteral("server"), QStringLiteral("dns-remote")}};
@@ -381,17 +395,28 @@ namespace NekoRay::appmode {
                 for (const auto &rule :
                      splitstats::SplitDnsPortRulesV2Ray(apps, span))
                     rules += rule;
-            // 4. Loopback/link-local/multicast always direct.
-            rules += splitstats::SplitCidrDirectRuleV2Ray(
-                splitstats::SplitAlwaysDirectCidrs(), span);
-            // 4b. mod43 domain/IP rules (per-app > global).
+            // 4. mod52: localhost by NAME always direct, then
+            // domain/IP + sniffed-domain rescue BEFORE CIDR
+            // direct (filtered 127.0.0.1/private adapter-DNS
+            // answers for routed domains re-resolve through
+            // the Split config; see sing-box branch above).
+            rules += QJsonObject{
+                {QStringLiteral("type"), QStringLiteral("field")},
+                {QStringLiteral("inboundTag"),
+                 splitstats::SplitAllInboundTags(QStringLiteral("socks-in"), span)},
+                {QStringLiteral("domain"),
+                 QJsonArray{QStringLiteral("domain:localhost")}},
+                {QStringLiteral("outboundTag"), QStringLiteral("bypass")},
+            };
             for (const auto &rule: splitstats::SplitDomainRulesV2Ray(
                      apps, span, entryOutbounds, options.domainRules))
                 rules += rule;
-            // 5. Sniffed domain -> entry (poisoned-IP rescue).
             for (const auto &rule: splitstats::SplitSniffedDomainRulesV2Ray(
                      apps, span, entryOutbounds, options.domainRules))
                 rules += rule;
+            // 5. Loopback/link-local/multicast IP-literal direct.
+            rules += splitstats::SplitCidrDirectRuleV2Ray(
+                splitstats::SplitAlwaysDirectCidrs(), span);
             // 6. Private/LAN, no sniffed domain -> direct.
             if (options.bypassLan) {
                 rules += splitstats::SplitCidrDirectRuleV2Ray(
@@ -437,26 +462,29 @@ namespace NekoRay::appmode {
                 {QStringLiteral("fallbackStrategy"), QStringLiteral("disabled")},
             }};
             if (HasEnabledSplitDomainRules(options.domainRules)) {
-                // mod43: direct domains -> localhost (system/
-                // adapter DNS); routed domains -> DoH via profile.
+                // mod43/52: direct domains -> localhost (system/
+                // adapter DNS); routed domains -> DoH via
+                // profile, routed FIRST (prepend direct, then
+                // routed, so routed wins any overlap; direct
+                // suffixes under a routed suffix are dropped
+                // by SplitDnsSuffixes). Adapter DNS is used
+                // only for Direct decisions.
+                QStringList routedSuffixes, directSuffixes;
+                SplitDnsSuffixes(options.domainRules, routedSuffixes, directSuffixes);
                 QStringList routedDomains, directDomains;
-                for (const auto &r : options.domainRules) {
-                    if (!r.enabled || r.isIp()) continue;
-                    (r.mode == SplitAppMode::Direct ? directDomains : routedDomains)
-                        << QStringLiteral("domain:") + r.domainSuffix();
-                }
-                routedDomains.removeDuplicates(); directDomains.removeDuplicates();
+                for (const auto &d : routedSuffixes) routedDomains << QStringLiteral("domain:") + d;
+                for (const auto &d : directSuffixes) directDomains << QStringLiteral("domain:") + d;
+                if (!directDomains.isEmpty())
+                    dnsServers.prepend(QJsonObject{
+                        {QStringLiteral("address"), QStringLiteral("localhost")},
+                        {QStringLiteral("domains"), QJsonArray::fromStringList(directDomains)},
+                        {QStringLiteral("fallbackStrategy"), QStringLiteral("disabled")},
+                    });
                 if (!routedDomains.isEmpty())
                     dnsServers.prepend(QJsonObject{
                         {QStringLiteral("address"), QStringLiteral("https://dns.google/dns-query")},
                         {QStringLiteral("domains"), QJsonArray::fromStringList(routedDomains)},
                         {QStringLiteral("queryStrategy"), QStringLiteral("UseIPv4")},
-                        {QStringLiteral("fallbackStrategy"), QStringLiteral("disabled")},
-                    });
-                if (!directDomains.isEmpty())
-                    dnsServers.prepend(QJsonObject{
-                        {QStringLiteral("address"), QStringLiteral("localhost")},
-                        {QStringLiteral("domains"), QJsonArray::fromStringList(directDomains)},
                         {QStringLiteral("fallbackStrategy"), QStringLiteral("disabled")},
                     });
             }
@@ -894,7 +922,16 @@ namespace NekoRay::appmode {
     inline QJsonObject BuildProxiFyreConfigJson(int socksPort,
                                                 const QList<AppRoutingEntry> &apps,
                                                 const ProxiFyreOptions &options,
-                                                const QString &appDir) {
+                                                const QString &appDir,
+                                                const QMap<QString, int> &slotMap = {}) {
+        // mod52: capture port = stable core slot (slotMap),
+        // NOT list position. List order changes (drag
+        // priority, added/removed rules) while slots stay;
+        // using list position sent Everything traffic to the
+        // wrong slot whenever other rules existed/reordered.
+        auto slotFor = [&](const AppRoutingEntry &e, int index) {
+            return slotMap.value(AppRoutingEntryKey(e.text), index);
+        };
         // One rule PER ENTRY (slot = list position), each to
         // the entry's own private inbound port (base+1+i), so
         // the private core attributes and enforces by inbound
@@ -925,27 +962,41 @@ namespace NekoRay::appmode {
             };
         };
         QJsonArray proxies;
+        const bool catchAllOn = SplitCatchAllEnabled(apps);
         for (const int i: SplitEntryRuleOrder(superset)) {
+            // mod52: Everything ON ignores enabled own rules
+            // (their rule here wins first-match) and treats a
+            // disabled listed rule as not there -- no capture
+            // rule, so it falls through to the catch-all rule
+            // below. Everything OFF: disabled entries keep
+            // their superset rule exactly as mod50 (captured
+            // to their slot, bypassed in the core, untouched).
+            if (catchAllOn && !apps[i].enabled &&
+                !IsSplitCatchAllScope(apps[i].text)) continue;
             const auto name = ProxiFyreAppNameForEntry(superset[i]);
             if (name.isEmpty()) continue;
             proxies += makeRule(
-                QStringLiteral("nekoray-split-%1").arg(i), QJsonArray{name},
+                QStringLiteral("nekoray-split-%1").arg(slotFor(apps[i], i)),
+                QJsonArray{name},
                 QJsonArray{QStringLiteral("TCP"), QStringLiteral("UDP")},
-                splitstats::SplitEntryPort(socksPort, i));
+                splitstats::SplitEntryPort(socksPort, slotFor(apps[i], i)));
         }
         // mod51 catch-all ("Everything else"): explicit empty
         // appNames is ProxiFyre's catch-all, MUST be last (first
-        // match wins, so listed apps keep their own slot). Only
-        // emitted when enabled in the ORIGINAL snapshot -- off
-        // means unlisted apps are never captured, exactly as
-        // before mod51. Excludes (Nekoray/cores) still win.
+        // match wins, so enabled listed apps keep their own
+        // slot and Everything ignores them; disabled listed
+        // apps have no rule above, mod52, so Everything
+        // controls them). Only emitted when enabled in the
+        // ORIGINAL snapshot -- off means Everything is
+        // completely not there, exactly mod50. Excludes
+        // (Nekoray/cores) still win.
         for (int i = 0; i < apps.size(); i++) {
             if (IsSplitCatchAllScope(apps[i].text) && apps[i].enabled) {
                 proxies += makeRule(
                     QStringLiteral("nekoray-split-catchall"),
                     QJsonArray{QString()},
                     QJsonArray{QStringLiteral("TCP"), QStringLiteral("UDP")},
-                    splitstats::SplitEntryPort(socksPort, i));
+                    splitstats::SplitEntryPort(socksPort, slotFor(apps[i], i)));
             }
         }
         // Excludes are ONLY Nekoray/cores/ProxiFyre itself
@@ -954,7 +1005,26 @@ namespace NekoRay::appmode {
         // entry excludes anymore (mod45 superset).
         QJsonArray excludes;
         for (const auto &name: ProxiFyreExcludes(appDir)) excludes += name;
-        // mod31 invariants: no "dns" key ever, bypassLan always
+        // mod52 DNS: Everything ON + Full (TCP+UDP) tunnels
+        // conventional DNS too -- engine DNS Proxy mode via
+        // the Everything rule, resolver override 1.1.1.1, so
+        // no query reaches the adapter resolver/AdGuard with
+        // the real IP (incl. Windows DNS Client queries,
+        // which no per-app rule can attribute). Scope note:
+        // engine DNS policy is global; with Everything Full
+        // every unlisted program is routed anyway, and only
+        // enabled Direct/partial listed apps' DNS is also
+        // tunneled (their traffic stays direct; Dnscache
+        // queries cannot be attributed per app). Everything
+        // OFF or not Full: NO dns section, exactly mod50 --
+        // unselected/Direct DNS untouched, routed apps are
+        // re-resolved by sniffed hostname through the Split
+        // config and their own captured port-53/DoH traffic
+        // goes through the tunnel (private-core dns-out).
+        const auto *catchAll = SplitCatchAllEntry(apps);
+        const bool dnsTunnel = catchAll != nullptr && catchAll->enabled &&
+                               catchAll->mode == SplitAppMode::Full;
+        // mod31 invariants: bypassLan always
         // false (LAN-direct lives in the private core; the
         // checkbox value in options.bypassLan must NOT reach
         // the engine or poisoned private answers escape capture
@@ -965,6 +1035,15 @@ namespace NekoRay::appmode {
             {QStringLiteral("proxies"), proxies},
             {QStringLiteral("excludes"), excludes},
         };
+        if (dnsTunnel) {
+            cfg[QStringLiteral("dns")] = QJsonObject{
+                {QStringLiteral("mode"), QStringLiteral("Proxy")},
+                {QStringLiteral("proxyId"),
+                 QStringLiteral("nekoray-split-catchall")},
+                {QStringLiteral("serverOverride"),
+                 QStringLiteral("1.1.1.1")},
+            };
+        }
         return cfg;
     }
 

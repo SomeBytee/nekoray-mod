@@ -70,6 +70,14 @@ namespace NekoRay {
         QString text; // as entered (trimmed): exe name, exe path, or folder
         bool enabled = true;
         SplitAppMode mode = SplitAppMode::Full; // mod19, Split list only
+        // mod52: main-chain target slot override, only in the
+        // runtime exclusion snapshot ("#chain:<n>: " prefix).
+        // -1 = own list position. Needed because core slots
+        // are stable (slotMap) while list order changes
+        // (drag priority / added rules): chaining by list
+        // position sent Everything/disabled traffic to the
+        // wrong slot whenever other rules existed.
+        int chainSlot = -1;
     };
 
     inline QString AppRoutingDisabledPrefix() { return QStringLiteral("#disabled:"); }
@@ -127,6 +135,7 @@ namespace NekoRay {
             if (line.isEmpty()) continue;
             bool enabled = true;
             auto mode = SplitAppMode::Full;
+            int chainSlot = -1; // mod52 snapshot only
             // mod19: strip "#disabled:" / mode prefixes in
             // either order ("#disabled: #udp-only: x" etc.).
             bool stripped = true;
@@ -149,6 +158,13 @@ namespace NekoRay {
                     mode = SplitAppMode::Direct;
                     line = line.mid(AppRoutingDirectPrefix().length()).trimmed();
                     stripped = true;
+                } else if (line.startsWith(QStringLiteral("#chain:"), Qt::CaseInsensitive)) {
+                    const int colon = line.indexOf(':', 7);
+                    if (colon > 7) {
+                        chainSlot = line.mid(7, colon - 7).trimmed().toInt();
+                        line = line.mid(colon + 1).trimmed();
+                        stripped = true;
+                    }
                 }
             }
             if (line.isEmpty()) continue;
@@ -166,11 +182,12 @@ namespace NekoRay {
                     e.mode = SplitModeFromProtocols(
                         SplitModeTcpViaConfig(e.mode) || SplitModeTcpViaConfig(mode),
                         SplitModeUdpViaConfig(e.mode) || SplitModeUdpViaConfig(mode));
+                    if (e.chainSlot < 0) e.chainSlot = chainSlot;
                     merged = true;
                     break;
                 }
             }
-            if (!merged) entries << AppRoutingEntry{line, enabled, mode};
+            if (!merged) entries << AppRoutingEntry{line, enabled, mode, chainSlot};
         }
         return entries;
     }
@@ -186,6 +203,8 @@ namespace NekoRay {
             else if (e.mode == SplitAppMode::Direct)
                 line = AppRoutingDirectPrefix() + " " + line;
             if (!e.enabled) line = AppRoutingDisabledPrefix() + " " + line;
+            if (e.chainSlot >= 0)
+                line = QStringLiteral("#chain:%1: ").arg(e.chainSlot) + line;
             lines << line;
         }
         return lines.join("\n");

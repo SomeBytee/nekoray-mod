@@ -84,10 +84,6 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Changes to apps/config apply on next Start (Stop, then Start).</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>&lt;b&gt;Split connection&lt;/b&gt; — selected apps only, through a config you pick</source>
         <translation type="unfinished"></translation>
     </message>
@@ -386,14 +382,6 @@ Check your internet connection — if it is only reachable through your main con
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Apps to tunnel:   Enable      TCP      UDP      App / folder</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Each row: Enable, then TCP and UDP checkboxes. Ticked protocol goes through the Split config; unticked is completely direct. Both ticked = Full tunnel. TCP only = Proxy-style (Discord via config, voice direct). UDP only = game UDP via config, TCP direct. Neither = direct/excluded.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>↓ speed      ↑ speed      total since start</source>
         <translation type="unfinished"></translation>
     </message>
@@ -488,18 +476,6 @@ UDP unticked: UDP completely direct on your own internet (Discord voice / game p
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source> Applies automatically if Split is running (main connection is not reloaded).</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source> Applies on next Start if Split is running.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Changes to apps/config apply automatically; the main connection is not reloaded.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Saved — restart Nekoray to apply (currently %1).</source>
         <translation type="unfinished"></translation>
     </message>
@@ -552,15 +528,456 @@ UDP unticked: UDP completely direct on your own internet (Discord voice / game p
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>DNS: Split never captures DNS. Other apps keep your adapter DNS untouched; selected apps are re-resolved by hostname through the tunnel, so a filtered/poisoned DNS answer does not break them.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Windows resolves names centrally, so DNS cannot be split per app. Split therefore captures no app&apos;s DNS at all: your adapter resolver (e.g. AdGuard) keeps serving the whole PC. A selected app&apos;s connection is captured and its hostname (TLS SNI / HTTP Host / QUIC) is re-resolved through the Split config, even if the adapter answer was a private filter address. If the adapter returns NXDOMAIN/no answer, or the connection has no hostname (IP literal), there is nothing to rescue.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Private/LAN destinations of selected apps stay direct, unless a hostname was read from the connection (then it is re-resolved through the tunnel — the poisoned-DNS rescue; use the LAN device&apos;s IP address to keep it direct). Unticked: private destinations go through the config too. Loopback always stays direct.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Apps to tunnel:   Enable      TCP      UDP      Direct      App / folder</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>*.example.com or 1.2.3.0/24 (paste many, Enter adds)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Direct</source>
+        <translation type="unfinished">直连</translation>
+    </message>
+    <message>
+        <source>Direct: grey TCP/UDP, this app/folder stays direct on your system/adapter DNS. Domain/IP rules can still route specific domains.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Direct: app stays direct (system DNS); domain/IP rules can still route specific domains.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>New domain group…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>New domain group</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Group name (its rules apply to every Split app):</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Group name cannot start with #.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Domain group &quot;%1&quot; already exists.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Added domain group &quot;%1&quot; — press its Domains… button to add rules.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>🌐 %1 (global domain group)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Domains (%1)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Domains…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Enable this domain group (off = all its rules switch off)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Domain/IP rules only inside this app/folder (they beat global group rules and the app row)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Domain / IP rules — 🌐 %1 (global domain group)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Domain / IP rules — %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Enable      TCP      UDP      Direct      Domain or IP</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Added %1 rule(s)%2.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>, re-enabled %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Removed %1 rule(s).</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 of %2 domain group(s) enabled.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Applying…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Rule changed!</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Applying live change… edit controls locked.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Apply</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Apply pending Split changes live (queued, one apply at a time). Nothing changes until you click Apply — check HTTP ping first.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Discard</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Throw away pending changes, back to the settings Split is currently running.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Apply failed: %1 Pending changes kept.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Pending changes discarded.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source> Pending — click Apply to apply live.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Apply failed: %1 Pending kept.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>config → %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>add %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 %2</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>enabled</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>disabled</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 → %2</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>remove %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>domain/IP rules changed</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>child processes %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>LAN direct %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Apply failed: %1 Running rule unchanged; pending kept.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Pending changes — not applied yet.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Live edit on: stage changes, then Apply.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Pending (%1): %2 — click Apply to apply live, or Discard. HTTP ping checks the selected config before applying.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 (%2 domains)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Import preset</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Add this site&apos;s subdomain set as rules here. Duplicates are skipped; manual rules are untouched. Pending until Apply.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Preset:</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Throw away all pending Split changes, back to the settings Split is running.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Apply pending Split changes live (queued). Greyed until edits pend and Split is running.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Pending</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Pending (%1) — Apply here or in the Split panel.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Imported %1 preset: added %2 rule(s), skipped %3 duplicate(s)%4.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>? Routing summary — all rules</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Plain summary of every Split rule: how each program/domain group is routed right now, pending vs applied.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Each row: Enable, then TCP and UDP checkboxes. Ticked protocol goes through the Split config; unticked is completely direct. Both ticked = Full tunnel. TCP only = Proxy-style (Discord via config, voice direct). UDP only = game UDP via config, TCP direct. Neither = direct/excluded. Domains… on a row manages that app&apos;s domain/IP rules; 🌐 rows are global domain groups (Enable + Domains… only; the domains inside carry their own TCP/UDP/Direct) applying to every Split app.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Add a 🌐 global domain group row. Its domain/IP rules (Domains… button on the row) apply to every captured Split app; each domain carries its own TCP/UDP/Direct. Per-app rules beat group rules.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Global domain group: its domain/IP rules apply to every captured Split app. This row only enables/disables the group; each domain inside carries its own TCP/UDP/Direct. Per-app rules beat group rules.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Open Domains… to set TCP/UDP/Direct per domain.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Rule icon — click to pick from running processes or a file, or reset to default.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Dom</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Rename this rule (empty = default). Full path stays in Domains/details.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Explain how this rule is routed right now.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>How this rule is routed</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Split connection routing summary</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Config: %1. Split is %2.%3</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>running</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>stopped</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source> Pending changes (not applied): %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source> No pending changes.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>No rules yet.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Split routing summary — all rules</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Rename rule</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Custom name (empty = default).
+Full details: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Pick from running processes…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Browse file (exe / ico / png)…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Default icon</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Icon for this rule</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Pick icon file</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Programs and images (*.exe *.ico *.png *.jpg);;All files (*)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Icon reset to default.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Icon changed.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Full details: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>domain rules ON: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>add domain group %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>domain group %1 %2</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>remove domain group %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Everything else cannot be removed — untick its Enable box to switch it off.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>🌍 Everything else (catch-all, lowest priority)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Domain / IP rules — 🌍 Everything else (catch-all)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Copy selected</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Copy selected domain/IP patterns, one per line — paste into another rule&apos;s Domains… box.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Copy all</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Copy every domain/IP pattern here, one per line.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Everything else (catch-all) → %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Order saved — list order is priority: a group only touches rows below it (Dom OFF or Direct). Pending — click Apply.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Everything else (catch-all, lowest priority): controls every program not listed above, plus listed programs whose own rule is OFF/disabled (treated as not there); ignores programs with an enabled own rule. Off = completely not there, exactly mod50. On: TCP/UDP/Direct + its Domains… rules apply via the Split config.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Domain/IP rules for this global group (only rows below it, and only Dom OFF or Direct rows; per-app rules beat them where both apply)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Domain/IP rules for this row on/off. Off = own saved rules ignored; a global group ABOVE this row can then control matched domains (a group below never can). Dom ON + routed = own domains control, groups above ignored. Pending until Apply.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Domain rules ON for this row (routed + Dom on = groups above ignored). Pending — click Apply.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Domain rules OFF for this row (saved, ignored; a group above can now control matched domains). Pending — click Apply.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Priority is list order, simply: a global group BELOW an app never touches it, even if the app is Direct. A group ABOVE an app can control its matched domains only if that app&apos;s Dom is OFF or its row is Direct (not using its own domains); Dom ON + routed = the app&apos;s own domains control it, groups above ignored. Per-app rules beat group rules where both apply. 🌍 Everything else is always bottom/lowest: it ignores programs with an enabled own rule, controls listed programs whose rule is OFF/disabled (treated as not there), and when OFF is completely not there (exactly mod50). Routed = through Split config, hostname re-resolved there. Direct = your own internet, system/adapter DNS.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Rules can only affect app rows BELOW this group, and only when that app&apos;s Dom is OFF or its row is Direct; rows above are never touched. Each domain here carries its own TCP/UDP/Direct (the group row only enables/disables the whole group). Per-app rules beat these where both apply. Direct ticked greys TCP/UDP: that domain/IP stays direct on your system/adapter DNS. Edits pend until Apply — here or in the Split panel.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Rules apply only inside this app/folder and beat global group rules and the app row. A group below this app never touches it; a group above can only if Dom is OFF or this row is Direct. Direct ticked greys TCP/UDP: that domain/IP stays direct on your system/adapter DNS. A routed rule inside a Direct app sends only that domain through the Split config. Edits pend until Apply — here or in the Split panel.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>domain rules OFF: %1 (a group above can now control matched domains)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>rule order / priority changed (group touches only rows below it, Dom OFF or Direct)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>DNS: routed apps are re-resolved by hostname through the tunnel (never adapter DNS); 🌍 Everything ON + TCP+UDP also tunnels conventional DNS itself, so AdGuard sees no query. Everything off: unselected/Direct DNS untouched.</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -3131,22 +3548,6 @@ Direct: %2</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Split config changes apply on the next Start (no-refresh mode is off).</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Split connection is not running; the saved config applies on the next Start.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>a Split config change is already being applied.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>[Split] Applying changed Split config…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>[AppMode] Stopped; selected apps are direct again through the private instance. Main connection was not reloaded.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -3408,6 +3809,86 @@ Nekoray will close, replace its files (config folder, profiles and settings kept
     <message>
         <source>💾 Cached locally in config/update-cache/ — installs with no download.
 </source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Open program folder</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>a live Split change is already applying; wait for Rule changed!</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Split connection is not running.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>a live Split change is already applying.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split] Applying live change…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Delete cached version</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Delete the selected version&apos;s ZIP from config/update-cache/</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Clear cache</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Delete every cached ZIP in config/update-cache/</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>💾 Update cache: empty (%1)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>💾 Update cache: %1 (%2 cached version%3)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Delete the cached %1 (%2) from config/update-cache/?
+
+Only the downloaded ZIP is deleted — your installed version, config folder, profiles and settings are not touched. You can download this version again later.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Update] Deleted cached %1 (%2).</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Could not delete: %1
+
+The file may be in use. It is still in config/update-cache/.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Clear the whole update cache (%1, %2 cached version%3)?
+
+Every cached ZIP in config/update-cache/ will be deleted. Only those ZIPs are deleted — your installed version, config folder, profiles and settings are not touched. Versions can be downloaded again later.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Update] Cleared update cache: %1 file(s), %2.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Could not delete: %1
+
+The file(s) may be in use. They are still in config/update-cache/.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>apply timed out after 20 s (config may be unavailable; rules stay pending); controls unlocked, pending changes kept — Apply again or Discard.</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -3819,7 +4300,39 @@ No profile is connected right now, so Through Nekoray proxy is unavailable — s
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>&lt;p&gt;Only the apps listed in the panel go through the selected config, per row: tick TCP and/or UDP for the protocols that should use the config; unticked protocols are completely direct on your own internet. Both ticked (default) = Full tunnel like Netch. TCP only = Proxy-style like System Proxy / Proxifier (Discord via config, voice direct). UDP only = game/voice UDP via config, TCP direct. Neither = direct/excluded. Engine: the ProxiFyre engine (Windows Packet Filter driver — install it once in the panel). Everything else keeps following the main connection / System Proxy / VPN mode. No virtual adapter is created and no routes are changed. Administrator approval (UAC) is needed to start, and may be asked again to stop. Connections an app already opened are not moved; new connections are routed.&lt;/p&gt;&lt;p&gt;&lt;b&gt;This section is different from everywhere else in Nekoray.&lt;/b&gt; The main connection, System Proxy and VPN mode decide where &lt;i&gt;everything&lt;/i&gt; goes. Split connection is separate from all of them: here you pick &lt;b&gt;specific apps&lt;/b&gt; and send only those apps over a &lt;b&gt;specific config&lt;/b&gt; of your choice.&lt;/p&gt;&lt;p&gt;&lt;b&gt;How to use it&lt;/b&gt;&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Pick a config from your existing groups. Use &lt;b&gt;HTTP ping&lt;/b&gt; to check that it works before starting.&lt;/li&gt;&lt;li&gt;Add the apps to tunnel: an exe name (&lt;i&gt;chrome.exe&lt;/i&gt;), a full exe path, or a folder (everything launched from that folder, including subfolders). Tick/untick entries to enable or disable them.&lt;/li&gt;&lt;li&gt;Press &lt;b&gt;Start Split connection&lt;/b&gt;. The dot next to the top-bar button turns green while it runs, red while stopped.&lt;/li&gt;&lt;/ul&gt;&lt;p&gt;&lt;b&gt;TCP / UDP checkboxes per app&lt;/b&gt;&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Each app/folder row has &lt;b&gt;TCP&lt;/b&gt; and &lt;b&gt;UDP&lt;/b&gt; checkboxes, both ticked by default. A ticked protocol goes through the chosen config; an unticked protocol is completely direct on your own internet and is never touched, even with System Proxy / VPN on.&lt;/li&gt;&lt;li&gt;&lt;b&gt;TCP + UDP ticked — Full tunnel&lt;/b&gt; (default): everything through the config, like Netch.&lt;/li&gt;&lt;li&gt;&lt;b&gt;TCP only (UDP unticked) — Proxy-style&lt;/b&gt;, like System Proxy / Proxifier: Discord is handled through your config, but voice connects direct.&lt;/li&gt;&lt;li&gt;&lt;b&gt;UDP only (TCP unticked)&lt;/b&gt;: voice/game UDP through your config, TCP direct on your own internet.&lt;/li&gt;&lt;li&gt;&lt;b&gt;Neither ticked — direct/excluded&lt;/b&gt;: the entry stays in the list but nothing of it is captured.&lt;/li&gt;&lt;li&gt;DNS is never captured — not for selected apps, not for any app. Windows resolves names centrally, so per-app DNS does not exist; instead Split leaves your adapter DNS (your own resolver / AdGuard dashboard) completely untouched for the whole PC, and selected apps are re-resolved by hostname through the tunnel (see below).&lt;/li&gt;&lt;/ul&gt;&lt;p&gt;&lt;b&gt;What happens&lt;/b&gt;&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Only the selected apps go through the chosen config, per their TCP/UDP checkboxes (see above), including programs they start if &lt;b&gt;child processes&lt;/b&gt; is ticked.&lt;/li&gt;&lt;li&gt;&lt;b&gt;DNS:&lt;/b&gt; Split never captures DNS of any app, so non-selected apps keep using your adapter DNS exactly as before (they still appear in your AdGuard dashboard as themselves). A selected app still gets its answer from Windows/your adapter — even a filtered or poisoned one pointing at a private address — but its connection is captured, the hostname is read from the connection itself (TLS SNI / HTTP Host / QUIC), and the Split config re-resolves that hostname through the tunnel and connects by name. So a bad DNS answer does not break selected apps, and no other app&apos;s DNS is touched. Limits: if your adapter DNS returns NXDOMAIN or no answer at all, the app never connects and there is nothing to rescue; a connection with no hostname (IP literal, no SNI) keeps its IP as-is; a selected app&apos;s own DNS queries, if it makes any, are answered through the tunnel, so local-only names may not resolve inside selected apps.&lt;/li&gt;&lt;li&gt;Everything else is unchanged: other apps keep following the main connection / System Proxy / VPN mode, exactly as before. No virtual adapter is created and no routes are changed. Selected apps that use the System Proxy themselves (Chrome, Discord) are handed from the main connection to the Split config automatically — System Proxy and Split can stay on together.&lt;/li&gt;&lt;li&gt;Loopback and link-local destinations always stay direct. Private/LAN destinations stay direct too while &lt;b&gt;Keep LAN destinations direct&lt;/b&gt; is ticked (default) — unless a hostname was read from the connection, in which case it is re-resolved through the tunnel even if the DNS answer was a private address (that is the poisoned-answer rescue; reach a LAN device by its IP address if it must stay direct). Untick it and private destinations of selected apps go through the config too (loopback still stays direct).&lt;/li&gt;&lt;li&gt;Connections an app already opened are not moved; only new connections are routed. Restart the app if it keeps using old connections.&lt;/li&gt;&lt;li&gt;The engine is ProxiFyre (Windows Packet Filter driver), in the &lt;i&gt;proxifyre&lt;/i&gt; folder beside Nekoray (included in the ZIP; if it is missing, press &lt;b&gt;Download engine&lt;/b&gt; once — the official ProxiFyre ZIP, ~1.8 MB, hash-verified). Install the driver once with the &lt;b&gt;Install driver&lt;/b&gt; button in the panel: the official signed driver installer (~0.8 MB) is downloaded once from GitHub (wiresock/ndisapi), verified, and cached — it is not bundled in the ZIP. The Microsoft Visual C++ runtime is likewise downloaded from Microsoft only if it is missing. Installing also adds two inbound Windows Firewall allow rules for the engine (&lt;i&gt;Nekoray Split Connection (ProxiFyre TCP/UDP)&lt;/i&gt;); &lt;b&gt;Uninstall driver&lt;/b&gt; removes the driver and those rules. Administrator approval (UAC) is needed when starting, and may be asked again when stopping.&lt;/li&gt;&lt;li&gt;Known limit: fragmented IPv6 UDP traffic is not redirected by the driver and passes direct, outside the tunnel. Ordinary IPv6 TCP/UDP is tunneled.&lt;/li&gt;&lt;li&gt;Changing the apps or config while it runs applies on the next Start (Stop, then Start) — except with &lt;b&gt;Don&apos;t refresh main connection&lt;/b&gt; on, where changes apply automatically without touching the main connection.&lt;/li&gt;&lt;/ul&gt;&lt;p&gt;Example: keep your main connection on config A for everything, and put only Discord&apos;s folder here on config B — Discord uses B, the rest of the PC never notices.&lt;/p&gt;</source>
+        <source>too many Split entries for live edit; Stop/Start Split once.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split] Rule changed live; existing connections keep the previous rule until they finish.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split] WARNING: direct generation failed (%1)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>live-edit relay failed: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split] Live apply switched %1 slot(s)%2; untouched entries keep their generation.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source> (global/config change)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Nothing to copy — select rule(s) first.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Copied %1 domain/IP pattern(s) — paste into another rule&apos;s Domains… box and press Enter.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&lt;p&gt;Only the apps listed in the panel go through the selected config, per row: tick TCP and/or UDP for the protocols that should use the config; unticked protocols are completely direct on your own internet. Both ticked (default) = Full tunnel like Netch. TCP only = Proxy-style like System Proxy / Proxifier (Discord via config, voice direct). UDP only = game/voice UDP via config, TCP direct. Neither = direct/excluded. Engine: the ProxiFyre engine (Windows Packet Filter driver — install it once in the panel). Everything else keeps following the main connection / System Proxy / VPN mode. No virtual adapter is created and no routes are changed. Administrator approval (UAC) is needed to start, and may be asked again to stop. Connections an app already opened are not moved; new connections are routed.&lt;/p&gt;&lt;p&gt;&lt;b&gt;This section is different from everywhere else in Nekoray.&lt;/b&gt; The main connection, System Proxy and VPN mode decide where &lt;i&gt;everything&lt;/i&gt; goes. Split connection is separate from all of them: here you pick &lt;b&gt;specific apps&lt;/b&gt; and send only those apps over a &lt;b&gt;specific config&lt;/b&gt; of your choice.&lt;/p&gt;&lt;p&gt;&lt;b&gt;How to use it&lt;/b&gt;&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Pick a config from your existing groups. Use &lt;b&gt;HTTP ping&lt;/b&gt; to check that it works before starting.&lt;/li&gt;&lt;li&gt;Add the apps to tunnel: an exe name (&lt;i&gt;chrome.exe&lt;/i&gt;), a full exe path, or a folder (everything launched from that folder, including subfolders). Tick/untick entries to enable or disable them.&lt;/li&gt;&lt;li&gt;Press &lt;b&gt;Start Split connection&lt;/b&gt;. The dot next to the top-bar button turns green while it runs, red while stopped.&lt;/li&gt;&lt;/ul&gt;&lt;p&gt;&lt;b&gt;TCP / UDP checkboxes per app&lt;/b&gt;&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Each app/folder row has &lt;b&gt;TCP&lt;/b&gt; and &lt;b&gt;UDP&lt;/b&gt; checkboxes, both ticked by default. A ticked protocol goes through the chosen config; an unticked protocol is completely direct on your own internet and is never touched, even with System Proxy / VPN on.&lt;/li&gt;&lt;li&gt;&lt;b&gt;TCP + UDP ticked — Full tunnel&lt;/b&gt; (default): everything through the config, like Netch.&lt;/li&gt;&lt;li&gt;&lt;b&gt;TCP only (UDP unticked) — Proxy-style&lt;/b&gt;, like System Proxy / Proxifier: Discord is handled through your config, but voice connects direct.&lt;/li&gt;&lt;li&gt;&lt;b&gt;UDP only (TCP unticked)&lt;/b&gt;: voice/game UDP through your config, TCP direct on your own internet.&lt;/li&gt;&lt;li&gt;&lt;b&gt;Neither ticked — direct/excluded&lt;/b&gt;: the entry stays in the list but nothing of it is captured.&lt;/li&gt;&lt;li&gt;Routed apps never resolve through your adapter DNS: their hostname is read from the connection (TLS SNI / HTTP Host / QUIC) and re-resolved through the Split config, their own captured port-53/DoH traffic goes through the tunnel, and 🌍 Everything else ON + TCP+UDP also tunnels conventional DNS itself (incl. Windows DNS Client), so nothing reaches your adapter resolver/AdGuard with your real IP. Only Direct decisions use adapter DNS. With Everything off, unselected apps&apos; DNS is untouched.&lt;/li&gt;&lt;/ul&gt;&lt;p&gt;&lt;b&gt;What happens&lt;/b&gt;&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Only the selected apps go through the chosen config, per their TCP/UDP checkboxes (see above), including programs they start if &lt;b&gt;child processes&lt;/b&gt; is ticked.&lt;/li&gt;&lt;li&gt;&lt;b&gt;DNS:&lt;/b&gt; a routed app&apos;s connection is captured, the hostname is read from it (TLS SNI / HTTP Host / QUIC, sniff override), and the Split config re-resolves that hostname through the tunnel and connects by name — even if your adapter DNS gave a filtered/poisoned answer (127.0.0.1, private, CDN/avatar domains included). Captured port-53 and DoH traffic of routed apps goes through the tunnel too. 🌍 Everything else ON + TCP+UDP additionally tunnels conventional DNS itself via the engine (Windows DNS Client included), so AdGuard/adapter sees no query and no real IP; in that mode Direct listed apps&apos; DNS is tunneled too (Windows cannot attribute DNS Client queries per app), while their traffic stays direct. Everything off: unselected and Direct DNS stays on your adapter exactly as before, and a routed app that resolves only via the Windows DNS Client can still show that query in AdGuard (its connection itself is rescued by hostname). Limits: NXDOMAIN/no answer = the app never connects, nothing to rescue; IP-literal with no hostname keeps its IP through the tunnel; local-only names may not resolve inside routed apps.&lt;/li&gt;&lt;li&gt;Everything else is unchanged: other apps keep following the main connection / System Proxy / VPN mode, exactly as before. No virtual adapter is created and no routes are changed. Selected apps that use the System Proxy themselves (Chrome, Discord) are handed from the main connection to the Split config automatically — System Proxy and Split can stay on together.&lt;/li&gt;&lt;li&gt;Loopback and link-local destinations always stay direct. Private/LAN destinations stay direct too while &lt;b&gt;Keep LAN destinations direct&lt;/b&gt; is ticked (default) — unless a hostname was read from the connection, in which case it is re-resolved through the tunnel even if the DNS answer was a private address (that is the poisoned-answer rescue; reach a LAN device by its IP address if it must stay direct). Untick it and private destinations of selected apps go through the config too (loopback still stays direct).&lt;/li&gt;&lt;li&gt;Connections an app already opened are not moved; only new connections are routed. Restart the app if it keeps using old connections.&lt;/li&gt;&lt;li&gt;The engine is ProxiFyre (Windows Packet Filter driver), in the &lt;i&gt;proxifyre&lt;/i&gt; folder beside Nekoray (included in the ZIP; if it is missing, press &lt;b&gt;Download engine&lt;/b&gt; once — the official ProxiFyre ZIP, ~1.8 MB, hash-verified). Install the driver once with the &lt;b&gt;Install driver&lt;/b&gt; button in the panel: the official signed driver installer (~0.8 MB) is downloaded once from GitHub (wiresock/ndisapi), verified, and cached — it is not bundled in the ZIP. The Microsoft Visual C++ runtime is likewise downloaded from Microsoft only if it is missing. Installing also adds two inbound Windows Firewall allow rules for the engine (&lt;i&gt;Nekoray Split Connection (ProxiFyre TCP/UDP)&lt;/i&gt;); &lt;b&gt;Uninstall driver&lt;/b&gt; removes the driver and those rules. Administrator approval (UAC) is needed when starting, and may be asked again when stopping.&lt;/li&gt;&lt;li&gt;Known limit: fragmented IPv6 UDP traffic is not redirected by the driver and passes direct, outside the tunnel. Ordinary IPv6 TCP/UDP is tunneled.&lt;/li&gt;&lt;li&gt;Changing the apps or config while it runs applies on the next Start (Stop, then Start) — except with &lt;b&gt;Don&apos;t refresh main connection&lt;/b&gt; on, where changes apply automatically without touching the main connection.&lt;/li&gt;&lt;/ul&gt;&lt;p&gt;&lt;b&gt;Domain / IP rules&lt;/b&gt;&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Each app/folder row has a &lt;b&gt;Domains…&lt;/b&gt; button: rules there (&lt;i&gt;*.example.com&lt;/i&gt;, &lt;i&gt;example.com&lt;/i&gt;, an IP or CIDR) apply only inside that app. &lt;b&gt;New domain group…&lt;/b&gt; adds a 🌐 global domain group row. The group row itself only has Enable and its &lt;b&gt;Domains…&lt;/b&gt; button — each domain inside carries its own TCP/UDP/Direct (a disabled group switches them all off).&lt;/li&gt;&lt;li&gt;Priority is list order, simply: a global group &lt;b&gt;below&lt;/b&gt; an app never touches it, even if the app is Direct. A group &lt;b&gt;above&lt;/b&gt; an app can control its matched domains only if that app is not using its own domains — its &lt;b&gt;Dom&lt;/b&gt; toggle is OFF, or its row is Direct. Dom ON + routed (TCP/UDP) = the app&apos;s own domains control it and groups above are ignored for it; per-app rules beat group rules where both apply. Example: Chromium Dom OFF + Direct with a group above it — the group&apos;s matched domains go through the Split config, everything else stays direct. A &lt;b&gt;Direct&lt;/b&gt; rule keeps that domain/IP direct on your system/adapter DNS even inside a tunneled app.&lt;/li&gt;&lt;/ul&gt;&lt;p&gt;Example: keep your main connection on config A for everything, and put only Discord&apos;s folder here on config B — Discord uses B, the rest of the PC never notices.&lt;/p&gt;</source>
         <translation type="unfinished"></translation>
     </message>
 </context>

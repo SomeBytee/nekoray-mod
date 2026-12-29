@@ -103,13 +103,17 @@ void ShowSplitConnectionHelp(QWidget *parent) {
             "through your config, TCP direct on your own internet.</li>"
             "<li><b>Neither ticked — direct/excluded</b>: the entry "
             "stays in the list but nothing of it is captured.</li>"
-            "<li>DNS is never captured — not for selected apps, "
-            "not for any app. Windows resolves names centrally, "
-            "so per-app DNS does not exist; instead Split leaves "
-            "your adapter DNS (your own resolver / AdGuard "
-            "dashboard) completely untouched for the whole PC, "
-            "and selected apps are re-resolved by hostname "
-            "through the tunnel (see below).</li>"
+            "<li>Routed apps never resolve through your adapter "
+            "DNS: their hostname is read from the connection "
+            "(TLS SNI / HTTP Host / QUIC) and re-resolved "
+            "through the Split config, their own captured "
+            "port-53/DoH traffic goes through the tunnel, and "
+            "🌍 Everything else ON + TCP+UDP also tunnels "
+            "conventional DNS itself (incl. Windows DNS "
+            "Client), so nothing reaches your adapter "
+            "resolver/AdGuard with your real IP. Only Direct "
+            "decisions use adapter DNS. With Everything off, "
+            "unselected apps' DNS is untouched.</li>"
             "</ul>"
             "<p><b>What happens</b></p>"
             "<ul>"
@@ -117,26 +121,31 @@ void ShowSplitConnectionHelp(QWidget *parent) {
             "config, per their TCP/UDP checkboxes (see above), "
             "including programs they start if "
             "<b>child processes</b> is ticked.</li>"
-            "<li><b>DNS:</b> Split never captures DNS of any app, "
-            "so non-selected apps keep using your adapter DNS "
-            "exactly as before (they still appear in your AdGuard "
-            "dashboard as themselves). A selected app still gets "
-            "its answer from Windows/your adapter — even a "
-            "filtered or poisoned one pointing at a private "
-            "address — but its connection is captured, the "
-            "hostname is read from the connection itself (TLS "
-            "SNI / HTTP Host / QUIC), and the Split config "
-            "re-resolves that hostname through the tunnel and "
-            "connects by name. So a bad DNS answer does not "
-            "break selected apps, and no other app's DNS is "
-            "touched. Limits: if your adapter DNS returns "
-            "NXDOMAIN or no answer at all, the app never "
-            "connects and there is nothing to rescue; a "
-            "connection with no hostname (IP literal, no SNI) "
-            "keeps its IP as-is; a selected app's own DNS "
-            "queries, if it makes any, are answered through the "
-            "tunnel, so local-only names may not resolve inside "
-            "selected apps.</li>"
+            "<li><b>DNS:</b> a routed app's connection is "
+            "captured, the hostname is read from it (TLS SNI / "
+            "HTTP Host / QUIC, sniff override), and the Split "
+            "config re-resolves that hostname through the "
+            "tunnel and connects by name — even if your "
+            "adapter DNS gave a filtered/poisoned answer "
+            "(127.0.0.1, private, CDN/avatar domains included). "
+            "Captured port-53 and DoH traffic of routed apps "
+            "goes through the tunnel too. 🌍 Everything else "
+            "ON + TCP+UDP additionally tunnels conventional "
+            "DNS itself via the engine (Windows DNS Client "
+            "included), so AdGuard/adapter sees no query and "
+            "no real IP; in that mode Direct listed apps' DNS "
+            "is tunneled too (Windows cannot attribute DNS "
+            "Client queries per app), while their traffic "
+            "stays direct. Everything off: unselected and "
+            "Direct DNS stays on your adapter exactly as "
+            "before, and a routed app that resolves only via "
+            "the Windows DNS Client can still show that query "
+            "in AdGuard (its connection itself is rescued by "
+            "hostname). Limits: NXDOMAIN/no answer = the app "
+            "never connects, nothing to rescue; IP-literal "
+            "with no hostname keeps its IP through the "
+            "tunnel; local-only names may not resolve inside "
+            "routed apps.</li>"
             "<li>Everything else is unchanged: other apps keep following the "
             "main connection / System Proxy / VPN mode, exactly as before. "
             "No virtual adapter is created and no routes are changed. "
@@ -187,15 +196,23 @@ void ShowSplitConnectionHelp(QWidget *parent) {
             "<li>Each app/folder row has a <b>Domains…</b> button: rules "
             "there (<i>*.example.com</i>, <i>example.com</i>, an IP or CIDR) "
             "apply only inside that app. <b>New domain group…</b> adds a "
-            "🌐 global domain group row whose rules apply to every captured "
-            "Split app. The group row itself only has Enable and its "
-            "<b>Domains…</b> button — each domain inside carries its own "
-            "TCP/UDP/Direct (a disabled group switches them all off).</li>"
-            "<li>Priority: per-app rule beats global group rule beats the "
-            "app row. A <b>Direct</b> rule keeps that domain/IP direct on "
-            "your system/adapter DNS even inside a tunneled app; a routed "
-            "rule inside a Direct app sends only that domain through the "
-            "Split config.</li>"
+            "🌐 global domain group row. The group row itself only has "
+            "Enable and its <b>Domains…</b> button — each domain inside "
+            "carries its own TCP/UDP/Direct (a disabled group switches "
+            "them all off).</li>"
+            "<li>Priority is list order, simply: a global group "
+            "<b>below</b> an app never touches it, even if the app is "
+            "Direct. A group <b>above</b> an app can control its matched "
+            "domains only if that app is not using its own domains — "
+            "its <b>Dom</b> toggle is OFF, or its row is Direct. "
+            "Dom ON + routed (TCP/UDP) = the app's own domains control "
+            "it and groups above are ignored for it; per-app rules "
+            "beat group rules where both apply. Example: Chromium "
+            "Dom OFF + Direct with a group above it — the group's "
+            "matched domains go through the Split config, everything "
+            "else stays direct. A <b>Direct</b> rule keeps that "
+            "domain/IP direct on your system/adapter DNS even inside "
+            "a tunneled app.</li>"
             "</ul>"
             "<p>Example: keep your main connection on config A for everything, "
             "and put only Discord's folder here on config B — Discord uses B, "
@@ -401,10 +418,10 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
     // appmode_dns_proxy value is neither read nor written, so
     // old settings files load unchanged. Honest note instead:
     auto *dnsNote = new QLabel(
-        tr("DNS: Split never captures DNS. Other apps keep your adapter "
-           "DNS untouched; selected apps are re-resolved by hostname "
-           "through the tunnel, so a filtered/poisoned DNS answer does "
-           "not break them."),
+        tr("DNS: routed apps are re-resolved by hostname through the "
+           "tunnel (never adapter DNS); 🌍 Everything ON + TCP+UDP also "
+           "tunnels conventional DNS itself, so AdGuard sees no query. "
+           "Everything off: unselected/Direct DNS untouched."),
         this);
     dnsNote->setWordWrap(true);
     dnsNote->setToolTip(
@@ -600,8 +617,9 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
                     }
                 }
                 saveSettings(); // persists order = priority (mod51)
-                hintLabel->setText(tr("Order saved — list order is priority now. "
-                                      "Pending — click Apply."));
+                hintLabel->setText(tr("Order saved — list order is priority: a "
+                                      "group only touches rows below it (Dom OFF "
+                                      "or Direct). Pending — click Apply."));
                 refreshStatus();
             });
     connect(appList, &QListWidget::itemSelectionChanged, this, [this] {
@@ -756,9 +774,11 @@ void DialogAppMode::refreshAppItem(QListWidgetItem *item) {
     const bool isCatchAll = NekoRay::IsSplitCatchAllScope(text); // mod51
     const QString kindText = isCatchAll
                                  ? tr("Everything else (catch-all, lowest priority): "
-                                      "controls every program not listed above. "
-                                      "Off = unlisted programs are untouched, "
-                                      "exactly as before. On: TCP/UDP/Direct + "
+                                      "controls every program not listed above, plus "
+                                      "listed programs whose own rule is OFF/disabled "
+                                      "(treated as not there); ignores programs with "
+                                      "an enabled own rule. Off = completely not "
+                                      "there, exactly mod50. On: TCP/UDP/Direct + "
                                       "its Domains… rules apply via the Split config.")
                              : isGroup
                                  ? tr("Global domain group: its domain/IP rules apply "
@@ -958,8 +978,9 @@ void DialogAppMode::addSplitRow(const QString &text, int modeInt, bool enabled,
     domainsBtn->setObjectName(QStringLiteral("domainsBtn"));
     domainsBtn->setFixedWidth(112); // mod51 count text must not push layout
     domainsBtn->setToolTip(
-        isGroup ? tr("Domain/IP rules for this global group (apply to every "
-                     "captured Split app; per-app rules beat them)")
+        isGroup ? tr("Domain/IP rules for this global group (only rows "
+                     "below it, and only Dom OFF or Direct rows; "
+                     "per-app rules beat them where both apply)")
                 : tr("Domain/IP rules only inside this app/folder "
                      "(they beat global group rules and the app row)"));
     // mod50: icon (click to change), Domains on/off, rename, ? guidance.
@@ -970,7 +991,7 @@ void DialogAppMode::addSplitRow(const QString &text, int modeInt, bool enabled,
     auto *domCheck = new QCheckBox(tr("Dom"), row);
     domCheck->setFixedWidth(56);
     domCheck->setObjectName(QStringLiteral("domCheck"));
-    domCheck->setToolTip(tr("Domain/IP rules for this row on/off. Off = saved rules ignored, only the row setting applies. Pending until Apply."));
+    domCheck->setToolTip(tr("Domain/IP rules for this row on/off. Off = own saved rules ignored; a global group ABOVE this row can then control matched domains (a group below never can). Dom ON + routed = own domains control, groups above ignored. Pending until Apply."));
     auto *renameBtn = new QPushButton(QStringLiteral("✎"), row);
     renameBtn->setObjectName(QStringLiteral("renameBtn"));
     renameBtn->setFixedWidth(30);
@@ -1021,8 +1042,8 @@ void DialogAppMode::addSplitRow(const QString &text, int modeInt, bool enabled,
         auto *item = findSplitItem(text, isGroup);
         if (item == nullptr) return;
         item->setData(Qt::UserRole + 4, checked);
-        hintLabel->setText(checked ? tr("Domain rules ON for this row. Pending — click Apply.")
-                                   : tr("Domain rules OFF for this row (saved, ignored). Pending — click Apply."));
+        hintLabel->setText(checked ? tr("Domain rules ON for this row (routed + Dom on = groups above ignored). Pending — click Apply.")
+                                   : tr("Domain rules OFF for this row (saved, ignored; a group above can now control matched domains). Pending — click Apply."));
         saveSettings(); refreshStatus();
     });
     connect(renameBtn, &QPushButton::clicked, this, [this, text, isGroup] { renameRow(text, isGroup); });
@@ -1107,7 +1128,8 @@ void DialogAppMode::showRowGuidance(const QString &text, bool isGroup) {
         NekoRay::ExplainSplitRow(scope, isGroup, item->data(Qt::UserRole + 2).toBool(),
             static_cast<NekoRay::SplitAppMode>(item->data(Qt::UserRole + 1).toInt()),
             meta, NekoRay::ParseSplitDomainRules(NekoRay::dataStore->appmode_domain_rules),
-            profileCombo->currentText(), running, running && splitSettingsDirty()));
+            profileCombo->currentText(), running, running && splitSettingsDirty(),
+            NekoRay::dataStore->appmode_catchall_enabled));
 }
 void DialogAppMode::showGlobalGuidance() {
     const bool running = mw->appModeState == MainWindow::AppModeState::Running;
@@ -1119,12 +1141,18 @@ void DialogAppMode::showGlobalGuidance() {
                       running ? tr("running") : tr("stopped"),
                       pending ? tr(" Pending changes (not applied): %1").arg(pendingChanges().join(QStringLiteral("; ")))
                               : tr(" No pending changes."));
-    parts << tr("Priority is list order: per-app domain/IP first, then a global "
-                "group only affects app rows BELOW it (an app above keeps full "
-                "control; a Direct app can still be controlled by a group below). "
-                "🌍 Everything else is always bottom/lowest. Routed = through "
-                "Split config, hostname re-resolved there. Direct = your own "
-                "internet, system/adapter DNS.");
+    parts << tr("Priority is list order, simply: a global group BELOW an app "
+                "never touches it, even if the app is Direct. A group ABOVE "
+                "an app can control its matched domains only if that app's "
+                "Dom is OFF or its row is Direct (not using its own domains); "
+                "Dom ON + routed = the app's own domains control it, groups "
+                "above ignored. Per-app rules beat group rules where both "
+                "apply. 🌍 Everything else is always bottom/lowest: it ignores "
+                "programs with an enabled own rule, controls listed programs "
+                "whose rule is OFF/disabled (treated as not there), and when "
+                "OFF is completely not there (exactly mod50). Routed = "
+                "through Split config, hostname re-resolved there. Direct = "
+                "your own internet, system/adapter DNS.");
     const auto rules = NekoRay::ParseSplitDomainRules(NekoRay::dataStore->appmode_domain_rules);
     const auto allMeta = NekoRay::ParseSplitRowMeta(NekoRay::dataStore->appmode_row_meta);
     if (appList->count() == 0) parts << tr("No rules yet.");
@@ -1139,7 +1167,8 @@ void DialogAppMode::showGlobalGuidance() {
         parts << NekoRay::ExplainSplitRow(scope, isGroup,
             item->data(Qt::UserRole + 2).toBool(),
             static_cast<NekoRay::SplitAppMode>(item->data(Qt::UserRole + 1).toInt()),
-            meta, rules, profileCombo->currentText(), running, pending);
+            meta, rules, profileCombo->currentText(), running, pending,
+            NekoRay::dataStore->appmode_catchall_enabled);
     }
     ShowGuidanceDialog(this, tr("Split routing summary — all rules"), parts.join("\n"));
 }
@@ -1200,14 +1229,19 @@ void DialogAppMode::openDomainManager(const QString &scope, const QString &title
     details->setWordWrap(true);
     vbox->addWidget(details);
     auto *header = new QLabel(
-        isGroup ? tr("Rules apply to every captured Split app; each domain "
-                     "here carries its own TCP/UDP/Direct (the group row "
-                     "only enables/disables the whole group). Per-app rules "
-                     "beat these. Direct ticked greys TCP/UDP: that "
-                     "domain/IP stays direct on your system/adapter DNS. "
-                     "Edits pend until Apply — here or in the Split panel.")
+        isGroup ? tr("Rules can only affect app rows BELOW this group, and "
+                     "only when that app's Dom is OFF or its row is Direct; "
+                     "rows above are never touched. Each domain here "
+                     "carries its own TCP/UDP/Direct (the group row only "
+                     "enables/disables the whole group). Per-app rules "
+                     "beat these where both apply. Direct ticked greys "
+                     "TCP/UDP: that domain/IP stays direct on your "
+                     "system/adapter DNS. Edits pend until Apply — here "
+                     "or in the Split panel.")
                 : tr("Rules apply only inside this app/folder and beat global "
-                     "group rules and the app row. Direct ticked greys "
+                     "group rules and the app row. A group below this app "
+                     "never touches it; a group above can only if Dom is "
+                     "OFF or this row is Direct. Direct ticked greys "
                      "TCP/UDP: that domain/IP stays direct on your "
                      "system/adapter DNS. A routed rule inside a Direct "
                      "app sends only that domain through the Split config. "
@@ -1782,7 +1816,7 @@ QStringList DialogAppMode::pendingChanges() const {
         };
         const auto oldOff = offSet(mw->appModeAppliedRowMeta);
         const auto newOff = offSet(ds->appmode_row_meta);
-        for (const auto &k : newOff) if (!oldOff.contains(k)) out << tr("domain rules OFF: %1").arg(k);
+        for (const auto &k : newOff) if (!oldOff.contains(k)) out << tr("domain rules OFF: %1 (a group above can now control matched domains)").arg(k);
         for (const auto &k : oldOff) if (!newOff.contains(k)) out << tr("domain rules ON: %1").arg(k);
     }
     {
@@ -1815,7 +1849,7 @@ QStringList DialogAppMode::pendingChanges() const {
             o.sort(); return o;
         };
         if (orderOf(ds->appmode_row_meta) != orderOf(mw->appModeAppliedRowMeta))
-            out << tr("rule order / priority changed");
+            out << tr("rule order / priority changed (group touches only rows below it, Dom OFF or Direct)");
     }
     if (ds->appmode_include_children != mw->appModeAppliedChildren)
         out << tr("child processes %1").arg(ds->appmode_include_children ? tr("on") : tr("off"));

@@ -72,7 +72,8 @@ namespace NekoRay {
     inline QString ExplainSplitRow(const QString &scope, bool isGroup, bool enabled,
                                    SplitAppMode mode, const SplitRowMeta &meta,
                                    const QList<SplitDomainRule> &rules,
-                                   const QString &configName, bool running, bool pending) {
+                                   const QString &configName, bool running, bool pending,
+                                   bool catchAllEnabled = false) {
         QStringList lines;
         const QString display = !meta.customName.isEmpty() ? meta.customName
                                 : isGroup ? scope : scope;
@@ -84,15 +85,22 @@ namespace NekoRay {
                           running ? QStringLiteral("running") : QStringLiteral("stopped"),
                           pending ? QStringLiteral(" Changes are staged — not applied yet (click Apply).") : QString());
         if (!enabled) {
-            lines << QStringLiteral("This row is disabled: it does nothing until you enable it and Apply.");
+            if (IsSplitCatchAllScope(scope))
+                lines << QStringLiteral("Everything else is OFF: completely not there, exactly as before it existed (mod50 behavior). Unlisted programs and disabled listed programs are untouched by Split.");
+            else if (catchAllEnabled && !isGroup)
+                lines << QStringLiteral("This row is disabled, so it is treated as not there: 🌍 Everything else (ON) controls/routes this program instead. Enable it + Apply to give it its own rule back (Everything then ignores it).");
+            else
+                lines << QStringLiteral("This row is disabled: it does nothing until you enable it and Apply.");
             return lines.join("\n");
         }
         if (IsSplitCatchAllScope(scope))
-            lines << QStringLiteral("Everything else (catch-all, always bottom / lowest priority): controls every program not listed above. Off = unlisted programs untouched. Row setting: %1. Global groups above it can still control matched domains; its own domain rules beat global.").arg(SplitModeExplain(mode));
+            lines << QStringLiteral("Everything else (catch-all, always bottom / lowest priority): controls every program not listed above, plus any listed program whose own rule is OFF/disabled (treated as not there). It ignores programs with an active/enabled own rule. Off = completely not there, exactly mod50. Row setting: %1. Global groups above it can still control matched domains; its own domain rules beat global.").arg(SplitModeExplain(mode));
         else if (isGroup)
-            lines << QStringLiteral("Global domain group: its domain/IP rules only affect app rows BELOW it in the list (list order = priority). An app above keeps full control of itself, unless that app is Direct — then this group can route its matched domains. Per-app rules beat these.");
-        else
+            lines << QStringLiteral("Global domain group: its domain/IP rules can only affect app rows BELOW it in the list (list order = priority), and only when that app is not using its own domains — its Dom toggle is OFF, or its row is Direct. A group below an app never touches it, even if the app is Direct. An app below with Dom ON and routed (TCP/UDP) is controlled by its own domains; this group is ignored for it. Per-app rules beat these where both apply.");
+        else {
             lines << QStringLiteral("App/folder rule: %1.").arg(SplitModeExplain(mode));
+            lines << QStringLiteral("Global groups below this row never touch it (even if Direct). A group above it can control matched domains only if Dom is OFF or this row is Direct; Dom ON + routed = your own domains control, groups above are ignored for this app.");
+        }
         int total = 0, on = 0; QStringList examples;
         for (const auto &r : rules) {
             const bool match = isGroup
@@ -104,14 +112,18 @@ namespace NekoRay {
             if (r.enabled) { on++; if (examples.size() < 5) examples << QStringLiteral("%1 (%2)").arg(r.pattern, SplitDomainModeName(r.mode)); }
         }
         if (!meta.domainsOn)
-            lines << QStringLiteral("Domain rules for this row are OFF (%1 saved, ignored). Only the row setting above applies. Switch Domains on + Apply to use them again.").arg(total);
+            lines << (isGroup
+                ? QStringLiteral("Domain rules for this group are OFF (%1 saved, ignored). Switch Dom on + Apply to use them again.").arg(total)
+                : IsSplitCatchAllScope(scope)
+                ? QStringLiteral("Domain rules for this row are OFF (%1 saved, ignored). Only the row setting above applies. Switch Dom on + Apply to use them again.").arg(total)
+                : QStringLiteral("Domain rules for this row are OFF (%1 saved, ignored). A global group ABOVE this row can still control matched domains; a group below never can. Switch Dom on + Apply to use your own rules again (routed + Dom on = groups above ignored).").arg(total));
         else if (total == 0)
             lines << QStringLiteral("No domain/IP rules on this row yet (Domains… button adds them).");
         else
             lines << QStringLiteral("Domain/IP rules ON: %1 of %2 enabled%3. They beat %4. Routed domains re-resolve through the Split config; Direct domains stay on your system/adapter DNS.")
                          .arg(on).arg(total)
                          .arg(examples.isEmpty() ? QString() : QStringLiteral(": ") + examples.join(QStringLiteral(", ")))
-                         .arg(isGroup ? QStringLiteral("app rows below this group") : QStringLiteral("global group rules and the app row"));
+                         .arg(isGroup ? QStringLiteral("app rows below this group whose Dom is OFF or row is Direct") : QStringLiteral("global group rules (where they apply) and the app row"));
         if (!isGroup && mode == SplitAppMode::Direct && meta.domainsOn && on > 0)
             lines << QStringLiteral("Because the app is Direct but routed domain rules exist, only those domains go through the Split config; everything else stays direct with system DNS.");
         return lines.join("\n");

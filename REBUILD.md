@@ -1594,3 +1594,66 @@ toggle = engine restart via captureGrows. Order/catch-all
 are pending Apply changes. Harness `test/mod51_harness.cpp`
 24/24. Not Windows-tested yet; catch-all relies on
 ProxiFyre's documented empty-appNames catch-all.
+
+## §58 mod52
+
+Split priority simplified in
+`EffectiveSplitDomainRulesForApps`
+(`main/SplitDomainRules.hpp`): group rank >= app rank =
+never expands to that app (Direct exception removed);
+group above expands only when the app's Dom is OFF or its
+row is Direct; Dom ON + routed = own domains control,
+group above ignored; per-app rules still emitted before
+expanded global rules (`fromGlobalGroup`). Catch-all
+`@catchall` expansion unchanged (Dom-on catch-all always
+receives group rules, Dom-off blocks them). Guidance in
+`ExplainSplitRow` (`main/SplitRowMeta.hpp`), global
+Routing summary, help, domain-manager headers, Dom/order
+pending text (`ui/dialog_app_mode.cpp`) updated to the
+same rule. Harness `test/mod52_harness.cpp` covers the
+full matrix: group below+Direct/Dom-off no touch, group
+above+Dom-off touch, group above+Direct touch, Chromium
+Dom-off+Direct touch, group above+Dom-on routed
+(Full/TCP/UDP) no touch, per-app kept/beats global,
+group Dom-off/disabled, catch-all unchanged. Not
+Windows-tested yet.
+Everything/disabled rule (same mod52): Everything ON
+ignores enabled own rules (capture first-match + own
+slot); a disabled listed entry is treated as not there --
+`BuildProxiFyreConfigJson` emits no capture rule for it
+(falls through to the empty-appNames catch-all rule),
+`SplitCoreEffectiveApps` makes its private-core slot
+enforce the Everything mode (main-chain/stale-capture
+traffic), and `EffectiveSplitDomainRulesForApps` drops its
+own/group-expanded rules and clones Everything's own +
+group-expanded rules to it. Live enable/disable/add/remove
+with Everything ON either side restarts the engine
+(capture set changed); Everything OFF both sides =
+exactly mod50 (disabled entry keeps superset capture,
+slot bypasses, untouched). Harness cases cover capture
+config, core-effective apps, domain-rule cloning, and
+Everything-off invariance. Stable ground: mod50 =
+Latest + perfect build (supersedes mod44/mod42).
+Everything alongside rules + DNS (same mod52): capture
+(`BuildProxiFyreConfigJson` slotMap arg) and main-chain
+snapshot (`SplitExclusionSnapshotApps`, `#chain:<slot>:`
+prefix, `AppRoutingEntry.chainSlot`) use stable core
+slots, not list position; disabled+Everything chains to
+the Everything slot. Private-core rule order: localhost
+by name direct, domain/IP rules, sniffed-domain rescue,
+then loopback/LAN CIDR-direct -- filtered 127.0.0.1/
+private adapter-DNS answers for routed domains
+re-resolve through the Split config (SNI/Host/QUIC sniff
+override, both cores). `SplitDnsSuffixes`: routed DNS
+suffixes win, direct suffixes under a routed suffix are
+dropped from the core DNS module; V2Ray DNS servers
+routed-first (was localhost-first by prepend order).
+Engine DNS: Everything ON + Full only, `dns:{mode:Proxy,
+proxyId:nekoray-split-catchall,serverOverride:1.1.1.1}`
+(global engine policy incl. Dnscache; Direct listed
+apps' DNS tunneled in that mode, traffic direct).
+Everything OFF/not Full: no dns section (mod50).
+Live Everything Full-ness change restarts the engine.
+Harness covers slot capture/chain, DNS gating, suffix
+filter, rule order both cores.
+

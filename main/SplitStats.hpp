@@ -289,6 +289,33 @@ namespace NekoRay::splitstats {
         return superset;
     }
 
+    // mod52: main-chain exclusion snapshot entries. Superset
+    // (all enabled Full) plus chainSlot = the entry's stable
+    // core slot from slotMap (list position when no slotMap,
+    // which is exactly AssignSlots order at a fresh start).
+    // With Everything ON, a disabled listed entry chains to
+    // the Everything slot (treated as not there); enabled
+    // entries chain to their own slot, so Everything ignores
+    // them. Everything OFF: own slot for all, exactly mod50.
+    inline QList<AppRoutingEntry> SplitExclusionSnapshotApps(
+        const QList<AppRoutingEntry> &apps,
+        const QMap<QString, int> &slotMap = {}) {
+        auto out = SplitCaptureSupersetApps(apps);
+        const bool catchAllOn = SplitCatchAllEnabled(apps);
+        int catchAllSlot = -1;
+        for (int i = 0; i < apps.size(); i++)
+            if (IsSplitCatchAllScope(apps[i].text))
+                catchAllSlot = slotMap.value(AppRoutingEntryKey(apps[i].text), i);
+        for (int i = 0; i < apps.size(); i++) {
+            const int own = slotMap.value(AppRoutingEntryKey(apps[i].text), i);
+            out[i].chainSlot = (catchAllOn && !apps[i].enabled &&
+                                !IsSplitCatchAllScope(apps[i].text) &&
+                                catchAllSlot >= 0)
+                                   ? catchAllSlot : own;
+        }
+        return out;
+    }
+
     // Filler = padded-snapshot placeholder for an unowned slot
     // (empty text, disabled, Direct). Builders treat any
     // empty-text entry as no-entry: its inbound bypasses all
