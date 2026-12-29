@@ -13,12 +13,16 @@
 // mod44: global rules live in named domain groups, shown as
 // rows in the Apps-to-tunnel list. A group rule's stored scope
 // is "@group:<Name>"; the groups themselves are stored in
-// appmode_domain_groups, one per line:
-//   name \t mode(full|tcp|udp|direct)
-// ("#disabled: " prefix = disabled group). The group's
-// enable/mode caps its rules: effective rule mode is the
-// intersection of group mode and rule mode, and a disabled
-// group's rules are dropped. mod43 global rules (empty scope)
+// appmode_domain_groups, one per line: just the name
+// ("#disabled: " prefix = disabled group).
+// mod49: a group row has NO TCP/UDP/Direct of its own (only
+// enable + Domains…); the domains inside carry the modes.
+// Legacy mod44-48 lines "name \t mode" are migrated once:
+// the old group mode is folded into each of its rules
+// (intersection) and the group is re-saved name-only, so a
+// Direct group + Direct domain can no longer produce an
+// effective no-op that wedged Apply. A disabled group's
+// rules are dropped. mod43 global rules (empty scope)
 // migrate to "@group:Global" with an enabled Full group named
 // "Global" created if absent. Consumers must use
 // EffectiveSplitDomainRules(), which normalizes group rules
@@ -53,10 +57,13 @@ namespace NekoRay {
     };
 
     // mod44: a named global domain group (row in the Split list).
+    // mod49: no group mode — only enable. legacyMode is read
+    // from mod44-48 stored lines solely so migration can fold
+    // it into the group's rules; it is never serialized again.
     struct SplitDomainGroup {
         QString name;
         bool enabled = true;
-        SplitAppMode mode = SplitAppMode::Full;
+        SplitAppMode legacyMode = SplitAppMode::Full;
     };
 
     inline QString NormalizeSplitDomainPattern(QString text) {
@@ -95,10 +102,9 @@ namespace NekoRay {
         return IsSplitDomainGroupScope(scope) ? scope.mid(7).trimmed() : QString();
     }
 
-    // Protocol-set intersection: the cap a group applies to a
-    // rule. Direct on either side (or Tcp x Udp) = Direct, so a
-    // Direct group turns its rules into Direct exceptions and
-    // they never route through the Split config.
+    // Protocol-set intersection, used ONLY by the mod49
+    // migration folding a legacy group mode into its rules.
+    // Direct on either side (or Tcp x Udp) = Direct.
     inline SplitAppMode SplitModeIntersection(SplitAppMode a, SplitAppMode b) {
         return SplitModeFromProtocols(SplitModeTcpViaConfig(a) && SplitModeTcpViaConfig(b),
                                       SplitModeUdpViaConfig(a) && SplitModeUdpViaConfig(b));
@@ -141,9 +147,11 @@ namespace NekoRay {
         return lines.join("\n");
     }
 
-    // mod44: appmode_domain_groups lines "name \t mode",
-    // "#disabled: " prefix for a disabled group. Duplicate
-    // names (case-insensitive) collapse to the first.
+    // mod44/49: appmode_domain_groups lines are just "name"
+    // ("#disabled: " prefix = disabled group). Legacy
+    // "name \t mode" lines parse the mode into legacyMode for
+    // one-time migration. Duplicate names (case-insensitive)
+    // collapse to the first.
     inline QList<SplitDomainGroup> ParseSplitDomainGroups(const QString &stored) {
         QList<SplitDomainGroup> groups;
         for (auto line : stored.split(QRegularExpression(QStringLiteral("[\\r\\n]")))) {
@@ -160,7 +168,7 @@ namespace NekoRay {
             if (IsSplitDomainGroupScope(g.name)) g.name = SplitDomainGroupNameFromScope(g.name);
             if (g.name.isEmpty()) continue;
             g.enabled = enabled;
-            g.mode = parts.size() >= 2 ? ParseSplitDomainMode(parts[1]) : SplitAppMode::Full;
+            g.legacyMode = parts.size() >= 2 ? ParseSplitDomainMode(parts[1]) : SplitAppMode::Full;
             bool duplicate = false;
             for (const auto &existing : groups)
                 if (existing.name.compare(g.name, Qt::CaseInsensitive) == 0) duplicate = true;
@@ -172,7 +180,8 @@ namespace NekoRay {
     inline QString SerializeSplitDomainGroups(const QList<SplitDomainGroup> &groups) {
         QStringList lines;
         for (const auto &g : groups) {
-            QString line = g.name + "\t" + SplitDomainModeName(g.mode);
+            // mod49: name only — groups carry no mode anymore.
+            QString line = g.name;
             if (!g.enabled) line = QStringLiteral("#disabled: ") + line;
             lines << line;
         }
@@ -182,8 +191,13 @@ namespace NekoRay {
     // mod44 migration: mod43 empty-scope (global) rules move to
     // "@group:Global"; an enabled Full "Global" group is created
     // if any such rules exist and the group is absent (an
-    // existing Global group keeps its enable/mode, so disabling
-    // it later is never undone by re-migration). Returns true
+    // existing Global group keeps its enable, so disabling it
+    // later is never undone by re-migration).
+    // mod49 migration: a legacy group mode (mod44-48 cap) is
+    // folded into each of the group's rules by intersection
+    // and cleared, so the domains themselves now say exactly
+    // what the cap used to enforce. Idempotent: re-saved
+    // groups are name-only, so this runs once. Returns true
     // when anything changed (caller persists both keys).
     inline bool MigrateSplitDomainRules(QList<SplitDomainRule> &rules,
                                         QList<SplitDomainGroup> &groups) {
@@ -207,16 +221,26 @@ namespace NekoRay {
                 changed = true;
             }
         }
+        for (auto &g : groups) {
+            if (g.legacyMode == SplitAppMode::Full) continue;
+            const QString scope = SplitDomainGroupScope(g.name);
+            for (auto &r : rules)
+                if (r.scope.compare(scope, Qt::CaseInsensitive) == 0)
+                    r.mode = SplitModeIntersection(g.legacyMode, r.mode);
+            g.legacyMode = SplitAppMode::Full;
+            changed = true;
+        }
         return changed;
     }
 
-    // mod44: the rules every consumer (private config, capture
-    // modes, main-chain exclusion) must use. Per-app rules pass
-    // through; group rules are capped by their group and
-    // normalized to empty (global) scope; disabled-group and
-    // orphaned-group rules are dropped. mod43 empty-scope rules
-    // are migrated in memory first, so they keep working even
-    // before the panel persists the migration.
+    // mod44/49: the rules every consumer (private config,
+    // capture modes, main-chain exclusion) must use. Per-app
+    // rules pass through; group rules are normalized to empty
+    // (global) scope with their OWN mode (mod49: no group cap;
+    // a legacy cap was folded into the rules by migration);
+    // disabled-group and orphaned-group rules are dropped.
+    // mod43 empty-scope rules are migrated in memory first, so
+    // they keep working even before the panel persists it.
     inline QList<SplitDomainRule> EffectiveSplitDomainRules(const QString &rulesStored,
                                                             const QString &groupsStored) {
         auto rules = ParseSplitDomainRules(rulesStored);
@@ -234,8 +258,7 @@ namespace NekoRay {
                 if (g.name.compare(name, Qt::CaseInsensitive) == 0) group = &g;
             if (group == nullptr || !group->enabled) continue; // dropped
             r.scope.clear(); // global, as mod43 builders expect
-            r.mode = SplitModeIntersection(group->mode, r.mode);
-            effective << r;
+            effective << r; // r.mode is the domain's own (mod49)
         }
         return effective;
     }

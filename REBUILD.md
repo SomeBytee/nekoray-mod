@@ -1559,3 +1559,15 @@ global group cap) bumps result seq + snapshots; 20 s
 checkLiveApplyTimeout watchdog in panel/manager/apply
 unlocks and keeps pending for retry/Discard.
 Harness test/mod48_harness.cpp.
+
+## §55 mod49
+Domain groups lose group mode: row = enable + Domains… only,
+domains carry TCP/UDP/Direct. SplitDomainGroup.legacyMode
+parsed from mod44-48 "name\tmode" lines, MigrateSplitDomainRules
+folds it into group rules by intersection once and clears it;
+SerializeSplitDomainGroups writes name only; Effective rules
+use each domain's own mode (no cap). Apply audit:
+ui.reloaded clears applying before Running check, Discard
+enabled whenever pending (panel+manager), manager no-op
+hint instant, canonical group dirty check. Harness
+test/mod49_harness.cpp.

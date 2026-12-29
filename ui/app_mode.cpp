@@ -1712,8 +1712,9 @@ namespace {
         // captures DNS (see main/AppMode.hpp). The stored value
         // stays in the config file, harmless.
         params->options.bypassLan = NekoRay::dataStore->appmode_bypass_lan;
-        // mod44: effective rules (group caps applied, global
-        // scope normalized); stored rules keep "@group:" scopes.
+        // mod44/49: effective rules (legacy group cap folded
+        // into rules by migration, global scope normalized);
+        // stored rules keep "@group:" scopes.
         params->options.domainRules = NekoRay::EffectiveSplitDomainRules(
             NekoRay::dataStore->appmode_domain_rules,
             NekoRay::dataStore->appmode_domain_groups);
@@ -1867,9 +1868,16 @@ bool MainWindow::startAppMode(QString *errorOut) {
     ui.reloaded = [this, gen](int profileId, const QString &statusText) {
         runOnUiThread([this, gen, profileId, statusText] {
             if (currentSession == nullptr || currentSession->generation != gen) return;
-            if (appModeState != AppModeState::Running) return;
-            appModeProfileId = profileId;
+            // mod49: ALWAYS complete the queue, even if Split
+            // left Running mid-apply — returning here used to
+            // leave appModeLiveApplying set (Apply/Discard
+            // locked) until the watchdog fired.
             appModeLiveApplying = false; appModeLiveLastOk = true;
+            if (appModeState != AppModeState::Running) {
+                appModeLiveLastError.clear(); appModeLiveResultSeq++;
+                return;
+            }
+            appModeProfileId = profileId;
             appModeLiveLastError.clear(); appModeLiveResultSeq++;
             snapshotAppliedSplitSettings();
             setAppModeState(AppModeState::Running, statusText);
@@ -1970,9 +1978,10 @@ bool MainWindow::applyLiveSplitEdit(QString *errorOut) {
     if (!BuildSplitStartParams(&params, &validationError, true))
         return failNow(validationError);
     if (SplitConfigKey(params) == appModeAppliedConfigKey) {
-        // mod48: no-op apply must still complete the queue
-        // (global group cap edits can land here) — otherwise
-        // the panel stayed locked on Applying... forever.
+        // mod48/49: no-op apply must still complete the queue
+        // (empty/disabled group edits, Direct-over-Direct, and
+        // other effective no-ops land here) — otherwise the
+        // panel stayed locked on Applying... forever.
         snapshotAppliedSplitSettings();
         appModeLiveApplying = false; appModeLiveLastOk = true;
         appModeLiveLastError.clear(); appModeLiveResultSeq++;

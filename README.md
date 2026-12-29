@@ -1,5 +1,17 @@
-# Nekoray 2.28-mod48 — Windows x64 (portable) PRE-RELEASE
+# Nekoray 2.28-mod49 — Windows x64 (portable) PRE-RELEASE
 
+> **mod49 PRE-RELEASE:** Global domain group rows no longer
+> have TCP/UDP/Direct checkboxes — only Enable + Domains…;
+> each domain inside carries its own TCP/UDP/Direct. A
+> Direct group over Direct domains wedged Apply forever
+> (effective no-op); that state is now impossible. Old
+> group modes migrate once into their domains (intersection)
+> and groups re-save name-only. Apply audit: every
+> completion path unlocks (incl. Split leaving Running
+> mid-apply), Discard is never greyed by the queue, no-op
+> applies complete instantly, 20 s watchdog remains.
+> Latest mod44, ⭐ perfect mod42.
+>
 > **mod48 PRE-RELEASE:** Update-cache management in the
 > Downgrade picker (total size, Delete cached version, Clear
 > cache — confirm first, installed version/config untouched).
@@ -87,6 +99,7 @@
 | Release | Status |
 |---|---|
 | mod44 | Latest (Split UI correction + domain groups) |
+| mod49 | PRE-RELEASE (domain groups: no group TCP/UDP/Direct, Apply audit) |
 | mod48 | PRE-RELEASE (update-cache clear, Apply crash/stuck fixes) |
 | mod47 | PRE-RELEASE (Split UI: manager Apply/Discard, presets, top Apply, shrinkable) |
 | mod46 | PRE-RELEASE (live-edit isolation + staged Apply) |
