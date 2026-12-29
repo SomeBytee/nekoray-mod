@@ -1501,8 +1501,11 @@ namespace {
         // captures DNS (see main/AppMode.hpp). The stored value
         // stays in the config file, harmless.
         params->options.bypassLan = NekoRay::dataStore->appmode_bypass_lan;
-        params->options.domainRules =
-            NekoRay::ParseSplitDomainRules(NekoRay::dataStore->appmode_domain_rules);
+        // mod44: effective rules (group caps applied, global
+        // scope normalized); stored rules keep "@group:" scopes.
+        params->options.domainRules = NekoRay::EffectiveSplitDomainRules(
+            NekoRay::dataStore->appmode_domain_rules,
+            NekoRay::dataStore->appmode_domain_groups);
         params->appDir = QApplication::applicationDirPath();
         params->coreToken = NekoRay::dataStore->core_token;
         params->isNekoBox = IS_NEKO_BOX;

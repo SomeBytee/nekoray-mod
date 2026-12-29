@@ -131,7 +131,8 @@ namespace NekoRay {
             dataStore->split_no_refresh_effective
                 ? SplitExclusionSnapshot(SplitEntriesWithEffectiveModes(
                       ParseAppRoutingEntries(dataStore->appmode_apps),
-                      ParseSplitDomainRules(dataStore->appmode_domain_rules)))
+                      EffectiveSplitDomainRules(dataStore->appmode_domain_rules,
+                                                dataStore->appmode_domain_groups)))
                 : dataStore->split_exclusion_entries;
         QStringList classifyWarnings;
         (void)SplitExclusionEntrySets(snapshot, &classifyWarnings);

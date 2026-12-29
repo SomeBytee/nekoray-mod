@@ -48,6 +48,7 @@ namespace NekoRay {
         _add(new configItem("appmode_profile_name", &appmode_profile_name, itemType::string));
         _add(new configItem("appmode_apps", &appmode_apps, itemType::string));
         _add(new configItem("appmode_domain_rules", &appmode_domain_rules, itemType::string));
+        _add(new configItem("appmode_domain_groups", &appmode_domain_groups, itemType::string));
         _add(new configItem("appmode_include_children", &appmode_include_children, itemType::boolean));
         _add(new configItem("appmode_dns_proxy", &appmode_dns_proxy, itemType::boolean));
         _add(new configItem("appmode_bypass_lan", &appmode_bypass_lan, itemType::boolean));

@@ -174,6 +174,7 @@ namespace NekoRay {
         QString appmode_profile_name = "";
         QString appmode_apps = "";
         QString appmode_domain_rules = ""; // mod43
+        QString appmode_domain_groups = ""; // mod44: named global domain groups
         // mod16 ProxiFyre options (all default on).
         bool appmode_include_children = true;
         bool appmode_dns_proxy = true;

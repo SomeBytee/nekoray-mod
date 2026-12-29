@@ -344,6 +344,22 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWi
     connect(ui->actionRestart_Program, &QAction::triggered, this, [=] { MW_dialog_message("", "RestartProgram"); });
     // mod15: Program menu "Install update from ZIP..." (also in tray menu)
     connect(ui->menu_install_update_zip, &QAction::triggered, this, [=] { installUpdateFromZip(); });
+    // mod44: Program menu "Open program folder" (exe folder in
+    // Explorer), right after Install update from ZIP.
+    {
+        auto *openProgramFolder = new QAction(tr("Open program folder"), this);
+        connect(openProgramFolder, &QAction::triggered, this, [=] {
+            QDesktopServices::openUrl(
+                QUrl::fromLocalFile(QCoreApplication::applicationDirPath()));
+        });
+        const auto programActions = ui->menu_program->actions();
+        const int zipIndex = programActions.indexOf(ui->menu_install_update_zip);
+        if (zipIndex >= 0 && zipIndex + 1 < programActions.size())
+            ui->menu_program->insertAction(programActions[zipIndex + 1],
+                                           openProgramFolder);
+        else
+            ui->menu_program->addAction(openProgramFolder);
+    }
     connect(ui->actionShow_window, &QAction::triggered, this, [=] { tray->activated(QSystemTrayIcon::ActivationReason::Trigger); });
     //
     connect(ui->menu_program, &QMenu::aboutToShow, this, [=]() {

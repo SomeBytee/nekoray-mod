@@ -42,11 +42,8 @@ private:
     QLabel *hintLabel = nullptr;
     QPushButton *startStopBtn = nullptr; // mod22: at TOP of panel
     QPushButton *removeBtn = nullptr;
-    // mod43 domain/IP rules
-    QListWidget *domainList = nullptr;
-    QComboBox *domainScopeCombo = nullptr;
-    QLineEdit *domainInput = nullptr;
-    QPushButton *domainRemoveBtn = nullptr;
+    // mod44: no giant domain/IP section in the panel; each
+    // app/group row has a Domains… button opening a manager.
     QPushButton *pingBtn = nullptr; // mod13
     QLabel *pingLabel = nullptr;    // mod13
     QSharedPointer<std::atomic<bool>> pingCancel; // mod13, non-null while pinging
@@ -86,9 +83,16 @@ private:
     int downloadKind = 0;
 
     void fillProfiles();
-    void fillApps();
-    void fillDomainRules();
-    void saveDomainRules();
+    void fillApps(); // mod44: app rows, then global domain group rows
+    // mod44: one list row ([enable][TCP][UDP][Direct] label
+    // [Domains…] stats). isGroup = global domain group row
+    // (text = group name, stats blank, never written to
+    // appmode_apps).
+    void addSplitRow(const QString &text, int mode, bool enabled, bool isGroup);
+    // mod44: modal domain/IP manager for one scope (app entry
+    // text, or "@group:<Name>"); changes save immediately.
+    void openDomainManager(const QString &scope, const QString &title);
+    void migrateDomainStorage(); // mod44: mod43 global -> Global group
     void refreshAppItem(class QListWidgetItem *item); // mod19 mode label/tooltip
     void saveSettings();
     void refreshStatus();

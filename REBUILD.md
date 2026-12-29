@@ -1514,3 +1514,13 @@ Routing IP/Domain six lists checkable like app lists: checkbox enable/disable (#
 
 ## §49 mod43
 Split domain/IP rules: storage appmode_domain_rules (scope TAB mode TAB pattern, #disabled: prefix; empty scope=global, else app entry text). Direct checkbox per app/domain row greys TCP/UDP. Effective capture = app routed protocols union applicable routed domain protocols (engine + main chain snapshot); private core rule order per-app domain/IP > global domain/IP > sniffed-domain rescue > LAN > entry inbound, direct/unchecked protocols bypass when domain rules exist. Direct DNS: V2Ray freedom AsIs + localhost DNS server for direct domains; sing-box dns-direct underlying:// detour bypass + DNS rules (routed patterns first). Routed re-resolves by hostname through Split config. No domain rules = mod42 exactly. Harness test/mod43_harness.cpp 33 checks.
+
+## §50 mod44
+Split UI correction: giant domain section removed, panel compact
+820x540 (size key app-mode-mod44). Per-app Domains button opens
+manager dialog; named global domain groups in Apps list
+(appmode_domain_groups, scope @group:Name, group mode caps rules
+by intersection, disabled group inert). Migration empty-scope ->
+@group:Global. Fix: ParseSplitDomainRules trimmed leading tab
+(global scope) so global rules never showed/applied. Program menu
+Open program folder. Harness test/mod44_harness.cpp 106 checks.

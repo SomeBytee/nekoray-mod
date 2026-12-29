@@ -20,6 +20,7 @@
 #include <QFileInfo>
 #include <QFileDialog>
 #include <QHBoxLayout>
+#include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -176,6 +177,20 @@ void ShowSplitConnectionHelp(QWidget *parent) {
             "main connection</b> on, where changes apply automatically "
             "without touching the main connection.</li>"
             "</ul>"
+            "<p><b>Domain / IP rules</b></p>"
+            "<ul>"
+            "<li>Each app/folder row has a <b>Domains…</b> button: rules "
+            "there (<i>*.example.com</i>, <i>example.com</i>, an IP or CIDR) "
+            "apply only inside that app. <b>New domain group…</b> adds a "
+            "🌐 global domain group row whose rules apply to every captured "
+            "Split app; the group's Enable/TCP/UDP/Direct checkboxes cap "
+            "its rules (a disabled group switches them all off).</li>"
+            "<li>Priority: per-app rule beats global group rule beats the "
+            "app row. A <b>Direct</b> rule keeps that domain/IP direct on "
+            "your system/adapter DNS even inside a tunneled app; a routed "
+            "rule inside a Direct app sends only that domain through the "
+            "Split config.</li>"
+            "</ul>"
             "<p>Example: keep your main connection on config A for everything, "
             "and put only Discord's folder here on config B — Discord uses B, "
             "the rest of the PC never notices.</p>"));
@@ -251,7 +266,9 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
            "goes through the Split config; unticked is completely direct. "
            "Both ticked = Full tunnel. TCP only = Proxy-style (Discord via "
            "config, voice direct). UDP only = game UDP via config, TCP "
-           "direct. Neither = direct/excluded."));
+           "direct. Neither = direct/excluded. Domains… on a row manages "
+           "that app's domain/IP rules; 🌐 rows are global domain groups "
+           "whose checkboxes cap their rules for every Split app."));
     appHeaderRow->addWidget(appHeader, 1);
     auto *statsHeader = new QLabel(tr("↓ speed      ↑ speed      total since start"), this);
     statsHeader->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
@@ -282,72 +299,53 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
     running->setToolTip(tr("Pick from programs that are running right now"));
     removeBtn = new QPushButton(tr("Remove selected"), this);
     removeBtn->setEnabled(false);
+    // mod44: global domain groups are rows in the same list.
+    auto *newGroupBtn = new QPushButton(tr("New domain group…"), this);
+    newGroupBtn->setToolTip(
+        tr("Add a 🌐 global domain group row. Its domain/IP rules "
+           "(Domains… button on the row) apply to every captured "
+           "Split app, capped by the group's Enable/TCP/UDP/Direct "
+           "checkboxes. Per-app rules beat group rules."));
     btnRow->addWidget(browse);
     btnRow->addWidget(browseFolder);
     btnRow->addWidget(running);
     btnRow->addWidget(removeBtn);
+    btnRow->addWidget(newGroupBtn);
     btnRow->addStretch(1);
     vbox->addLayout(btnRow);
-
-    // mod43: domain/IP rules (global or per-app).
-    auto *domainHeader = new QLabel(
-        tr("Domain / IP rules:   Enable      TCP      UDP      Direct      "
-           "Domain or IP  (per-app rules beat global, global beats app)"), this);
-    domainHeader->setToolTip(tr(
-        "Add *.example.com, example.com, an IP or CIDR. Scope Global = "
-        "every captured Split app; scope an app/folder = only that app. "
-        "Direct ticked greys TCP/UDP: that domain/IP stays direct on "
-        "your system/adapter DNS even inside a tunneled app. Routed "
-        "domain inside a Direct app: only that domain uses the Split "
-        "config (app is captured so the rule can match)."));
-    vbox->addWidget(domainHeader);
-    domainList = new QListWidget(this);
-    domainList->setSelectionMode(QAbstractItemView::ExtendedSelection);
-    domainList->setMinimumHeight(60);
-    domainList->setMaximumHeight(130);
-    domainList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    vbox->addWidget(domainList);
-    auto *domainRow = new QHBoxLayout;
-    domainScopeCombo = new QComboBox(this);
-    domainScopeCombo->setToolTip(tr("Global, or only inside one app/folder"));
-    domainInput = new QLineEdit(this);
-    domainInput->setPlaceholderText(tr("*.example.com or 1.2.3.0/24 (paste many, Enter adds)"));
-    auto *domainAddBtn = new QPushButton(tr("Add"), this);
-    domainRemoveBtn = new QPushButton(tr("Remove selected"), this);
-    domainRemoveBtn->setEnabled(false);
-    domainRow->addWidget(domainScopeCombo);
-    domainRow->addWidget(domainInput, 1);
-    domainRow->addWidget(domainAddBtn);
-    domainRow->addWidget(domainRemoveBtn);
-    vbox->addLayout(domainRow);
-    auto addDomainFromInput = [this, domainAddBtn] {
-        auto rules = NekoRay::ParseSplitDomainRules(NekoRay::dataStore->appmode_domain_rules);
-        const QString scope = domainScopeCombo->currentData().toString();
-        int added = 0;
-        for (auto part : domainInput->text().split(QRegularExpression("[\\s,;]+"), Qt::SkipEmptyParts)) {
-            auto pattern = NekoRay::NormalizeSplitDomainPattern(part);
-            if (pattern.isEmpty()) continue;
-            bool exists = false;
-            for (auto &r : rules)
-                if (r.scope == scope && r.pattern == pattern) { r.enabled = true; exists = true; }
-            if (!exists) { rules << NekoRay::SplitDomainRule{scope, pattern, true, NekoRay::SplitAppMode::Full}; added++; }
+    connect(newGroupBtn, &QPushButton::clicked, this, [this] {
+        bool ok = false;
+        auto name = QInputDialog::getText(
+                        this, tr("New domain group"),
+                        tr("Group name (its rules apply to every Split app):"),
+                        QLineEdit::Normal, QString(), &ok)
+                        .replace('\t', ' ')
+                        .replace('\n', ' ')
+                        .trimmed();
+        if (!ok || name.isEmpty()) return;
+        if (name.startsWith('#')) {
+            hintLabel->setText(tr("Group name cannot start with #."));
+            return;
         }
-        NekoRay::dataStore->appmode_domain_rules = NekoRay::SerializeSplitDomainRules(rules);
+        auto groups = NekoRay::ParseSplitDomainGroups(
+            NekoRay::dataStore->appmode_domain_groups);
+        for (const auto &g : groups) {
+            if (g.name.compare(name, Qt::CaseInsensitive) == 0) {
+                hintLabel->setText(tr("Domain group \"%1\" already exists.").arg(g.name));
+                return;
+            }
+        }
+        groups << NekoRay::SplitDomainGroup{name, true, NekoRay::SplitAppMode::Full};
+        NekoRay::dataStore->appmode_domain_groups =
+            NekoRay::SerializeSplitDomainGroups(groups);
         NekoRay::dataStore->Save();
-        domainInput->clear();
-        fillDomainRules();
-        hintLabel->setText(tr("Added %1 domain/IP rule(s).").arg(added));
+        fillApps();
+        appList->scrollToBottom();
+        if (appList->count() > 0) appList->setCurrentRow(appList->count() - 1);
+        hintLabel->setText(tr("Added domain group \"%1\" — press its Domains… "
+                              "button to add rules.")
+                               .arg(name));
         refreshStatus();
-    };
-    connect(domainAddBtn, &QPushButton::clicked, this, addDomainFromInput);
-    connect(domainInput, &QLineEdit::returnPressed, this, addDomainFromInput);
-    connect(domainRemoveBtn, &QPushButton::clicked, this, [this] {
-        for (auto *item : domainList->selectedItems()) delete domainList->takeItem(domainList->row(item));
-        saveDomainRules();
-        refreshStatus();
-    });
-    connect(domainList, &QListWidget::itemSelectionChanged, this, [this] {
-        domainRemoveBtn->setEnabled(!domainList->selectedItems().isEmpty());
     });
 
     hintLabel = new QLabel(this);
@@ -462,8 +460,8 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
     vbox->addLayout(bottomRow);
 
     fillProfiles();
+    migrateDomainStorage(); // mod44: mod43 global rules -> Global group
     fillApps();
-    fillDomainRules();
     refreshDriverStatus();
     refreshStatus();
     refreshPingLabel();
@@ -499,10 +497,40 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
     auto removeSelected = [this] {
         auto selected = appList->selectedItems();
         if (selected.isEmpty()) return;
+        // mod44: removing a row also deletes its domain/IP
+        // rules (group rules for a 🌐 group, per-app rules for
+        // an app/folder), so no ghost rules survive.
+        QStringList removedAppKeys, removedGroupScopes;
+        for (auto *item: selected) {
+            const auto text = item->data(Qt::UserRole).toString();
+            if (item->data(Qt::UserRole + 3).toBool())
+                removedGroupScopes << NekoRay::SplitDomainGroupScope(text);
+            else
+                removedAppKeys << NekoRay::AppRoutingEntryKey(text);
+        }
         for (auto *item: selected) delete appList->takeItem(appList->row(item));
+        auto rules = NekoRay::ParseSplitDomainRules(
+            NekoRay::dataStore->appmode_domain_rules);
+        QList<NekoRay::SplitDomainRule> kept;
+        for (const auto &r : rules) {
+            const bool groupRule = NekoRay::IsSplitDomainGroupScope(r.scope);
+            bool drop = false;
+            if (groupRule) {
+                for (const auto &scope : removedGroupScopes)
+                    if (scope.compare(r.scope, Qt::CaseInsensitive) == 0) drop = true;
+            } else if (!r.scope.isEmpty()) {
+                if (removedAppKeys.contains(NekoRay::AppRoutingEntryKey(r.scope)))
+                    drop = true;
+            }
+            if (!drop) kept << r;
+        }
+        if (kept.size() != rules.size()) {
+            NekoRay::dataStore->appmode_domain_rules =
+                NekoRay::SerializeSplitDomainRules(kept);
+        }
         hintLabel->setText(tr("Removed %1 entr%2.").arg(selected.count())
                                .arg(selected.count() == 1 ? "y" : "ies"));
-        saveSettings();
+        saveSettings(); // writes remaining apps + groups, and Save()
         refreshStatus();
     };
     connect(removeBtn, &QPushButton::clicked, this, removeSelected);
@@ -558,14 +586,17 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
     connect(timer, &QTimer::timeout, this, [this] { refreshStatus(); });
     timer->start(1000);
 
-    MakeDialogResizableScrollable(this, "app-mode");
+    // mod44: new size key, so the giant mod43 panel size saved
+    // under "app-mode" does not stick; panel is back to the
+    // compact mod42 layout/size, then remembers from here.
+    MakeDialogResizableScrollable(this, "app-mode-mod44");
     // mod22: first open (no remembered size) gets a size the whole
     // panel fits in without scrolling; a remembered size wins.
     {
         QSettings settings(QApplication::applicationDirPath() +
                                "/config/dialog-sizes.ini",
                            QSettings::IniFormat);
-        if (!settings.contains("app-mode")) resize(820, 710);
+        if (!settings.contains("app-mode-mod44")) resize(820, 540);
     }
 }
 
@@ -605,28 +636,57 @@ void DialogAppMode::refreshAppItem(QListWidgetItem *item) {
     const auto text = item->data(Qt::UserRole).toString();
     const auto mode = static_cast<NekoRay::SplitAppMode>(item->data(Qt::UserRole + 1).toInt());
     const bool enabled = item->data(Qt::UserRole + 2).toBool();
+    const bool isGroup = item->data(Qt::UserRole + 3).toBool(); // mod44
     auto kind = NekoRay::ClassifyAppRoutingEntry(text);
-    const QString kindText = kind == NekoRay::AppRoutingEntryKind::Folder
+    const QString kindText = isGroup
+                                 ? tr("Global domain group: its domain/IP rules apply "
+                                      "to every captured Split app, capped by this "
+                                      "row's checkboxes. Per-app rules beat group rules.")
+                             : kind == NekoRay::AppRoutingEntryKind::Folder
                                  ? tr("Folder: everything launched from here, including subfolders")
                              : kind == NekoRay::AppRoutingEntryKind::Path
                                  ? tr("Exe path")
                                  : tr("Exe name");
-    const QString modeText =
-        mode == NekoRay::SplitAppMode::Full
-            ? tr("Full tunnel: TCP and UDP through the Split config, like Netch.")
-        : mode == NekoRay::SplitAppMode::TcpOnly
-            ? tr("TCP only (Proxy-style): TCP through the Split config, UDP "
-                 "completely direct (Discord voice direct), like System "
-                 "Proxy / Proxifier.")
-        : mode == NekoRay::SplitAppMode::UdpOnly
-            ? tr("UDP only: UDP through the Split config, TCP completely "
-                 "direct on your own internet.")
-            : tr("Direct/excluded: neither protocol is captured.");
+    const QString modeText = isGroup
+        ? (mode == NekoRay::SplitAppMode::Full
+               ? tr("Group cap Full: rules route TCP and UDP as each rule says.")
+           : mode == NekoRay::SplitAppMode::TcpOnly
+               ? tr("Group cap TCP only: no rule in this group routes UDP.")
+           : mode == NekoRay::SplitAppMode::UdpOnly
+               ? tr("Group cap UDP only: no rule in this group routes TCP.")
+               : tr("Group cap Direct: rules in this group never route "
+                    "through the Split config (Direct exceptions)."))
+        : (mode == NekoRay::SplitAppMode::Full
+               ? tr("Full tunnel: TCP and UDP through the Split config, like Netch.")
+           : mode == NekoRay::SplitAppMode::TcpOnly
+               ? tr("TCP only (Proxy-style): TCP through the Split config, UDP "
+                    "completely direct (Discord voice direct), like System "
+                    "Proxy / Proxifier.")
+           : mode == NekoRay::SplitAppMode::UdpOnly
+               ? tr("UDP only: UDP through the Split config, TCP completely "
+                    "direct on your own internet.")
+               : tr("Direct/excluded: neither protocol is captured."));
     item->setToolTip(text + "\n" + kindText + "\n" + modeText);
     if (auto *row = appList->itemWidget(item)) {
         if (auto *label = row->findChild<QLabel *>(QStringLiteral("appNameLabel"))) {
-            label->setText(text);
+            label->setText(isGroup ? tr("🌐 %1 (global domain group)").arg(text) : text);
             label->setEnabled(enabled);
+        }
+        // mod44: Domains… button shows this row's rule count.
+        if (auto *domainsBtn = row->findChild<QPushButton *>(QStringLiteral("domainsBtn"))) {
+            const QString scope = isGroup ? NekoRay::SplitDomainGroupScope(text) : text;
+            int count = 0;
+            for (const auto &r : NekoRay::ParseSplitDomainRules(
+                     NekoRay::dataStore->appmode_domain_rules)) {
+                const bool match = isGroup
+                    ? r.scope.compare(scope, Qt::CaseInsensitive) == 0
+                    : (!NekoRay::IsSplitDomainGroupScope(r.scope) && !r.scope.isEmpty() &&
+                       NekoRay::AppRoutingEntryKey(r.scope) ==
+                           NekoRay::AppRoutingEntryKey(scope));
+                if (match) count++;
+            }
+            domainsBtn->setText(count > 0 ? tr("Domains (%1)").arg(count)
+                                          : tr("Domains…"));
         }
         if (auto *enableCheck = row->findChild<QCheckBox *>(QStringLiteral("enableCheck"))) {
             QSignalBlocker blocker(enableCheck);
@@ -653,82 +713,147 @@ void DialogAppMode::refreshAppItem(QListWidgetItem *item) {
     }
 }
 
+void DialogAppMode::migrateDomainStorage() {
+    auto rules = NekoRay::ParseSplitDomainRules(NekoRay::dataStore->appmode_domain_rules);
+    auto groups = NekoRay::ParseSplitDomainGroups(NekoRay::dataStore->appmode_domain_groups);
+    if (NekoRay::MigrateSplitDomainRules(rules, groups)) {
+        NekoRay::dataStore->appmode_domain_rules =
+            NekoRay::SerializeSplitDomainRules(rules);
+        NekoRay::dataStore->appmode_domain_groups =
+            NekoRay::SerializeSplitDomainGroups(groups);
+        NekoRay::dataStore->Save();
+    }
+}
+
 void DialogAppMode::fillApps() {
     appList->clear();
-    for (const auto &e: NekoRay::ParseAppRoutingEntries(NekoRay::dataStore->appmode_apps)) {
-        auto *item = new QListWidgetItem(appList);
-        item->setData(Qt::UserRole, e.text);
-        item->setData(Qt::UserRole + 1, static_cast<int>(e.mode));
-        item->setData(Qt::UserRole + 2, e.enabled);
-        auto kind = NekoRay::ClassifyAppRoutingEntry(e.text);
-        item->setIcon(style()->standardIcon(kind == NekoRay::AppRoutingEntryKind::Folder
-                                                ? QStyle::SP_DirIcon
-                                                : QStyle::SP_FileIcon));
-        // mod19: per-row checkboxes — [enable] [TCP] [UDP] path.
-        // Ticked protocol via Split config, unticked direct.
-        // Disabled entries keep their mode (greyed).
-        auto *row = new QWidget(appList);
-        auto *rowLayout = new QHBoxLayout(row);
-        rowLayout->setContentsMargins(4, 1, 4, 1);
-        rowLayout->setSpacing(8);
-        auto *enableCheck = new QCheckBox(row);
-        enableCheck->setObjectName(QStringLiteral("enableCheck"));
-        enableCheck->setToolTip(tr("Enable this entry"));
-        enableCheck->setAccessibleName(tr("Enable %1").arg(e.text));
-        auto *tcpCheck = new QCheckBox(tr("TCP"), row);
-        tcpCheck->setObjectName(QStringLiteral("tcpCheck"));
-        tcpCheck->setToolTip(
-            tr("TCP ticked: TCP through the Split config.\n"
-               "TCP unticked: TCP completely direct on your own internet."));
-        tcpCheck->setAccessibleName(tr("TCP via Split config for %1").arg(e.text));
-        auto *udpCheck = new QCheckBox(tr("UDP"), row);
-        udpCheck->setObjectName(QStringLiteral("udpCheck"));
-        udpCheck->setToolTip(
-            tr("UDP ticked: UDP through the Split config.\n"
-               "UDP unticked: UDP completely direct on your own internet "
-               "(Discord voice / game ping direct)."));
-        udpCheck->setAccessibleName(tr("UDP via Split config for %1").arg(e.text));
-        auto *directCheck = new QCheckBox(tr("Direct"), row);
-        directCheck->setObjectName(QStringLiteral("directCheck"));
-        directCheck->setToolTip(tr("Direct: grey TCP/UDP, this app/folder stays "
-                                   "direct on your system/adapter DNS. Domain/IP "
-                                   "rules can still route specific domains."));
-        auto *label = new QLabel(e.text, row);
-        label->setObjectName(QStringLiteral("appNameLabel"));
-        label->setTextInteractionFlags(Qt::NoTextInteraction);
-        // Long paths clip instead of pushing the stats column
-        // off-screen; full text is in the row tooltip.
-        label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-        label->setMinimumWidth(0);
-        // mod22: per-entry live speed + total since Split start,
-        // right-aligned fixed-width column (refreshStats).
-        auto *statsLabel = new QLabel(QStringLiteral("↓ —   ↑ —   Σ —"), row);
-        statsLabel->setObjectName(QStringLiteral("statsLabel"));
-        statsLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-        statsLabel->setMinimumWidth(250);
-        statsLabel->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
-        rowLayout->addWidget(enableCheck);
-        rowLayout->addWidget(tcpCheck);
-        rowLayout->addWidget(udpCheck);
-        rowLayout->addWidget(directCheck);
-        rowLayout->addWidget(label, 1);
-        rowLayout->addWidget(statsLabel);
-        item->setSizeHint(row->sizeHint());
-        appList->setItemWidget(item, row);
+    for (const auto &e: NekoRay::ParseAppRoutingEntries(NekoRay::dataStore->appmode_apps))
+        addSplitRow(e.text, static_cast<int>(e.mode), e.enabled, false);
+    // mod44: global domain groups after the apps, same list.
+    for (const auto &g: NekoRay::ParseSplitDomainGroups(
+             NekoRay::dataStore->appmode_domain_groups))
+        addSplitRow(g.name, static_cast<int>(g.mode), g.enabled, true);
+}
+
+void DialogAppMode::addSplitRow(const QString &text, int modeInt, bool enabled,
+                                bool isGroup) {
+    auto *item = new QListWidgetItem(appList);
+    item->setData(Qt::UserRole, text);
+    item->setData(Qt::UserRole + 1, modeInt);
+    item->setData(Qt::UserRole + 2, enabled);
+    item->setData(Qt::UserRole + 3, isGroup); // mod44
+    auto kind = NekoRay::ClassifyAppRoutingEntry(text);
+    item->setIcon(style()->standardIcon(isGroup ? QStyle::SP_DriveNetIcon
+                                        : kind == NekoRay::AppRoutingEntryKind::Folder
+                                            ? QStyle::SP_DirIcon
+                                            : QStyle::SP_FileIcon));
+    // mod19: per-row checkboxes — [enable] [TCP] [UDP] path.
+    // Ticked protocol via Split config, unticked direct.
+    // Disabled entries keep their mode (greyed). mod43 added
+    // [Direct]; mod44 adds the Domains… button (and 🌐 group
+    // rows, whose checkboxes cap their domain/IP rules).
+    auto *row = new QWidget(appList);
+    auto *rowLayout = new QHBoxLayout(row);
+    rowLayout->setContentsMargins(4, 1, 4, 1);
+    rowLayout->setSpacing(8);
+    auto *enableCheck = new QCheckBox(row);
+    enableCheck->setObjectName(QStringLiteral("enableCheck"));
+    enableCheck->setToolTip(isGroup ? tr("Enable this domain group (off = all "
+                                         "its rules switch off)")
+                                    : tr("Enable this entry"));
+    enableCheck->setAccessibleName(tr("Enable %1").arg(text));
+    auto *tcpCheck = new QCheckBox(tr("TCP"), row);
+    tcpCheck->setObjectName(QStringLiteral("tcpCheck"));
+    tcpCheck->setToolTip(
+        isGroup ? tr("Group cap: TCP ticked lets this group's rules route TCP; "
+                     "unticked, no rule in the group routes TCP.")
+                : tr("TCP ticked: TCP through the Split config.\n"
+                     "TCP unticked: TCP completely direct on your own internet."));
+    tcpCheck->setAccessibleName(tr("TCP via Split config for %1").arg(text));
+    auto *udpCheck = new QCheckBox(tr("UDP"), row);
+    udpCheck->setObjectName(QStringLiteral("udpCheck"));
+    udpCheck->setToolTip(
+        isGroup ? tr("Group cap: UDP ticked lets this group's rules route UDP; "
+                     "unticked, no rule in the group routes UDP.")
+                : tr("UDP ticked: UDP through the Split config.\n"
+                     "UDP unticked: UDP completely direct on your own internet "
+                     "(Discord voice / game ping direct)."));
+    udpCheck->setAccessibleName(tr("UDP via Split config for %1").arg(text));
+    auto *directCheck = new QCheckBox(tr("Direct"), row);
+    directCheck->setObjectName(QStringLiteral("directCheck"));
+    directCheck->setToolTip(
+        isGroup ? tr("Direct group: grey TCP/UDP, its rules never route "
+                     "through the Split config (Direct exceptions).")
+                : tr("Direct: grey TCP/UDP, this app/folder stays "
+                     "direct on your system/adapter DNS. Domain/IP "
+                     "rules can still route specific domains."));
+    auto *label = new QLabel(text, row);
+    label->setObjectName(QStringLiteral("appNameLabel"));
+    label->setTextInteractionFlags(Qt::NoTextInteraction);
+    // Long paths clip instead of pushing the stats column
+    // off-screen; full text is in the row tooltip.
+    label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    label->setMinimumWidth(0);
+    // mod44: per-row domain/IP manager (count in the label).
+    auto *domainsBtn = new QPushButton(tr("Domains…"), row);
+    domainsBtn->setObjectName(QStringLiteral("domainsBtn"));
+    domainsBtn->setToolTip(
+        isGroup ? tr("Domain/IP rules for this global group (apply to every "
+                     "captured Split app; per-app rules beat them)")
+                : tr("Domain/IP rules only inside this app/folder "
+                     "(they beat global group rules and the app row)"));
+    // mod22: per-entry live speed + total since Split start,
+    // right-aligned fixed-width column (refreshStats).
+    // mod44: blank for domain group rows.
+    auto *statsLabel = new QLabel(isGroup ? QString()
+                                          : QStringLiteral("↓ —   ↑ —   Σ —"),
+                                  row);
+    statsLabel->setObjectName(QStringLiteral("statsLabel"));
+    statsLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    statsLabel->setMinimumWidth(250);
+    statsLabel->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
+    rowLayout->addWidget(enableCheck);
+    rowLayout->addWidget(tcpCheck);
+    rowLayout->addWidget(udpCheck);
+    rowLayout->addWidget(directCheck);
+    rowLayout->addWidget(label, 1);
+    rowLayout->addWidget(domainsBtn);
+    rowLayout->addWidget(statsLabel);
+    item->setSizeHint(QSize(0, qMax(28, row->sizeHint().height())));
+    appList->setItemWidget(item, row);
+    refreshAppItem(item);
+    connect(domainsBtn, &QPushButton::clicked, this, [this, item, text, isGroup] {
+        openDomainManager(isGroup ? NekoRay::SplitDomainGroupScope(text) : text,
+                          isGroup ? tr("Domain / IP rules — 🌐 %1 (global domain group)")
+                                        .arg(text)
+                                  : tr("Domain / IP rules — %1").arg(text));
+        refreshAppItem(item); // rule count on the button
+        refreshStatus();
+    });
+    connect(enableCheck, &QCheckBox::toggled, this, [this, item](bool checked) {
+        item->setData(Qt::UserRole + 2, checked);
         refreshAppItem(item);
-        connect(enableCheck, &QCheckBox::toggled, this, [this, item](bool checked) {
-            item->setData(Qt::UserRole + 2, checked);
-            refreshAppItem(item);
-            saveSettings();
-            refreshStatus();
-        });
-        auto protocolToggled = [this, item](bool tcp, bool checked) {
-            auto mode = static_cast<NekoRay::SplitAppMode>(item->data(Qt::UserRole + 1).toInt());
-            const bool tcpVia = tcp ? checked : NekoRay::SplitModeTcpViaConfig(mode);
-            const bool udpVia = tcp ? NekoRay::SplitModeUdpViaConfig(mode) : checked;
-            mode = NekoRay::SplitModeFromProtocols(tcpVia, udpVia);
-            item->setData(Qt::UserRole + 1, static_cast<int>(mode));
-            refreshAppItem(item);
+        saveSettings();
+        refreshStatus();
+    });
+    auto protocolToggled = [this, item, isGroup](bool tcp, bool checked) {
+        auto mode = static_cast<NekoRay::SplitAppMode>(item->data(Qt::UserRole + 1).toInt());
+        const bool tcpVia = tcp ? checked : NekoRay::SplitModeTcpViaConfig(mode);
+        const bool udpVia = tcp ? NekoRay::SplitModeUdpViaConfig(mode) : checked;
+        mode = NekoRay::SplitModeFromProtocols(tcpVia, udpVia);
+        item->setData(Qt::UserRole + 1, static_cast<int>(mode));
+        refreshAppItem(item);
+        if (isGroup) {
+            hintLabel->setText(
+                mode == NekoRay::SplitAppMode::Full
+                    ? tr("Group cap Full: rules route TCP and UDP as each rule says.")
+                : mode == NekoRay::SplitAppMode::TcpOnly
+                    ? tr("Group cap TCP only: no rule in this group routes UDP.")
+                : mode == NekoRay::SplitAppMode::UdpOnly
+                    ? tr("Group cap UDP only: no rule in this group routes TCP.")
+                    : tr("Group cap Direct: rules in this group never route "
+                         "through the Split config."));
+        } else {
             hintLabel->setText(
                 mode == NekoRay::SplitAppMode::Full
                     ? tr("Full tunnel: TCP and UDP via Split config.")
@@ -737,108 +862,269 @@ void DialogAppMode::fillApps() {
                 : mode == NekoRay::SplitAppMode::UdpOnly
                     ? tr("UDP only: UDP via Split config, TCP direct.")
                     : tr("Direct/excluded: neither protocol captured."));
-            hintLabel->setText(hintLabel->text() +
-                               (NekoRay::dataStore->split_no_refresh_effective
-                                    ? tr(" Applies automatically if Split is running "
-                                         "(main connection is not reloaded).")
-                                    : tr(" Applies on next Start if Split is running.")));
-            saveSettings();
-            refreshStatus();
-        };
-        connect(tcpCheck, &QCheckBox::toggled, this,
-                [protocolToggled](bool checked) { protocolToggled(true, checked); });
-        connect(udpCheck, &QCheckBox::toggled, this,
-                [protocolToggled](bool checked) { protocolToggled(false, checked); });
-        connect(directCheck, &QCheckBox::toggled, this, [this, item](bool checked) {
-            item->setData(Qt::UserRole + 1, static_cast<int>(
-                checked ? NekoRay::SplitAppMode::Direct : NekoRay::SplitAppMode::Full));
-            refreshAppItem(item);
-            hintLabel->setText(checked
-                ? tr("Direct: app stays direct (system DNS); domain/IP rules can still route specific domains.")
-                : tr("Full tunnel: TCP and UDP via Split config."));
-            saveSettings();
-            refreshStatus();
-        });
-    }
+        }
+        hintLabel->setText(hintLabel->text() +
+                           (NekoRay::dataStore->split_no_refresh_effective
+                                ? tr(" Applies automatically if Split is running "
+                                     "(main connection is not reloaded).")
+                                : tr(" Applies on next Start if Split is running.")));
+        saveSettings();
+        refreshStatus();
+    };
+    connect(tcpCheck, &QCheckBox::toggled, this,
+            [protocolToggled](bool checked) { protocolToggled(true, checked); });
+    connect(udpCheck, &QCheckBox::toggled, this,
+            [protocolToggled](bool checked) { protocolToggled(false, checked); });
+    connect(directCheck, &QCheckBox::toggled, this, [this, item, isGroup](bool checked) {
+        item->setData(Qt::UserRole + 1, static_cast<int>(
+            checked ? NekoRay::SplitAppMode::Direct : NekoRay::SplitAppMode::Full));
+        refreshAppItem(item);
+        hintLabel->setText(
+            isGroup ? (checked ? tr("Direct group: its rules never route through "
+                                    "the Split config.")
+                               : tr("Group cap Full: rules route TCP and UDP as "
+                                    "each rule says."))
+                    : (checked ? tr("Direct: app stays direct (system DNS); domain/IP rules can still route specific domains.")
+                               : tr("Full tunnel: TCP and UDP via Split config.")));
+        saveSettings();
+        refreshStatus();
+    });
 }
 
-void DialogAppMode::saveDomainRules() {
-    QList<NekoRay::SplitDomainRule> rules;
-    for (int i = 0; i < domainList->count(); i++) {
-        auto *item = domainList->item(i);
-        rules << NekoRay::SplitDomainRule{
-            item->data(Qt::UserRole).toString(),
-            item->data(Qt::UserRole + 1).toString(),
-            item->data(Qt::UserRole + 3).toBool(),
-            static_cast<NekoRay::SplitAppMode>(item->data(Qt::UserRole + 2).toInt())};
-    }
-    NekoRay::dataStore->appmode_domain_rules = NekoRay::SerializeSplitDomainRules(rules);
-    NekoRay::dataStore->Save();
-}
+// mod44: modal domain/IP manager for one scope. Changes save
+// immediately to appmode_domain_rules (other scopes untouched).
+void DialogAppMode::openDomainManager(const QString &scope, const QString &title) {
+    const bool isGroup = NekoRay::IsSplitDomainGroupScope(scope);
+    QDialog dialog(this);
+    dialog.setWindowTitle(title);
+    dialog.setMinimumSize(560, 380);
+    auto *vbox = new QVBoxLayout(&dialog);
+    auto *header = new QLabel(
+        isGroup ? tr("Rules apply to every captured Split app, capped by the "
+                     "group row's checkboxes. Per-app rules beat these. "
+                     "Direct ticked greys TCP/UDP: that domain/IP stays "
+                     "direct on your system/adapter DNS.")
+                : tr("Rules apply only inside this app/folder and beat global "
+                     "group rules and the app row. Direct ticked greys "
+                     "TCP/UDP: that domain/IP stays direct on your "
+                     "system/adapter DNS. A routed rule inside a Direct "
+                     "app sends only that domain through the Split config."),
+        &dialog);
+    header->setWordWrap(true);
+    vbox->addWidget(header);
+    auto *colHeader = new QLabel(
+        tr("Enable      TCP      UDP      Direct      Domain or IP"), &dialog);
+    vbox->addWidget(colHeader);
+    auto *list = new QListWidget(&dialog);
+    list->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    list->setMinimumHeight(180);
+    list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    vbox->addWidget(list, 1);
+    auto *inputRow = new QHBoxLayout;
+    auto *input = new QLineEdit(&dialog);
+    input->setPlaceholderText(tr("*.example.com or 1.2.3.0/24 (paste many, Enter adds)"));
+    auto *addBtn = new QPushButton(tr("Add"), &dialog);
+    inputRow->addWidget(input, 1);
+    inputRow->addWidget(addBtn);
+    vbox->addLayout(inputRow);
+    auto *btnRow = new QHBoxLayout;
+    auto *removeBtn = new QPushButton(tr("Remove selected"), &dialog);
+    removeBtn->setEnabled(false);
+    auto *hint = new QLabel(&dialog);
+    auto *closeBtn = new QPushButton(tr("Close"), &dialog);
+    btnRow->addWidget(removeBtn);
+    btnRow->addWidget(hint, 1);
+    btnRow->addWidget(closeBtn);
+    vbox->addLayout(btnRow);
 
-void DialogAppMode::fillDomainRules() {
-    if (domainList == nullptr) return;
-    // Scope combo: Global + each app entry.
-    const QString keepScope = domainScopeCombo->currentData().toString();
-    domainScopeCombo->clear();
-    domainScopeCombo->addItem(tr("Global (all Split apps)"), QString());
-    for (const auto &e : NekoRay::ParseAppRoutingEntries(NekoRay::dataStore->appmode_apps))
-        domainScopeCombo->addItem(tr("Only: %1").arg(e.text), e.text);
-    for (int i = 0; i < domainScopeCombo->count(); i++)
-        if (domainScopeCombo->itemData(i).toString() == keepScope)
-            domainScopeCombo->setCurrentIndex(i);
-    domainList->clear();
-    for (const auto &r : NekoRay::ParseSplitDomainRules(NekoRay::dataStore->appmode_domain_rules)) {
-        auto *item = new QListWidgetItem(domainList);
-        item->setData(Qt::UserRole, r.scope);
-        item->setData(Qt::UserRole + 1, r.pattern);
-        item->setData(Qt::UserRole + 2, static_cast<int>(r.mode));
-        item->setData(Qt::UserRole + 3, r.enabled);
-        auto *row = new QWidget(domainList);
-        auto *rowLayout = new QHBoxLayout(row);
-        rowLayout->setContentsMargins(4, 1, 4, 1);
-        rowLayout->setSpacing(8);
-        auto *enableCheck = new QCheckBox(row);
-        enableCheck->setChecked(r.enabled);
-        auto *tcpCheck = new QCheckBox(tr("TCP"), row);
-        tcpCheck->setChecked(NekoRay::SplitModeTcpViaConfig(r.mode));
-        auto *udpCheck = new QCheckBox(tr("UDP"), row);
-        udpCheck->setChecked(NekoRay::SplitModeUdpViaConfig(r.mode));
-        auto *directCheck = new QCheckBox(tr("Direct"), row);
-        directCheck->setChecked(r.mode == NekoRay::SplitAppMode::Direct);
-        tcpCheck->setEnabled(r.enabled && r.mode != NekoRay::SplitAppMode::Direct);
-        udpCheck->setEnabled(r.enabled && r.mode != NekoRay::SplitAppMode::Direct);
-        directCheck->setEnabled(r.enabled);
-        auto *label = new QLabel(
-            (r.scope.isEmpty() ? tr("[Global] ") : tr("[%1] ").arg(r.scope)) + r.pattern, row);
-        label->setEnabled(r.enabled);
-        label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-        rowLayout->addWidget(enableCheck);
-        rowLayout->addWidget(tcpCheck);
-        rowLayout->addWidget(udpCheck);
-        rowLayout->addWidget(directCheck);
-        rowLayout->addWidget(label, 1);
-        item->setSizeHint(row->sizeHint());
-        domainList->setItemWidget(item, row);
-        auto applyMode = [this, item, tcpCheck, udpCheck, directCheck] {
-            auto mode = directCheck->isChecked()
-                            ? NekoRay::SplitAppMode::Direct
-                            : NekoRay::SplitModeFromProtocols(tcpCheck->isChecked(), udpCheck->isChecked());
-            item->setData(Qt::UserRole + 2, static_cast<int>(mode));
-            saveDomainRules();
-            fillDomainRules();
-            refreshStatus();
-        };
-        connect(enableCheck, &QCheckBox::toggled, this, [this, item](bool checked) {
-            item->setData(Qt::UserRole + 3, checked);
-            saveDomainRules();
-            fillDomainRules();
-            refreshStatus();
-        });
-        connect(tcpCheck, &QCheckBox::toggled, this, [applyMode](bool) { applyMode(); });
-        connect(udpCheck, &QCheckBox::toggled, this, [applyMode](bool) { applyMode(); });
-        connect(directCheck, &QCheckBox::toggled, this, [applyMode](bool) { applyMode(); });
-    }
+    auto scopeMatches = [scope, isGroup](const QString &ruleScope) {
+        return isGroup ? ruleScope.compare(scope, Qt::CaseInsensitive) == 0
+                       : (!NekoRay::IsSplitDomainGroupScope(ruleScope) &&
+                          !ruleScope.isEmpty() &&
+                          NekoRay::AppRoutingEntryKey(ruleScope) ==
+                              NekoRay::AppRoutingEntryKey(scope));
+    };
+    auto loadRules = [] {
+        return NekoRay::ParseSplitDomainRules(
+            NekoRay::dataStore->appmode_domain_rules);
+    };
+    auto storeRules = [](const QList<NekoRay::SplitDomainRule> &rules) {
+        NekoRay::dataStore->appmode_domain_rules =
+            NekoRay::SerializeSplitDomainRules(rules);
+        NekoRay::dataStore->Save();
+    };
+    auto updateRule = [scopeMatches, loadRules, storeRules](
+                          const QString &pattern, bool enabled,
+                          NekoRay::SplitAppMode mode) {
+        auto rules = loadRules();
+        for (auto &r : rules) {
+            if (scopeMatches(r.scope) && r.pattern == pattern) {
+                r.enabled = enabled;
+                r.mode = mode;
+            }
+        }
+        storeRules(rules);
+    };
+
+    // Rebuild the list from storage. Explicit row height in the
+    // size hint: mod43's in-panel list could collapse rows to
+    // invisible; here every added rule is guaranteed visible.
+    auto fill = [&] {
+        list->clear();
+        for (const auto &r : loadRules()) {
+            if (!scopeMatches(r.scope)) continue;
+            auto *item = new QListWidgetItem(list);
+            item->setData(Qt::UserRole, r.pattern);
+            item->setData(Qt::UserRole + 1, static_cast<int>(r.mode));
+            item->setData(Qt::UserRole + 2, r.enabled);
+            auto *row = new QWidget(list);
+            auto *rowLayout = new QHBoxLayout(row);
+            rowLayout->setContentsMargins(4, 2, 4, 2);
+            rowLayout->setSpacing(8);
+            auto *enableCheck = new QCheckBox(row);
+            enableCheck->setObjectName(QStringLiteral("enableCheck"));
+            auto *tcpCheck = new QCheckBox(tr("TCP"), row);
+            tcpCheck->setObjectName(QStringLiteral("tcpCheck"));
+            auto *udpCheck = new QCheckBox(tr("UDP"), row);
+            udpCheck->setObjectName(QStringLiteral("udpCheck"));
+            auto *directCheck = new QCheckBox(tr("Direct"), row);
+            directCheck->setObjectName(QStringLiteral("directCheck"));
+            auto *label = new QLabel(r.pattern, row);
+            label->setObjectName(QStringLiteral("patternLabel"));
+            label->setMinimumWidth(0);
+            rowLayout->addWidget(enableCheck);
+            rowLayout->addWidget(tcpCheck);
+            rowLayout->addWidget(udpCheck);
+            rowLayout->addWidget(directCheck);
+            rowLayout->addWidget(label, 1);
+            item->setSizeHint(QSize(0, qMax(30, row->sizeHint().height())));
+            list->setItemWidget(item, row);
+            auto syncRow = [item, enableCheck, tcpCheck, udpCheck, directCheck,
+                            label] {
+                const auto mode = static_cast<NekoRay::SplitAppMode>(
+                    item->data(Qt::UserRole + 1).toInt());
+                const bool enabled = item->data(Qt::UserRole + 2).toBool();
+                {
+                    QSignalBlocker b(enableCheck);
+                    enableCheck->setChecked(enabled);
+                }
+                {
+                    QSignalBlocker b(tcpCheck);
+                    tcpCheck->setChecked(NekoRay::SplitModeTcpViaConfig(mode));
+                }
+                {
+                    QSignalBlocker b(udpCheck);
+                    udpCheck->setChecked(NekoRay::SplitModeUdpViaConfig(mode));
+                }
+                {
+                    QSignalBlocker b(directCheck);
+                    directCheck->setChecked(mode == NekoRay::SplitAppMode::Direct);
+                }
+                tcpCheck->setEnabled(enabled && mode != NekoRay::SplitAppMode::Direct);
+                udpCheck->setEnabled(enabled && mode != NekoRay::SplitAppMode::Direct);
+                directCheck->setEnabled(enabled);
+                label->setEnabled(enabled);
+            };
+            syncRow();
+            auto saveItem = [this, item, updateRule] {
+                updateRule(item->data(Qt::UserRole).toString(),
+                           item->data(Qt::UserRole + 2).toBool(),
+                           static_cast<NekoRay::SplitAppMode>(
+                               item->data(Qt::UserRole + 1).toInt()));
+                refreshStatus(); // auto-apply key includes the rules
+            };
+            connect(enableCheck, &QCheckBox::toggled, &dialog,
+                    [item, syncRow, saveItem](bool checked) {
+                        item->setData(Qt::UserRole + 2, checked);
+                        syncRow();
+                        saveItem();
+                    });
+            auto protocolToggled = [item, tcpCheck, udpCheck, syncRow, saveItem] {
+                // Neither ticked = Direct (syncRow ticks Direct
+                // and greys TCP/UDP).
+                const auto mode = NekoRay::SplitModeFromProtocols(
+                    tcpCheck->isChecked(), udpCheck->isChecked());
+                item->setData(Qt::UserRole + 1, static_cast<int>(mode));
+                syncRow();
+                saveItem();
+            };
+            connect(tcpCheck, &QCheckBox::toggled, &dialog,
+                    [protocolToggled](bool) { protocolToggled(); });
+            connect(udpCheck, &QCheckBox::toggled, &dialog,
+                    [protocolToggled](bool) { protocolToggled(); });
+            connect(directCheck, &QCheckBox::toggled, &dialog,
+                    [item, syncRow, saveItem](bool checked) {
+                        item->setData(Qt::UserRole + 1, static_cast<int>(
+                            checked ? NekoRay::SplitAppMode::Direct
+                                    : NekoRay::SplitAppMode::Full));
+                        syncRow();
+                        saveItem();
+                    });
+        }
+        removeBtn->setEnabled(!list->selectedItems().isEmpty());
+    };
+    fill();
+
+    auto addFromInput = [&] {
+        auto rules = loadRules();
+        int added = 0, reenabled = 0;
+        for (auto part : input->text().split(
+                 QRegularExpression("[\\s,;]+"), Qt::SkipEmptyParts)) {
+            auto pattern = NekoRay::NormalizeSplitDomainPattern(part);
+            if (pattern.isEmpty()) continue;
+            bool exists = false;
+            for (auto &r : rules) {
+                if (scopeMatches(r.scope) && r.pattern == pattern) {
+                    if (!r.enabled) reenabled++;
+                    r.enabled = true;
+                    exists = true;
+                }
+            }
+            if (!exists) {
+                rules << NekoRay::SplitDomainRule{scope, pattern, true,
+                                                  NekoRay::SplitAppMode::Full};
+                added++;
+            }
+        }
+        storeRules(rules);
+        input->clear();
+        input->setFocus();
+        fill(); // added rules show immediately
+        list->scrollToBottom();
+        hint->setText(tr("Added %1 rule(s)%2.")
+                          .arg(added)
+                          .arg(reenabled > 0
+                                   ? tr(", re-enabled %1").arg(reenabled)
+                                   : QString()));
+        refreshStatus();
+    };
+    connect(addBtn, &QPushButton::clicked, &dialog, addFromInput);
+    connect(input, &QLineEdit::returnPressed, &dialog, addFromInput);
+    auto removeSelected = [&] {
+        QStringList patterns;
+        for (auto *item : list->selectedItems())
+            patterns << item->data(Qt::UserRole).toString();
+        if (patterns.isEmpty()) return;
+        QList<NekoRay::SplitDomainRule> kept;
+        for (const auto &r : loadRules())
+            if (!(scopeMatches(r.scope) && patterns.contains(r.pattern)))
+                kept << r;
+        storeRules(kept);
+        fill();
+        hint->setText(tr("Removed %1 rule(s).").arg(patterns.count()));
+        refreshStatus();
+    };
+    connect(removeBtn, &QPushButton::clicked, &dialog, removeSelected);
+    auto *delSc = new QShortcut(QKeySequence::Delete, list, nullptr, nullptr,
+                                Qt::WidgetShortcut);
+    connect(delSc, &QShortcut::activated, &dialog, removeSelected);
+    connect(list, &QListWidget::itemSelectionChanged, &dialog, [list, removeBtn] {
+        removeBtn->setEnabled(!list->selectedItems().isEmpty());
+    });
+    connect(closeBtn, &QPushButton::clicked, &dialog, &QDialog::accept);
+    dialog.resize(600, 440);
+    input->setFocus();
+    dialog.exec();
 }
 
 void DialogAppMode::addEntries(const QStringList &texts) {
@@ -846,6 +1132,7 @@ void DialogAppMode::addEntries(const QStringList &texts) {
     QList<NekoRay::AppRoutingEntry> entries;
     for (int i = 0; i < appList->count(); i++) {
         auto *item = appList->item(i);
+        if (item->data(Qt::UserRole + 3).toBool()) continue; // mod44 group row
         entries << NekoRay::AppRoutingEntry{
             item->data(Qt::UserRole).toString(), item->data(Qt::UserRole + 2).toBool(),
             static_cast<NekoRay::SplitAppMode>(item->data(Qt::UserRole + 1).toInt())};
@@ -855,7 +1142,6 @@ void DialogAppMode::addEntries(const QStringList &texts) {
     NekoRay::dataStore->appmode_apps = NekoRay::SerializeAppRoutingEntries(entries);
     NekoRay::dataStore->Save();
     fillApps();
-    fillDomainRules();
     appList->scrollToBottom();
     QString msg = tr("Added %1 entr%2").arg(added).arg(added == 1 ? "y" : "ies");
     if (skipped > 0) msg += tr(", skipped %1 duplicate(s)").arg(skipped);
@@ -865,13 +1151,26 @@ void DialogAppMode::addEntries(const QStringList &texts) {
 
 void DialogAppMode::saveSettings() {
     QList<NekoRay::AppRoutingEntry> entries;
+    QList<NekoRay::SplitDomainGroup> groups; // mod44
     for (int i = 0; i < appList->count(); i++) {
         auto *item = appList->item(i);
-        entries << NekoRay::AppRoutingEntry{
-            item->data(Qt::UserRole).toString(), item->data(Qt::UserRole + 2).toBool(),
-            static_cast<NekoRay::SplitAppMode>(item->data(Qt::UserRole + 1).toInt())};
+        // mod44: group rows go to appmode_domain_groups, never
+        // into appmode_apps.
+        if (item->data(Qt::UserRole + 3).toBool()) {
+            groups << NekoRay::SplitDomainGroup{
+                item->data(Qt::UserRole).toString(),
+                item->data(Qt::UserRole + 2).toBool(),
+                static_cast<NekoRay::SplitAppMode>(
+                    item->data(Qt::UserRole + 1).toInt())};
+        } else {
+            entries << NekoRay::AppRoutingEntry{
+                item->data(Qt::UserRole).toString(), item->data(Qt::UserRole + 2).toBool(),
+                static_cast<NekoRay::SplitAppMode>(item->data(Qt::UserRole + 1).toInt())};
+        }
     }
     NekoRay::dataStore->appmode_apps = NekoRay::SerializeAppRoutingEntries(entries);
+    NekoRay::dataStore->appmode_domain_groups =
+        NekoRay::SerializeSplitDomainGroups(groups);
     if (includeChildrenCheck != nullptr)
         NekoRay::dataStore->appmode_include_children = includeChildrenCheck->isChecked();
     // mod31: appmode_dns_proxy is legacy and intentionally not
@@ -911,6 +1210,16 @@ void DialogAppMode::refreshStatus() {
     QString status = mw->appModeStatusText;
     if (status.isEmpty()) status = tr("Stopped.");
     status += " " + tr("%1 app entr%2 enabled.").arg(enabled).arg(enabled == 1 ? "y" : "ies");
+    // mod44: domain groups counted separately, never as apps.
+    const auto domainGroups = NekoRay::ParseSplitDomainGroups(
+        NekoRay::dataStore->appmode_domain_groups);
+    if (!domainGroups.isEmpty()) {
+        int groupsEnabled = 0;
+        for (const auto &g : domainGroups) if (g.enabled) groupsEnabled++;
+        status += " " + tr("%1 of %2 domain group(s) enabled.")
+                            .arg(groupsEnabled)
+                            .arg(domainGroups.size());
+    }
     if (state == MainWindow::AppModeState::Running) {
         if (NekoRay::dataStore->split_no_refresh_effective) {
             status += " " + tr("Changes to apps/config apply automatically; "
@@ -923,7 +1232,9 @@ void DialogAppMode::refreshStatus() {
             // otherwise calls restartAppModeForConfigChange().
             const QString key = QStringLiteral("%1|%2|%3%4")
                                     .arg(NekoRay::dataStore->appmode_profile_id)
-                                    .arg(NekoRay::dataStore->appmode_apps + NekoRay::dataStore->appmode_domain_rules)
+                                    .arg(NekoRay::dataStore->appmode_apps +
+                                         NekoRay::dataStore->appmode_domain_rules +
+                                         NekoRay::dataStore->appmode_domain_groups)
                                     .arg(NekoRay::dataStore->appmode_include_children ? 1 : 0)
                                     .arg(NekoRay::dataStore->appmode_bypass_lan ? 1 : 0);
             if (key != lastAutoApplyKey) {
@@ -988,6 +1299,10 @@ void DialogAppMode::refreshStats() {
         if (row == nullptr) continue;
         auto *stats = row->findChild<QLabel *>(QStringLiteral("statsLabel"));
         if (stats == nullptr) continue;
+        if (item->data(Qt::UserRole + 3).toBool()) { // mod44 group: blank
+            stats->setText(QString());
+            continue;
+        }
         const auto it = byText.constFind(item->data(Qt::UserRole).toString());
         if (it == byText.constEnd()) {
             stats->setText(QStringLiteral("↓ —   ↑ —   Σ —"));

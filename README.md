@@ -1,6 +1,9 @@
-# Nekoray 2.28-mod43 — Windows x64 (portable) PRE-RELEASE
+# Nekoray 2.28-mod44 — Windows x64 (portable) PRE-RELEASE
 
-> **mod43 PRE-RELEASE:** Split connection domain/IP rules —
+> **mod44 PRE-RELEASE:** Split panel back to compact layout;
+> domain/IP rules via per-app **Domains…** button and named
+> global domain groups in the Apps list. Program menu:
+> **Open program folder**. (mod43: Split domain/IP rules —
 > global + per-app/folder lists, wildcard `*.example.com`,
 > [enable][TCP][UDP][Direct] per row, Direct checkbox on app
 > rows too (greys TCP/UDP). Per-app rules beat global, global
@@ -34,6 +37,7 @@
 
 | Release | Status |
 |---|---|
+| mod44 | PRE-RELEASE (Split UI correction + domain groups) |
 | mod43 | PRE-RELEASE (Split domain/IP rules) |
 | mod42 | ⭐ PERFECT BUILD — Latest (checkable IP/Domain routing lists) |
 | mod41 | Latest (mod37 base + glow Latest-only + update ZIP cache) |
