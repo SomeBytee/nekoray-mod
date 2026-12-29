@@ -101,6 +101,10 @@ private:
     // text, or "@group:<Name>"); changes save immediately.
     void openDomainManager(const QString &scope, const QString &title);
     void migrateDomainStorage(); // mod44: mod43 global -> Global group
+    void showRowGuidance(const QString &text, bool isGroup); // mod50 ?
+    void showGlobalGuidance(); // mod50 global ? summary
+    void renameRow(const QString &text, bool isGroup); // mod50
+    void pickRowIcon(const QString &text, bool isGroup); // mod50
     void refreshAppItem(class QListWidgetItem *item); // mod19 mode label/tooltip
     // mod48 crash fix: rows are looked up by text+group, never
     // captured raw — fillApps() (Discard/add/remove) deletes

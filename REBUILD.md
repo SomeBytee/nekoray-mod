@@ -1571,3 +1571,9 @@ ui.reloaded clears applying before Running check, Discard
 enabled whenever pending (panel+manager), manager no-op
 hint instant, canonical group dirty check. Harness
 test/mod49_harness.cpp.
+
+## §56 mod50
+Row meta in `appmode_row_meta` (`main/SplitRowMeta.hpp`):
+domains on/off, visual order, custom name, icon path.
+Guidance text from `ExplainSplitRow`. Harness
+`test/mod50_harness.cpp`.

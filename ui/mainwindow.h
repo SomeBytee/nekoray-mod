@@ -243,7 +243,7 @@ private:
     bool appModeLiveLastOk = true;
     QString appModeLiveLastError;
     // Applied Split settings snapshot (restore on live failure).
-    QString appModeAppliedApps, appModeAppliedRules, appModeAppliedGroups;
+    QString appModeAppliedApps, appModeAppliedRules, appModeAppliedGroups, appModeAppliedRowMeta;
     int appModeAppliedProfileSetting = -1919;
     bool appModeAppliedChildren = true, appModeAppliedBypassLan = true;
     void snapshotAppliedSplitSettings();

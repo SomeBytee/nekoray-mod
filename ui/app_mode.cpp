@@ -1717,7 +1717,8 @@ namespace {
         // stored rules keep "@group:" scopes.
         params->options.domainRules = NekoRay::EffectiveSplitDomainRules(
             NekoRay::dataStore->appmode_domain_rules,
-            NekoRay::dataStore->appmode_domain_groups);
+            NekoRay::dataStore->appmode_domain_groups,
+            NekoRay::dataStore->appmode_row_meta);
         params->appDir = QApplication::applicationDirPath();
         params->coreToken = NekoRay::dataStore->core_token;
         params->isNekoBox = IS_NEKO_BOX;
@@ -1928,6 +1929,7 @@ void MainWindow::snapshotAppliedSplitSettings() {
     appModeAppliedApps = ds->appmode_apps;
     appModeAppliedRules = ds->appmode_domain_rules;
     appModeAppliedGroups = ds->appmode_domain_groups;
+    appModeAppliedRowMeta = ds->appmode_row_meta;
     appModeAppliedProfileSetting = ds->appmode_profile_id;
     appModeAppliedChildren = ds->appmode_include_children;
     appModeAppliedBypassLan = ds->appmode_bypass_lan;
@@ -1937,6 +1939,7 @@ void MainWindow::restoreAppliedSplitSettings() {
     ds->appmode_apps = appModeAppliedApps;
     ds->appmode_domain_rules = appModeAppliedRules;
     ds->appmode_domain_groups = appModeAppliedGroups;
+    ds->appmode_row_meta = appModeAppliedRowMeta;
     ds->appmode_profile_id = appModeAppliedProfileSetting;
     ds->appmode_include_children = appModeAppliedChildren;
     ds->appmode_bypass_lan = appModeAppliedBypassLan;

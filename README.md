@@ -1,5 +1,16 @@
-# Nekoray 2.28-mod49 — Windows x64 (portable) PRE-RELEASE
+# Nekoray 2.28-mod50 — Windows x64 (portable) PRE-RELEASE
 
+> **mod50 PRE-RELEASE:** Split rows: **Dom** on/off per row
+> (domain rules saved but ignored when off, live via Apply),
+> drag rows to organize (visual order only, persisted),
+> ✎ rename any rule/group (full path in Domains/details),
+> **?** per rule explaining its routing live, global
+> **? Routing summary** below Start/Stop with complete
+> summary of all rules (pending vs applied), and click the
+> rule icon to change it — pick from running processes,
+> browse a file, or reset to default (persisted).
+> Latest mod44, ⭐ perfect mod42.
+>
 > **mod49 PRE-RELEASE:** Global domain group rows no longer
 > have TCP/UDP/Direct checkboxes — only Enable + Domains…;
 > each domain inside carries its own TCP/UDP/Direct. A

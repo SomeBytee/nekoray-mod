@@ -10,6 +10,7 @@
 #include "main/ProxiFyreWin.hpp"
 #include "main/SplitDomainPresets.hpp"
 #include "main/SplitDomainRules.hpp"
+#include "main/SplitRowMeta.hpp"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -23,7 +24,9 @@
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QLabel>
+#include <QFileIconProvider>
 #include <QLineEdit>
+#include <QMenu>
 #include <QListWidget>
 #include <QMessageBox>
 #include <QNetworkAccessManager>
@@ -258,6 +261,14 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
     startStopBtn->setMinimumWidth(150);
     topRow->addWidget(startStopBtn);
     vbox->addLayout(topRow);
+    // mod50: global ? below Start/Stop — complete routing summary.
+    auto *globalHelpRow = new QHBoxLayout;
+    auto *globalHelpBtn = new QPushButton(tr("? Routing summary — all rules"), this);
+    globalHelpBtn->setToolTip(tr("Plain summary of every Split rule: how each program/domain group is routed right now, pending vs applied."));
+    globalHelpRow->addWidget(globalHelpBtn);
+    globalHelpRow->addStretch(1);
+    vbox->addLayout(globalHelpRow);
+    connect(globalHelpBtn, &QPushButton::clicked, this, [this] { showGlobalGuidance(); });
 
     auto *configRow = new QHBoxLayout;
     configRow->addWidget(new QLabel(tr("Config:"), this));
@@ -302,6 +313,9 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
     appList->setSelectionMode(QAbstractItemView::ExtendedSelection);
     appList->setMinimumHeight(48);
     appList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    // mod50: drag rows to organize (visual order only, not priority).
+    appList->setDragDropMode(QAbstractItemView::InternalMove);
+    appList->setDefaultDropAction(Qt::MoveAction);
     vbox->addWidget(appList, 1);
 
     auto *inputRow = new QHBoxLayout;
@@ -561,6 +575,11 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
     connect(removeBtn, &QPushButton::clicked, this, removeSelected);
     auto *delSc = new QShortcut(QKeySequence::Delete, appList, nullptr, nullptr, Qt::WidgetShortcut);
     connect(delSc, &QShortcut::activated, this, removeSelected);
+    connect(appList->model(), &QAbstractItemModel::rowsMoved, this,
+            [this](const QModelIndex &, int, int, const QModelIndex &, int) {
+                saveSettings(); // persists visual order in row meta
+                hintLabel->setText(tr("Order saved (visual only — not priority)."));
+            });
     connect(appList, &QListWidget::itemSelectionChanged, this, [this] {
         removeBtn->setEnabled(!appList->selectedItems().isEmpty());
     });
@@ -735,9 +754,31 @@ void DialogAppMode::refreshAppItem(QListWidgetItem *item) {
                : tr("Direct/excluded: neither protocol is captured."));
     item->setToolTip(text + "\n" + kindText + "\n" + modeText);
     if (auto *row = appList->itemWidget(item)) {
+        const QString scope2 = isGroup ? NekoRay::SplitDomainGroupScope(text) : text;
+        const auto meta = NekoRay::SplitMetaFor(
+            NekoRay::ParseSplitRowMeta(NekoRay::dataStore->appmode_row_meta), scope2);
         if (auto *label = row->findChild<QLabel *>(QStringLiteral("appNameLabel"))) {
-            label->setText(isGroup ? tr("🌐 %1 (global domain group)").arg(text) : text);
+            label->setText(!meta.customName.isEmpty() ? meta.customName
+                           : isGroup ? tr("🌐 %1 (global domain group)").arg(text) : text);
             label->setEnabled(enabled);
+        }
+        if (auto *domCheck = row->findChild<QCheckBox *>(QStringLiteral("domCheck"))) {
+            QSignalBlocker blocker(domCheck);
+            domCheck->setChecked(item->data(Qt::UserRole + 4).toBool());
+            domCheck->setEnabled(enabled);
+        }
+        if (auto *iconBtn = row->findChild<QPushButton *>(QStringLiteral("iconBtn"))) {
+            QIcon icon;
+            QFileIconProvider provider;
+            if (!meta.iconPath.isEmpty() && QFileInfo::exists(meta.iconPath))
+                icon = provider.icon(QFileInfo(meta.iconPath));
+            if (icon.isNull() && !isGroup && QFileInfo::exists(text))
+                icon = provider.icon(QFileInfo(text));
+            if (icon.isNull())
+                icon = style()->standardIcon(isGroup ? QStyle::SP_DriveNetIcon
+                                             : kind == NekoRay::AppRoutingEntryKind::Folder
+                                                 ? QStyle::SP_DirIcon : QStyle::SP_FileIcon);
+            iconBtn->setIcon(icon);
         }
         // mod44: Domains… button shows this row's rule count.
         if (auto *domainsBtn = row->findChild<QPushButton *>(QStringLiteral("domainsBtn"))) {
@@ -794,15 +835,22 @@ void DialogAppMode::migrateDomainStorage() {
 
 void DialogAppMode::fillApps() {
     appList->clear();
+    struct Row { QString text; int mode; bool enabled; bool isGroup; int order; };
+    QList<Row> rows;
+    const auto meta = NekoRay::ParseSplitRowMeta(NekoRay::dataStore->appmode_row_meta);
     for (const auto &e: NekoRay::ParseAppRoutingEntries(NekoRay::dataStore->appmode_apps))
-        addSplitRow(e.text, static_cast<int>(e.mode), e.enabled, false);
-    // mod44: global domain groups after the apps, same list.
+        rows << Row{e.text, static_cast<int>(e.mode), e.enabled, false,
+                    NekoRay::SplitMetaFor(meta, e.text).order};
     for (const auto &g: NekoRay::ParseSplitDomainGroups(
              NekoRay::dataStore->appmode_domain_groups))
-        // mod49: group rows have no TCP/UDP/Direct; Full is a
-        // dummy item mode that is never shown or saved.
-        addSplitRow(g.name, static_cast<int>(NekoRay::SplitAppMode::Full),
-                    g.enabled, true);
+        rows << Row{g.name, static_cast<int>(NekoRay::SplitAppMode::Full), g.enabled, true,
+                    NekoRay::SplitMetaFor(meta, NekoRay::SplitDomainGroupScope(g.name)).order};
+    // mod50: saved visual order first (stable), rest natural.
+    std::stable_sort(rows.begin(), rows.end(), [](const Row &a, const Row &b) {
+        if ((a.order >= 0) != (b.order >= 0)) return a.order >= 0;
+        return a.order < b.order;
+    });
+    for (const auto &r : rows) addSplitRow(r.text, r.mode, r.enabled, r.isGroup);
 }
 
 void DialogAppMode::addSplitRow(const QString &text, int modeInt, bool enabled,
@@ -812,6 +860,10 @@ void DialogAppMode::addSplitRow(const QString &text, int modeInt, bool enabled,
     item->setData(Qt::UserRole + 1, modeInt);
     item->setData(Qt::UserRole + 2, enabled);
     item->setData(Qt::UserRole + 3, isGroup); // mod44
+    const QString scope = isGroup ? NekoRay::SplitDomainGroupScope(text) : text;
+    const auto meta = NekoRay::SplitMetaFor(
+        NekoRay::ParseSplitRowMeta(NekoRay::dataStore->appmode_row_meta), scope);
+    item->setData(Qt::UserRole + 4, meta.domainsOn); // mod50
     auto kind = NekoRay::ClassifyAppRoutingEntry(text);
     item->setIcon(style()->standardIcon(isGroup ? QStyle::SP_DriveNetIcon
                                         : kind == NekoRay::AppRoutingEntryKind::Folder
@@ -869,6 +921,22 @@ void DialogAppMode::addSplitRow(const QString &text, int modeInt, bool enabled,
                      "captured Split app; per-app rules beat them)")
                 : tr("Domain/IP rules only inside this app/folder "
                      "(they beat global group rules and the app row)"));
+    // mod50: icon (click to change), Domains on/off, rename, ? guidance.
+    auto *iconBtn = new QPushButton(row);
+    iconBtn->setObjectName(QStringLiteral("iconBtn"));
+    iconBtn->setFixedWidth(30);
+    iconBtn->setToolTip(tr("Rule icon — click to pick from running processes or a file, or reset to default."));
+    auto *domCheck = new QCheckBox(tr("Dom"), row);
+    domCheck->setObjectName(QStringLiteral("domCheck"));
+    domCheck->setToolTip(tr("Domain/IP rules for this row on/off. Off = saved rules ignored, only the row setting applies. Pending until Apply."));
+    auto *renameBtn = new QPushButton(QStringLiteral("✎"), row);
+    renameBtn->setObjectName(QStringLiteral("renameBtn"));
+    renameBtn->setFixedWidth(30);
+    renameBtn->setToolTip(tr("Rename this rule (empty = default). Full path stays in Domains/details."));
+    auto *guideBtn = new QPushButton(QStringLiteral("?"), row);
+    guideBtn->setObjectName(QStringLiteral("guideBtn"));
+    guideBtn->setFixedWidth(30);
+    guideBtn->setToolTip(tr("Explain how this rule is routed right now."));
     // mod22: per-entry live speed + total since Split start,
     // right-aligned fixed-width column (refreshStats).
     // mod44: blank for domain group rows.
@@ -877,9 +945,10 @@ void DialogAppMode::addSplitRow(const QString &text, int modeInt, bool enabled,
                                   row);
     statsLabel->setObjectName(QStringLiteral("statsLabel"));
     statsLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    statsLabel->setMinimumWidth(205);
+    statsLabel->setMinimumWidth(175);
     statsLabel->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
     rowLayout->addWidget(enableCheck);
+    rowLayout->addWidget(iconBtn);
     if (!isGroup) { // mod49: groups have no protocol checkboxes
         rowLayout->addWidget(tcpCheck);
         rowLayout->addWidget(udpCheck);
@@ -888,7 +957,10 @@ void DialogAppMode::addSplitRow(const QString &text, int modeInt, bool enabled,
         tcpCheck->hide(); udpCheck->hide(); directCheck->hide();
     }
     rowLayout->addWidget(label, 1);
+    rowLayout->addWidget(domCheck);
     rowLayout->addWidget(domainsBtn);
+    rowLayout->addWidget(renameBtn);
+    rowLayout->addWidget(guideBtn);
     rowLayout->addWidget(statsLabel);
     item->setSizeHint(QSize(0, qMax(28, row->sizeHint().height())));
     appList->setItemWidget(item, row);
@@ -901,6 +973,17 @@ void DialogAppMode::addSplitRow(const QString &text, int modeInt, bool enabled,
         refreshAppItem(findSplitItem(text, isGroup)); // count; item may be rebuilt
         refreshStatus();
     });
+    connect(domCheck, &QCheckBox::toggled, this, [this, text, isGroup](bool checked) {
+        auto *item = findSplitItem(text, isGroup);
+        if (item == nullptr) return;
+        item->setData(Qt::UserRole + 4, checked);
+        hintLabel->setText(checked ? tr("Domain rules ON for this row. Pending — click Apply.")
+                                   : tr("Domain rules OFF for this row (saved, ignored). Pending — click Apply."));
+        saveSettings(); refreshStatus();
+    });
+    connect(renameBtn, &QPushButton::clicked, this, [this, text, isGroup] { renameRow(text, isGroup); });
+    connect(guideBtn, &QPushButton::clicked, this, [this, text, isGroup] { showRowGuidance(text, isGroup); });
+    connect(iconBtn, &QPushButton::clicked, this, [this, text, isGroup] { pickRowIcon(text, isGroup); });
     connect(enableCheck, &QCheckBox::toggled, this, [this, text, isGroup](bool checked) {
         auto *item = findSplitItem(text, isGroup);
         if (item == nullptr) return;
@@ -952,6 +1035,113 @@ void DialogAppMode::addSplitRow(const QString &text, int modeInt, bool enabled,
     });
 }
 
+// mod50 guidance / rename / icon.
+namespace {
+void ShowGuidanceDialog(QWidget *parent, const QString &title, const QString &text) {
+    QDialog dialog(parent);
+    dialog.setWindowTitle(title);
+    auto *vbox = new QVBoxLayout(&dialog);
+    auto *browser = new QTextBrowser(&dialog);
+    browser->setPlainText(text);
+    vbox->addWidget(browser);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    vbox->addWidget(buttons);
+    dialog.resize(620, 460);
+    dialog.exec();
+}
+} // namespace
+void DialogAppMode::showRowGuidance(const QString &text, bool isGroup) {
+    auto *item = findSplitItem(text, isGroup);
+    if (item == nullptr) return;
+    const QString scope = isGroup ? NekoRay::SplitDomainGroupScope(text) : text;
+    auto meta = NekoRay::SplitMetaFor(
+        NekoRay::ParseSplitRowMeta(NekoRay::dataStore->appmode_row_meta), scope);
+    meta.domainsOn = item->data(Qt::UserRole + 4).toBool();
+    const bool running = mw->appModeState == MainWindow::AppModeState::Running;
+    ShowGuidanceDialog(this, tr("How this rule is routed"),
+        NekoRay::ExplainSplitRow(scope, isGroup, item->data(Qt::UserRole + 2).toBool(),
+            static_cast<NekoRay::SplitAppMode>(item->data(Qt::UserRole + 1).toInt()),
+            meta, NekoRay::ParseSplitDomainRules(NekoRay::dataStore->appmode_domain_rules),
+            profileCombo->currentText(), running, running && splitSettingsDirty()));
+}
+void DialogAppMode::showGlobalGuidance() {
+    const bool running = mw->appModeState == MainWindow::AppModeState::Running;
+    const bool pending = running && splitSettingsDirty();
+    QStringList parts;
+    parts << tr("Split connection routing summary");
+    parts << tr("Config: %1. Split is %2.%3")
+                 .arg(profileCombo->currentText(),
+                      running ? tr("running") : tr("stopped"),
+                      pending ? tr(" Pending changes (not applied): %1").arg(pendingChanges().join(QStringLiteral("; ")))
+                              : tr(" No pending changes."));
+    parts << tr("Priority: per-app domain/IP > global group domain/IP > app row. "
+                "Routed = through Split config, hostname re-resolved there. "
+                "Direct = your own internet, system/adapter DNS. "
+                "Other programs are untouched by Split.");
+    const auto rules = NekoRay::ParseSplitDomainRules(NekoRay::dataStore->appmode_domain_rules);
+    const auto allMeta = NekoRay::ParseSplitRowMeta(NekoRay::dataStore->appmode_row_meta);
+    if (appList->count() == 0) parts << tr("No rules yet.");
+    for (int i = 0; i < appList->count(); i++) {
+        auto *item = appList->item(i);
+        const bool isGroup = item->data(Qt::UserRole + 3).toBool();
+        const QString text = item->data(Qt::UserRole).toString();
+        const QString scope = isGroup ? NekoRay::SplitDomainGroupScope(text) : text;
+        auto meta = NekoRay::SplitMetaFor(allMeta, scope);
+        meta.domainsOn = item->data(Qt::UserRole + 4).toBool();
+        parts << QStringLiteral("— — —");
+        parts << NekoRay::ExplainSplitRow(scope, isGroup,
+            item->data(Qt::UserRole + 2).toBool(),
+            static_cast<NekoRay::SplitAppMode>(item->data(Qt::UserRole + 1).toInt()),
+            meta, rules, profileCombo->currentText(), running, pending);
+    }
+    ShowGuidanceDialog(this, tr("Split routing summary — all rules"), parts.join("\n"));
+}
+void DialogAppMode::renameRow(const QString &text, bool isGroup) {
+    const QString scope = isGroup ? NekoRay::SplitDomainGroupScope(text) : text;
+    auto metaList = NekoRay::ParseSplitRowMeta(NekoRay::dataStore->appmode_row_meta);
+    auto meta = NekoRay::SplitMetaFor(metaList, scope);
+    bool ok = false;
+    auto name = QInputDialog::getText(this, tr("Rename rule"),
+        tr("Custom name (empty = default).\nFull details: %1").arg(scope),
+        QLineEdit::Normal, meta.customName, &ok).replace('\t', ' ').trimmed();
+    if (!ok) return;
+    meta.scope = scope; meta.customName = name;
+    NekoRay::UpsertSplitRowMeta(metaList, meta);
+    NekoRay::dataStore->appmode_row_meta = NekoRay::SerializeSplitRowMeta(metaList);
+    NekoRay::dataStore->Save();
+    refreshAppItem(findSplitItem(text, isGroup));
+}
+void DialogAppMode::pickRowIcon(const QString &text, bool isGroup) {
+    const QString scope = isGroup ? NekoRay::SplitDomainGroupScope(text) : text;
+    QMenu menu(this);
+    auto *fromRunning = menu.addAction(tr("Pick from running processes…"));
+    auto *fromFile = menu.addAction(tr("Browse file (exe / ico / png)…"));
+    auto *reset = menu.addAction(tr("Default icon"));
+    auto *chosen = menu.exec(QCursor::pos());
+    if (chosen == nullptr) return;
+    QString iconPath;
+    bool clear = chosen == reset;
+    if (chosen == fromRunning) {
+        DialogRunningProcesses dialog(this, tr("Icon for this rule"));
+        if (dialog.exec() != QDialog::Accepted || dialog.selectedEntries().isEmpty()) return;
+        iconPath = dialog.selectedEntries().first();
+    } else if (chosen == fromFile) {
+        iconPath = QFileDialog::getOpenFileName(this, tr("Pick icon file"), QString(),
+            tr("Programs and images (*.exe *.ico *.png *.jpg);;All files (*)"));
+        if (iconPath.isEmpty()) return;
+        iconPath = QDir::toNativeSeparators(iconPath);
+    }
+    auto metaList = NekoRay::ParseSplitRowMeta(NekoRay::dataStore->appmode_row_meta);
+    auto meta = NekoRay::SplitMetaFor(metaList, scope);
+    meta.scope = scope; meta.iconPath = clear ? QString() : iconPath;
+    NekoRay::UpsertSplitRowMeta(metaList, meta);
+    NekoRay::dataStore->appmode_row_meta = NekoRay::SerializeSplitRowMeta(metaList);
+    NekoRay::dataStore->Save();
+    refreshAppItem(findSplitItem(text, isGroup));
+    hintLabel->setText(clear ? tr("Icon reset to default.") : tr("Icon changed."));
+}
+
 // mod44: modal domain/IP manager for one scope. Changes save
 // immediately to appmode_domain_rules (other scopes untouched).
 void DialogAppMode::openDomainManager(const QString &scope, const QString &title) {
@@ -960,6 +1150,9 @@ void DialogAppMode::openDomainManager(const QString &scope, const QString &title
     dialog.setWindowTitle(title);
     dialog.setMinimumSize(520, 360);
     auto *vbox = new QVBoxLayout(&dialog);
+    auto *details = new QLabel(tr("Full details: %1").arg(scope), &dialog);
+    details->setWordWrap(true);
+    vbox->addWidget(details);
     auto *header = new QLabel(
         isGroup ? tr("Rules apply to every captured Split app; each domain "
                      "here carries its own TCP/UDP/Direct (the group row "
@@ -1373,6 +1566,21 @@ void DialogAppMode::saveSettings() {
     NekoRay::dataStore->appmode_apps = NekoRay::SerializeAppRoutingEntries(entries);
     NekoRay::dataStore->appmode_domain_groups =
         NekoRay::SerializeSplitDomainGroups(groups);
+    { // mod50: persist visual order + domains on/off, keep name/icon.
+        auto meta = NekoRay::ParseSplitRowMeta(NekoRay::dataStore->appmode_row_meta);
+        for (int i = 0; i < appList->count(); i++) {
+            auto *item = appList->item(i);
+            const bool isGroup = item->data(Qt::UserRole + 3).toBool();
+            const QString scope = isGroup
+                ? NekoRay::SplitDomainGroupScope(item->data(Qt::UserRole).toString())
+                : item->data(Qt::UserRole).toString();
+            auto m = NekoRay::SplitMetaFor(meta, scope);
+            m.scope = scope; m.order = i;
+            m.domainsOn = item->data(Qt::UserRole + 4).toBool();
+            NekoRay::UpsertSplitRowMeta(meta, m);
+        }
+        NekoRay::dataStore->appmode_row_meta = NekoRay::SerializeSplitRowMeta(meta);
+    }
     if (includeChildrenCheck != nullptr)
         NekoRay::dataStore->appmode_include_children = includeChildrenCheck->isChecked();
     // mod31: appmode_dns_proxy is legacy and intentionally not
@@ -1417,7 +1625,14 @@ bool DialogAppMode::splitSettingsDirty() const {
         return NekoRay::SerializeSplitDomainGroups(
             NekoRay::ParseSplitDomainGroups(s));
     };
-    return ds->appmode_apps != mw->appModeAppliedApps ||
+    auto domainsOff = [](const QString &stored) {
+        QStringList off;
+        for (const auto &m : NekoRay::ParseSplitRowMeta(stored))
+            if (!m.domainsOn) off << NekoRay::SplitRowMetaKey(m.scope);
+        off.sort(); return off;
+    };
+    return domainsOff(ds->appmode_row_meta) != domainsOff(mw->appModeAppliedRowMeta) ||
+           ds->appmode_apps != mw->appModeAppliedApps ||
            ds->appmode_domain_rules != mw->appModeAppliedRules ||
            canonGroups(ds->appmode_domain_groups) !=
                canonGroups(mw->appModeAppliedGroups) ||
@@ -1459,6 +1674,18 @@ QStringList DialogAppMode::pendingChanges() const {
         if (!newApps.contains(it.key())) out << tr("remove %1").arg(it->text);
     if (ds->appmode_domain_rules != mw->appModeAppliedRules)
         out << tr("domain/IP rules changed");
+    { // mod50 domains on/off pending (name/order/icon are visual, not pending)
+        auto offSet = [](const QString &stored) {
+            QStringList off;
+            for (const auto &m : NekoRay::ParseSplitRowMeta(stored))
+                if (!m.domainsOn) off << NekoRay::SplitRowMetaKey(m.scope);
+            return off;
+        };
+        const auto oldOff = offSet(mw->appModeAppliedRowMeta);
+        const auto newOff = offSet(ds->appmode_row_meta);
+        for (const auto &k : newOff) if (!oldOff.contains(k)) out << tr("domain rules OFF: %1").arg(k);
+        for (const auto &k : oldOff) if (!newOff.contains(k)) out << tr("domain rules ON: %1").arg(k);
+    }
     {
         QMap<QString, bool> oldGroups, newGroups;
         for (const auto &g : NekoRay::ParseSplitDomainGroups(mw->appModeAppliedGroups))

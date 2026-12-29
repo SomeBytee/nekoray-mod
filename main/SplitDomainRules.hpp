@@ -242,12 +242,30 @@ namespace NekoRay {
     // mod43 empty-scope rules are migrated in memory first, so
     // they keep working even before the panel persists it.
     inline QList<SplitDomainRule> EffectiveSplitDomainRules(const QString &rulesStored,
-                                                            const QString &groupsStored) {
+                                                            const QString &groupsStored,
+                                                            const QString &rowMetaStored = QString()) {
+        // mod50: scopes with domainsOn=0 in appmode_row_meta
+        // (scope\t0\t...) have all their domain rules ignored.
+        QStringList domainsOff;
+        for (const auto &line : rowMetaStored.split(QRegularExpression(QStringLiteral("[\\r\\n]")))) {
+            auto p = line.split('\t');
+            if (p.size() >= 2 && p[1].trimmed() == QStringLiteral("0"))
+                domainsOff << p[0].trimmed().toLower();
+        }
+        auto scopeOff = [&domainsOff](const QString &scope) {
+            for (const auto &s : domainsOff) {
+                if (IsSplitDomainGroupScope(s) || IsSplitDomainGroupScope(scope)) {
+                    if (s == scope.toLower()) return true;
+                } else if (AppRoutingEntryKey(s) == AppRoutingEntryKey(scope)) return true;
+            }
+            return false;
+        };
         auto rules = ParseSplitDomainRules(rulesStored);
         auto groups = ParseSplitDomainGroups(groupsStored);
         MigrateSplitDomainRules(rules, groups);
         QList<SplitDomainRule> effective;
         for (auto r : rules) {
+            if (scopeOff(r.scope)) continue; // mod50 domains off
             if (!IsSplitDomainGroupScope(r.scope)) {
                 effective << r; // per-app rule, unchanged
                 continue;
