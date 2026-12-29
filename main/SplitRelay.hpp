@@ -35,6 +35,7 @@
 #include <cstring>
 #include <memory>
 #include <string>
+#include <mutex>
 #include <thread>
 #include <unordered_map>
 #include <utility>
@@ -144,6 +145,16 @@ class SplitRelay {
         active_.store(0);
     }
 
+    // mod46: live connections whose upstream target lies in
+    // [base, base+span). A generation may only be torn down
+    // when this is 0 AND no slot points at it any more.
+    long activeForTargetRange(int base, int span) const {
+        std::lock_guard<std::mutex> lock(countsMutex_);
+        long n = 0;
+        for (const auto &[port, c] : targetCounts_)
+            if (port >= base && port < base + span) n += c;
+        return n;
+    }
     int basePort() const { return basePort_; }
     int span() const { return span_; }
     bool running() const { return running_.load(); }
@@ -167,6 +178,7 @@ class SplitRelay {
         bool upstreamEof = false;
         bool upstreamWriteShut = false;
         bool clientWriteShut = false;
+        int target = 0; // upstream port dialed at accept (mod46)
         std::string c2u; // client -> upstream pending
         std::string u2c; // upstream -> client pending
     };
@@ -370,6 +382,11 @@ class SplitRelay {
 
         auto publishActive = [&] {
             active_.store((long)(pairs.size() + sessions.size()));
+            std::unordered_map<int, long> counts;
+            for (const auto &[id, p] : pairs) counts[p.target]++;
+            for (const auto &[key, s] : sessions) counts[s.target]++;
+            std::lock_guard<std::mutex> lock(countsMutex_);
+            targetCounts_ = std::move(counts);
         };
 
         struct Entry {
@@ -455,6 +472,7 @@ class SplitRelay {
                                 continue;
                             }
                             TcpPair p;
+                            p.target = targetPort(e.slot);
                             p.client = c;
                             p.upstream = up;
                             p.connecting = connecting;
@@ -678,6 +696,8 @@ class SplitRelay {
     std::thread thread_;
     std::atomic<bool> running_{false};
     std::atomic<long> active_{0};
+    mutable std::mutex countsMutex_;
+    std::unordered_map<int, long> targetCounts_; // mod46
 };
 
 } // namespace NekoRay::splitrelay

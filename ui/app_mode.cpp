@@ -269,11 +269,11 @@ namespace {
         // Default mode: the session's own private instance.
         // No-refresh: unused (the permanent instance is shared).
         InstancePtr instance = std::make_shared<PrivateInstance>();
-        // mod45: relay fronting current generation; draining old
-        // generation kept for existing connections after a live
-        // switch (torn down on next switch/stop).
+        // mod45 relay; mod46: ALL generations kept alive until
+        // no slot points at them AND relay shows zero live
+        // connections to them (never drain-killed by next edit).
         std::shared_ptr<NekoRay::splitrelay::SplitRelay> relay;
-        InstancePtr draining;
+        QList<InstancePtr> generations;
         InstancePtr finalInstance;
         StartParams appliedParams;
         // mod22 stats, worker-owned.
@@ -1030,11 +1030,17 @@ namespace {
             cycle->statsTimer.isValid() ? cycle->statsTimer.elapsed() / 1000.0 : 0.0;
         cycle->statsTimer.restart();
         QMap<QString, QPair<qint64, qint64>> deltas;
-        for (const auto &tag: NekoRay::splitstats::SplitStatsTags(cycle->statsApps)) {
-            if (!DaemonAlive(s)) break;
-            const auto up = s->client->QueryStats(tag.toStdString(), "uplink");
-            const auto down = s->client->QueryStats(tag.toStdString(), "downlink");
-            deltas[tag] = {up, down};
+        // mod46: sum every live generation (untouched entries
+        // still run on their old generation).
+        QList<InstancePtr> gens = cycle->generations;
+        if (!gens.contains(s)) gens << s;
+        for (const auto &g : gens) {
+            if (g->client == nullptr || !DaemonAlive(g)) continue;
+            for (const auto &tag: NekoRay::splitstats::SplitStatsTags(cycle->statsApps)) {
+                if (!DaemonAlive(g)) break;
+                deltas[tag].first += g->client->QueryStats(tag.toStdString(), "uplink");
+                deltas[tag].second += g->client->QueryStats(tag.toStdString(), "downlink");
+            }
         }
         cycle->stats.ApplyPoll(deltas, intervalSec);
         if (ui.stats) ui.stats(ToUiSnapshot(cycle->stats.snapshot()));
@@ -1046,6 +1052,73 @@ namespace {
     }
 
     enum class ReloadResult { Ok, KeptOld, Cancelled, Failed };
+
+    // mod46: reap generations no slot targets and with zero
+    // live relay connections. Current instance always kept.
+    void ReapGenerations(const SessionPtr &cycle, const InstancePtr &keep,
+                         int span, const UiCallbacks &ui) {
+        if (!cycle || !cycle->relay) return;
+        QList<InstancePtr> kept;
+        for (const auto &g : cycle->generations) {
+            bool targeted = (g == keep);
+            for (int i = 0; i < span && !targeted; i++) {
+                const int t = cycle->relay->targetPort(i);
+                if (t >= g->socksPort && t < g->socksPort + span) targeted = true;
+            }
+            if (!targeted &&
+                cycle->relay->activeForTargetRange(g->socksPort, span) == 0) {
+                TeardownCoreOnly(g, ui);
+            } else kept << g;
+        }
+        cycle->generations = kept;
+    }
+    void TeardownGenerations(QList<InstancePtr> &gens, const InstancePtr &except,
+                             const UiCallbacks &ui) {
+        for (const auto &g : gens) if (g != except) TeardownCoreOnly(g, ui);
+        gens.clear();
+        if (except) gens << except;
+    }
+    // mod46 changed relay slots (slot+1) between applied/new.
+    // Global change (config/bypass/global domain rules) = all.
+    QSet<int> ChangedSlots(const StartParams &oldP, const StartParams &newP,
+                           bool *globalOut) {
+        auto ruleKey = [](const NekoRay::SplitDomainRule &r) {
+            return r.scope + "\t" + r.pattern + "\t" +
+                   (r.enabled ? "1" : "0") + QString::number(int(r.mode));
+        };
+        QSet<QString> oldGlobal, newGlobal;
+        QMap<QString, QSet<QString>> oldPer, newPer;
+        for (const auto &r : oldP.options.domainRules)
+            (r.scope.isEmpty() || NekoRay::IsSplitDomainGroupScope(r.scope)
+                 ? oldGlobal : oldPer[NekoRay::AppRoutingEntryKey(r.scope)]) << ruleKey(r);
+        for (const auto &r : newP.options.domainRules)
+            (r.scope.isEmpty() || NekoRay::IsSplitDomainGroupScope(r.scope)
+                 ? newGlobal : newPer[NekoRay::AppRoutingEntryKey(r.scope)]) << ruleKey(r);
+        const bool global = oldP.ent->id != newP.ent->id ||
+                            oldP.options.bypassLan != newP.options.bypassLan ||
+                            oldGlobal != newGlobal;
+        *globalOut = global;
+        QSet<int> changedSlots;
+        if (global) {
+            for (int i = 0; i < newP.span; i++) changedSlots << i;
+            return changedSlots;
+        }
+        QMap<QString, const NekoRay::AppRoutingEntry*> oldApps, newApps;
+        for (const auto &e : oldP.apps) oldApps[NekoRay::AppRoutingEntryKey(e.text)] = &e;
+        for (const auto &e : newP.apps) newApps[NekoRay::AppRoutingEntryKey(e.text)] = &e;
+        QSet<QString> keys;
+        for (auto it = oldApps.begin(); it != oldApps.end(); ++it) keys << it.key();
+        for (auto it = newApps.begin(); it != newApps.end(); ++it) keys << it.key();
+        for (const auto &k : keys) {
+            const auto *o = oldApps.value(k, nullptr);
+            const auto *n = newApps.value(k, nullptr);
+            const bool changed = !o || !n || o->enabled != n->enabled ||
+                                 o->mode != n->mode || oldPer.value(k) != newPer.value(k);
+            if (changed && newP.slotMap.contains(k))
+                changedSlots << (newP.slotMap.value(k) + 1);
+        }
+        return changedSlots;
+    }
 
     // mod45 live apply: build+start new generation beside old,
     // switch relay targets atomically; existing connections keep
@@ -1076,6 +1149,13 @@ namespace {
         }
         if (!AssignSlots(newParams))
             return failKept(QObject::tr("too many Split entries for live edit; Stop/Start Split once."));
+        {   // mod46: nothing routing-relevant changed: no new core.
+            bool g = false;
+            if (!captureGrows && ChangedSlots(params, newParams, &g).isEmpty() && !g) {
+                params = newParams; cycle->appliedParams = newParams;
+                return ReloadResult::Ok;
+            }
+        }
         QString err;
         if (captureGrows && !PrecheckEngine(newParams, &err)) return failKept(err);
         // Validate profile config builds before touching anything.
@@ -1113,10 +1193,21 @@ namespace {
         } else {
             MoveEngine(const_cast<InstancePtr&>(s), gen);
         }
-        // Atomic switch for new connections.
-        if (cycle->relay) cycle->relay->SetAllTargets(gen->socksPort);
-        if (cycle->draining) TeardownCoreOnly(cycle->draining, ui);
-        cycle->draining = s;
+        // mod46: switch ONLY changed entries' slots; untouched
+        // entries keep their exact old generation/targets, so
+        // their live+new connections never move (Chatterino fix).
+        bool globalChange = false;
+        const auto changed = ChangedSlots(params, newParams, &globalChange);
+        if (cycle->relay) {
+            if (globalChange) cycle->relay->SetAllTargets(gen->socksPort);
+            else for (int slot : changed)
+                cycle->relay->SetTarget(slot, gen->socksPort + slot);
+        }
+        if (!cycle->generations.contains(s)) cycle->generations << s;
+        if (!cycle->generations.contains(gen)) cycle->generations << gen;
+        ui.log(QObject::tr("[Split] Live apply switched %1 slot(s)%2; untouched entries keep their generation.")
+                   .arg(globalChange ? newParams.span : int(changed.size()))
+                   .arg(globalChange ? QObject::tr(" (global/config change)") : QString()));
         const_cast<InstancePtr&>(s) = gen;
         params = newParams;
         cycle->appliedParams = newParams;
@@ -1161,8 +1252,8 @@ namespace {
                 InstancePtr directGen; QString derr;
                 if (StartGeneration(directGen, cycle, params, ui, true, &derr) == StepResult::Ok) {
                     if (cycle->relay) cycle->relay->SetAllTargets(directGen->socksPort);
-                    if (cycle->draining) TeardownCoreOnly(cycle->draining, ui);
-                    cycle->draining = s;
+                    if (!cycle->generations.contains(s)) cycle->generations << s;
+                    if (!cycle->generations.contains(directGen)) cycle->generations << directGen;
                     s = directGen;
                     cycle->directRestored = true;
                 } else {
@@ -1170,10 +1261,10 @@ namespace {
                     ui.log(QObject::tr("[Split] WARNING: direct generation failed (%1)").arg(derr));
                 }
             } else {
+                if (cycle->relay) cycle->relay->Stop();
                 TeardownInstance(s, ui);
                 cycle->engineStopped = s->engineStopped;
-                if (cycle->draining) TeardownCoreOnly(cycle->draining, ui);
-                if (cycle->relay) cycle->relay->Stop();
+                TeardownGenerations(cycle->generations, nullptr, ui);
             }
             cycle->finalInstance = s;
             cycle->finalKind = kind;
@@ -1216,8 +1307,8 @@ namespace {
                 if (step0 == StepResult::Cancelled) finish(FinalKind::CleanStop); else fail(err);
                 return;
             }
-            if (cycle->draining) TeardownCoreOnly(cycle->draining, ui);
-            cycle->draining = s;
+            if (!cycle->generations.contains(s)) cycle->generations << s;
+            if (!cycle->generations.contains(gen)) cycle->generations << gen;
             s = gen;
             if (cycle->relay) cycle->relay->SetAllTargets(s->socksPort);
         }
@@ -1267,6 +1358,7 @@ namespace {
             // mod22 stats poll, about once a second.
             if (cycle->statsTimer.isValid() && cycle->statsTimer.elapsed() >= 1000) {
                 PollStats(s, cycle, ui);
+                ReapGenerations(cycle, s, params.span, ui); // mod46
             }
             // mod45 live edit reload (both modes).
             {
@@ -1310,7 +1402,7 @@ namespace {
     struct PermanentPrivate {
         InstancePtr instance = std::make_shared<PrivateInstance>();
         std::shared_ptr<NekoRay::splitrelay::SplitRelay> relay;
-        InstancePtr draining;
+        QList<InstancePtr> generations;
         StartParams baseParams; // appDir/token/isNekoBox/fixed ports
         UiCallbacks baseUi;
         std::mutex mutex;
@@ -1382,20 +1474,20 @@ namespace {
             if (have && cmd.type == PermanentPrivate::Command::Type::Shutdown) {
                 if (p->relay) p->relay->Stop();
                 TeardownInstance(s, p->baseUi);
-                if (p->draining) TeardownCoreOnly(p->draining, p->baseUi);
+                TeardownGenerations(p->generations, nullptr, p->baseUi);
                 p->shutdownDone.store(true, std::memory_order_release);
                 return;
             }
             if (have && cmd.type == PermanentPrivate::Command::Type::Start) {
                 cmd.session->relay = p->relay;
-                cmd.session->draining = p->draining;
+                cmd.session->generations = p->generations;
                 cmd.params.relayBase = p->baseParams.relayBase;
                 cmd.params.span = p->baseParams.span;
                 cmd.params.slotMap = p->baseParams.slotMap;
                 RunSplitCycle(s, cmd.session, cmd.params, cmd.ui);
                 if (cmd.session->finalInstance) s = cmd.session->finalInstance;
                 p->instance = s;
-                p->draining = cmd.session->draining;
+                p->generations = cmd.session->generations;
                 retryTimer.restart();
                 retryIntervalMs = 5000;
                 continue;
@@ -1413,8 +1505,9 @@ namespace {
                 const bool retryOk = StartGeneration(gen, nullptr, p->baseParams, p->baseUi, true, &retryErr) == StepResult::Ok;
                 if (retryOk) {
                     if (p->relay) p->relay->SetAllTargets(gen->socksPort);
-                    if (p->draining) TeardownCoreOnly(p->draining, p->baseUi);
-                    p->draining = s; s = gen; p->instance = s;
+                    if (!p->generations.contains(s)) p->generations << s;
+                    if (!p->generations.contains(gen)) p->generations << gen;
+                    s = gen; p->instance = s;
                 }
                 if (retryOk) {
                     retryIntervalMs = 5000;
@@ -1789,8 +1882,7 @@ bool MainWindow::startAppMode(QString *errorOut) {
             if (currentSession == nullptr || currentSession->generation != gen) return;
             appModeLiveApplying = false; appModeLiveLastOk = false;
             appModeLiveLastError = error; appModeLiveResultSeq++;
-            restoreAppliedSplitSettings();
-            appModeAppliedConfigKey.clear();
+            appModeAppliedConfigKey.clear(); // mod46 pending kept for retry/discard
             show_log_impl(tr("[Split] Changed Split config was not applied (%1); "
                              "the previous Split config keeps running.")
                               .arg(error));

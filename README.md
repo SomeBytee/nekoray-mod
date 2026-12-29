@@ -1,4 +1,15 @@
-# Nekoray 2.28-mod45 — Windows x64 (portable) PRE-RELEASE
+# Nekoray 2.28-mod46 — Windows x64 (portable) PRE-RELEASE
+
+> **mod46 PRE-RELEASE:** Live-edit isolation fix + staged
+> Apply. Changing one rule switches only that entry's slot
+> to the new generation; untouched entries keep their exact
+> old generation/targets (live and new connections), and old
+> generations are only torn down at zero live connections —
+> no more Chatterino reconnects when editing Chrome/Discord.
+> Edits now pend: **Apply** (greyed until pending) shows the
+> pending change list, **Discard** reverts; config selector +
+> HTTP ping first, then Apply. Apply is queued/locked
+> (Applying… → Rule changed!). Latest mod44, ⭐ perfect mod42.
 
 > **mod45 PRE-RELEASE:** Live Split editing while Split is
 > active — TCP/UDP/Direct, domain/IP add/remove/edit/toggle
@@ -54,6 +65,7 @@
 | Release | Status |
 |---|---|
 | mod44 | Latest (Split UI correction + domain groups) |
+| mod46 | PRE-RELEASE (live-edit isolation + staged Apply) |
 | mod45 | PRE-RELEASE (live Split editing, queued) |
 | mod43 | PRE-RELEASE (Split domain/IP rules) |
 | mod42 | ⭐ PERFECT BUILD — Latest (checkable IP/Domain routing lists) |

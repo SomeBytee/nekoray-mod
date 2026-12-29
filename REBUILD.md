@@ -1527,3 +1527,6 @@ Open program folder. Harness test/mod44_harness.cpp 106 checks.
 
 ## §51 mod45
 Live Split editing: capture superset (all entries Full TCP+UDP to stable slot relay ports; private core enforces mode/disabled/domain, direct=bypass system DNS). Per-entry relay (main/SplitRelay.hpp) fronts private-core generations; live edit starts new generation beside old, atomically switches relay targets, old drains (torn down next switch/stop). Queue: one change, controls lock, Applying/Rule changed, failure restores applied settings snapshot. Engine restart only capture-set growth/includeChildren (ProxiFyre no hot reload). Harnesses test/mod45_relay_harness.cpp + test/mod45_core_harness.cpp.
+
+## §52 mod46
+Per-entry generation isolation: ChangedSlots diff (entry mode/enabled/per-app rules; config/bypass/global rules = global), relay SetTarget only changed slots, generations list kept until untargeted + relay activeForTargetRange==0 (reaped in monitor), stats summed across generations. Staged Apply/Discard + pendingChanges summary in panel; no auto-apply; failure keeps pending. Harness test/mod46_harness.cpp.

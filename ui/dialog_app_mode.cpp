@@ -449,7 +449,22 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
     // mod22: bottom row is total Split speed + Close only; the
     // single Start/Stop button lives at the top (no mirror, so
     // there is never a question which one is authoritative).
+    // mod46 staged Apply: edits pend until Apply clicked.
+    pendingLabel = new QLabel(this);
+    pendingLabel->setWordWrap(true);
+    vbox->addWidget(pendingLabel);
     auto *bottomRow = new QHBoxLayout;
+    applyBtn = new QPushButton(tr("Apply"), this);
+    applyBtn->setEnabled(false);
+    applyBtn->setToolTip(tr("Apply pending Split changes live (queued, "
+                            "one apply at a time). Nothing changes until "
+                            "you click Apply — check HTTP ping first."));
+    discardBtn = new QPushButton(tr("Discard"), this);
+    discardBtn->setEnabled(false);
+    discardBtn->setToolTip(tr("Throw away pending changes, back to the "
+                              "settings Split is currently running."));
+    bottomRow->addWidget(applyBtn);
+    bottomRow->addWidget(discardBtn);
     totalSpeedLabel = new QLabel(this);
     totalSpeedLabel->setToolTip(
         tr("Total Split traffic since Split start, all entries plus "
@@ -563,6 +578,25 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
         refreshStatus();
     });
     connect(closeBtn, &QPushButton::clicked, this, &QDialog::accept);
+    connect(applyBtn, &QPushButton::clicked, this, [this] {
+        saveSettings();
+        QString err;
+        setLiveLock(true);
+        hintLabel->setText(tr("Applying…"));
+        if (!mw->applyLiveSplitEdit(&err)) {
+            setLiveLock(false);
+            hintLabel->setText(tr("Apply failed: %1 Pending changes kept.").arg(err));
+        }
+        refreshStatus();
+    });
+    connect(discardBtn, &QPushButton::clicked, this, [this] {
+        mw->restoreAppliedSplitSettings();
+        fillProfiles(); fillApps();
+        includeChildrenCheck->setChecked(NekoRay::dataStore->appmode_include_children);
+        bypassLanCheck->setChecked(NekoRay::dataStore->appmode_bypass_lan);
+        hintLabel->setText(tr("Pending changes discarded."));
+        refreshStatus();
+    });
     for (auto *check: {includeChildrenCheck, bypassLanCheck}) {
         connect(check, &QCheckBox::toggled, this, [this](bool) {
             saveSettings();
@@ -865,7 +899,7 @@ void DialogAppMode::addSplitRow(const QString &text, int modeInt, bool enabled,
                     : tr("Direct/excluded: neither protocol captured."));
         }
         hintLabel->setText(hintLabel->text() +
-                           tr(" Applies live if Split is running."));
+                           tr(" Pending — click Apply to apply live."));
         saveSettings();
         refreshStatus();
     };
@@ -906,7 +940,8 @@ void DialogAppMode::openDomainManager(const QString &scope, const QString &title
                      "group rules and the app row. Direct ticked greys "
                      "TCP/UDP: that domain/IP stays direct on your "
                      "system/adapter DNS. A routed rule inside a Direct "
-                     "app sends only that domain through the Split config."),
+                     "app sends only that domain through the Split config. "
+                     "Edits here are pending until Apply in the Split panel."),
         &dialog);
     header->setWordWrap(true);
     vbox->addWidget(header);
@@ -1135,7 +1170,7 @@ void DialogAppMode::openDomainManager(const QString &scope, const QString &title
         if (mw->appModeLiveResultSeq != seenSeq) {
             seenSeq = mw->appModeLiveResultSeq;
             if (mw->appModeLiveLastOk) hint->setText(tr("Rule changed!"));
-            else { hint->setText(tr("Live change failed: %1 Previous rule restored.").arg(mw->appModeLiveLastError)); fill(); }
+            else hint->setText(tr("Apply failed: %1 Pending kept.").arg(mw->appModeLiveLastError));
         }
     });
     liveTimer->start(250);
@@ -1232,6 +1267,48 @@ bool DialogAppMode::splitSettingsDirty() const {
            ds->appmode_include_children != mw->appModeAppliedChildren ||
            ds->appmode_bypass_lan != mw->appModeAppliedBypassLan;
 }
+// mod46: human pending-change list vs applied snapshot.
+QStringList DialogAppMode::pendingChanges() const {
+    auto *ds = NekoRay::dataStore;
+    QStringList out;
+    if (ds->appmode_profile_id != mw->appModeAppliedProfileSetting) {
+        auto ent = NekoRay::profileManager->GetProfile(ds->appmode_profile_id);
+        out << tr("config → %1").arg(ent ? ent->bean->DisplayTypeAndName()
+                                         : QString::number(ds->appmode_profile_id));
+    }
+    auto modeName = [](NekoRay::SplitAppMode m) {
+        return m == NekoRay::SplitAppMode::Full ? QStringLiteral("TCP+UDP")
+             : m == NekoRay::SplitAppMode::TcpOnly ? QStringLiteral("TCP only")
+             : m == NekoRay::SplitAppMode::UdpOnly ? QStringLiteral("UDP only")
+                                                   : QStringLiteral("Direct");
+    };
+    QMap<QString, NekoRay::AppRoutingEntry> oldApps, newApps;
+    for (const auto &e : NekoRay::ParseAppRoutingEntries(mw->appModeAppliedApps))
+        oldApps[NekoRay::AppRoutingEntryKey(e.text)] = e;
+    for (const auto &e : NekoRay::ParseAppRoutingEntries(ds->appmode_apps))
+        newApps[NekoRay::AppRoutingEntryKey(e.text)] = e;
+    for (auto it = newApps.begin(); it != newApps.end(); ++it) {
+        if (!oldApps.contains(it.key())) out << tr("add %1").arg(it->text);
+        else {
+            const auto &o = oldApps[it.key()];
+            if (o.enabled != it->enabled)
+                out << tr("%1 %2").arg(it->text, it->enabled ? tr("enabled") : tr("disabled"));
+            if (o.mode != it->mode)
+                out << tr("%1 → %2").arg(it->text, modeName(it->mode));
+        }
+    }
+    for (auto it = oldApps.begin(); it != oldApps.end(); ++it)
+        if (!newApps.contains(it.key())) out << tr("remove %1").arg(it->text);
+    if (ds->appmode_domain_rules != mw->appModeAppliedRules)
+        out << tr("domain/IP rules changed");
+    if (ds->appmode_domain_groups != mw->appModeAppliedGroups)
+        out << tr("domain groups changed");
+    if (ds->appmode_include_children != mw->appModeAppliedChildren)
+        out << tr("child processes %1").arg(ds->appmode_include_children ? tr("on") : tr("off"));
+    if (ds->appmode_bypass_lan != mw->appModeAppliedBypassLan)
+        out << tr("LAN direct %1").arg(ds->appmode_bypass_lan ? tr("on") : tr("off"));
+    return out;
+}
 void DialogAppMode::refreshStatus() {
     refreshDriverStatus();
     // mod15: reflect the authoritative MainWindow state machine.
@@ -1272,33 +1349,40 @@ void DialogAppMode::refreshStatus() {
             if (mw->appModeLiveLastOk) {
                 hintLabel->setText(tr("Rule changed!"));
             } else {
-                hintLabel->setText(tr("Live change failed: %1 Previous rule restored.")
+                hintLabel->setText(tr("Apply failed: %1 Running rule unchanged; pending kept.")
                                        .arg(mw->appModeLiveLastError));
-                fillProfiles(); fillApps();
             }
         }
         if (mw->appModeLiveApplying) {
             if (!liveLocked) setLiveLock(true);
             status += " " + tr("Applying live change… edit controls locked.");
         } else if (splitSettingsDirty()) {
-            QString err;
-            setLiveLock(true);
-            hintLabel->setText(tr("Applying…"));
-            if (!mw->applyLiveSplitEdit(&err)) {
-                setLiveLock(false);
-                mw->restoreAppliedSplitSettings();
-                fillProfiles(); fillApps();
-                hintLabel->setText(tr("Live change failed: %1 Previous rule restored.").arg(err));
-            } else {
-                status += " " + tr("Applying live change…");
-            }
+            // mod46 staged: nothing applies until Apply clicked.
+            status += " " + tr("Pending changes — not applied yet.");
         } else {
-            status += " " + tr("Live edit on: changes apply without stopping Split.");
+            status += " " + tr("Live edit on: stage changes, then Apply.");
         }
     } else {
         lastAutoApplyKey.clear();
         if (state == MainWindow::AppModeState::Starting) {
             status += " " + tr("You can close this panel; Split connection keeps starting.");
+        }
+    }
+    {
+        const bool running = state == MainWindow::AppModeState::Running;
+        const auto pending = running ? pendingChanges() : QStringList{};
+        const bool hasPending = running && splitSettingsDirty();
+        if (applyBtn) applyBtn->setEnabled(hasPending && !mw->appModeLiveApplying);
+        if (discardBtn) discardBtn->setEnabled(hasPending && !mw->appModeLiveApplying);
+        if (pendingLabel) {
+            pendingLabel->setText(
+                mw->appModeLiveApplying ? tr("Applying…")
+                : hasPending ? tr("Pending (%1): %2 — click Apply to apply live, "
+                                  "or Discard. HTTP ping checks the selected "
+                                  "config before applying.")
+                                   .arg(pending.size())
+                                   .arg(pending.join(QStringLiteral("; ")))
+                             : QString());
         }
     }
     statusLabel->setText(status);

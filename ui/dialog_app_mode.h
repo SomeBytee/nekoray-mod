@@ -42,6 +42,9 @@ private:
     QLabel *hintLabel = nullptr;
     QPushButton *startStopBtn = nullptr; // mod22: at TOP of panel
     QPushButton *removeBtn = nullptr;
+    QPushButton *applyBtn = nullptr;   // mod46 staged apply
+    QPushButton *discardBtn = nullptr; // mod46
+    QLabel *pendingLabel = nullptr;    // mod46 pending summary
     // mod44: no giant domain/IP section in the panel; each
     // app/group row has a Domains… button opening a manager.
     QPushButton *pingBtn = nullptr; // mod13
@@ -59,6 +62,7 @@ private:
     quint64 lastSeenLiveSeq = 0;
     void setLiveLock(bool locked);
     bool splitSettingsDirty() const;
+    QStringList pendingChanges() const; // mod46
     QLabel *driverLabel = nullptr;
     QPushButton *downloadEngineBtn = nullptr; // mod17 payload
     QPushButton *installDriverBtn = nullptr;
