@@ -1830,3 +1830,72 @@ switch (netsh script flushes), readiness polls 100/80 ms
 daemon, build+pin, load+exts+wait-port, engine stop/
 restart, adapter-dns bind/self-test/ensure/restore, Apply
 total).
+
+## 62. mod56 (PRE-RELEASE): fake-IP Split DNS + faster Apply
+
+On top of mod55; Latest/stable/perfect = mod53 (only
+perfect build). User test of mod55: working, Apply
+faster, Twitch avatars still broken with custom adapter
+DNS 185.154.155.160. Proxifier "Resolve hostnames through
+proxy" (fake IPs) fixes Twitch; automatic DNS detection
+breaks it. mod56 implements that shape:
+
+1. **Fake-IP** (`main/SplitFakeIp.hpp` std-only map +
+   SOCKS rewrite helpers; policy/decision/response
+   synthesis in `main/SplitAdapterDns.hpp`, attribution +
+   forwarding in `main/SplitAdapterDns.cpp`, dest rewrite
+   in `main/SplitRelay.hpp`, lifecycle in
+   `ui/app_mode.cpp`). The mod55 local listener attributes
+   each query by source port -> PID -> exe path (Windows
+   extended TCP/UDP table, ancestors when includeChildren)
+   and decides (`DecideDns`):
+   - attributable routed app (entry mode + domain rules,
+     per-app > expanded global > global, mirroring core
+     order): fake A 198.18.0.0/15 / AAAA 2001:db8::/32,
+     TTL 60, HTTPS/SVCB NODATA, PTR for fake reverse;
+   - attributable Direct/unlisted: real answer from the
+     ORIGINAL adapter resolver, untouched (direct socket,
+     UDP then TCP on truncation; tunnel only as a logged
+     fallback if the original does not answer);
+   - Dnscache/unknown (unattributable): Everything off =
+     mod55 real answer via private-core dns-out;
+     Everything routed on = fake, except direct-only
+     domain rules;
+   - bootstrap/pin hostname, localhost/LAN names, own
+     processes: never faked, original resolver. Pinning
+     itself is unchanged (mod53/54/55).
+   The relay rewrites SOCKS5 TCP CONNECT and UDP datagram
+   dest fake-IP -> original hostname (blind byte-exact
+   fallback for non-SOCKS/unmapped), and UDP replies back
+   to the fake dest; the private core dials by hostname
+   through the pinned Split config, never the adapter
+   answer. One index per hostname drives both families.
+   The map lives in the Split session: persists across
+   live Apply (policy refreshed, adapter untouched), and
+   is cleared on Stop only after adapter restore +
+   resolver-cache flush. Limits: Dnscache-only apps get
+   real tunnel answers with Everything off; browser
+   Secure DNS/DoH bypasses fake-IP; non-A/AAAA types
+   tunnel real; a genuine 198.18.0.0/15 or 2001:db8::/32
+   destination that collides with an allocated index
+   would be rewritten (documented ranges, accepted).
+2. **Faster Apply**: incremental engine-log polling
+   (`appmode::EngineLogTail`, only appended bytes, split-
+   needle tail, directory refresh 500 ms); Win32 adapter
+   snapshot (`GetAdaptersAddresses` + registry
+   NameServer/DhcpNameServer, no PowerShell);
+   in-process `DnsFlushResolverCache` (dnsapi.dll,
+   ipconfig fallback); cached ProxiFyre payload hash
+   (path+size+mtime); shorter polls (port/engine-ready/
+   engine-stop/monitor); `[apply-timing]` stages include
+   engine-payload-verify, win32-snapshot, fake-ip policy
+   update, dns-cache-flush (stop).
+
+Harness: `test/mod56_harness.cpp` (map, response
+synthesis, decision matrix, SOCKS rewrite units + live
+relay TCP/UDP, log tail, hash cache behavior, source
+checks). GUI cross-compile clean. **Not tested on real
+Windows**: attribution, fake-IP in Chrome/Twitch,
+Dnscache/Everything behavior, exact restore and Apply
+timing need the user's test; mod56 stays PRE-RELEASE
+until then. Latest/stable/perfect remains mod53.

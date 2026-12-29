@@ -1,5 +1,41 @@
-# Nekoray 2.28-mod55 — Windows x64 (portable) PRE-RELEASE
+# Nekoray 2.28-mod56 — Windows x64 (portable) PRE-RELEASE
 
+> **mod56 PRE-RELEASE:** Proxifier-style **fake-IP** Split
+> DNS + faster Apply. mod55 worked and Apply was faster,
+> but Twitch avatars stayed broken with custom adapter DNS
+> (185.154.155.160): a real answer tunneled through the
+> config still lets the resolver's answer decide the CDN
+> address. Proxifier's "Resolve hostnames through proxy"
+> fixes it with fake IPs, so mod56 does the same on top of
+> the mod55 adapter-DNS listener: a query the listener can
+> attribute to a **routed app** (source port -> process)
+> gets a **fake A 198.18.0.0/15 / AAAA 2001:db8::/32**
+> (TTL 60, HTTPS/SVCB NODATA); the app connects to the
+> fake IP, the relay rewrites the SOCKS5 TCP/UDP dest back
+> to the **original hostname**, and the private core dials
+> **by name through the pinned Split config** — the
+> adapter/AdGuard answer never decides anything.
+> **Direct/unlisted apps keep the original adapter
+> resolver untouched** (real answer, no tunnel, no fake).
+> **Dnscache queries cannot be attributed**: Everything
+> off = mod55 real answer via dns-out; Everything routed
+> on = fake. The Split server hostname is pinned first
+> and **never faked**; localhost/LAN names stay original.
+> The fake map persists across live Apply and is cleared
+> on Stop after adapter restore + cache flush. Honest
+> limits: an app that only uses Dnscache gets real tunnel
+> answers with Everything off; **browser Secure DNS/DoH
+> bypasses fake-IP** (turn it off in the browser if icons
+> stay broken, and restart the browser to drop its cache);
+> non-A/AAAA types still tunnel real. **Faster Apply:**
+> incremental engine-log polling (only appended bytes),
+> Win32 adapter snapshot (no PowerShell), in-process
+> DnsFlushResolverCache, cached engine-file hash, shorter
+> polls, `[apply-timing]` per stage in `logs/app-*.log`.
+> **mod56 PRE-RELEASE; Latest/stable/perfect =
+> mod53 ⭐ PERFECT BUILD** (only perfect build); mod56 is
+> a pre-release on top of mod55 until tested on Windows.
+>
 > **mod55 PRE-RELEASE:** continuous redacted logs + stronger
 > Split DNS (adapter switch). Testing mod54 showed Chromium
 > routed but Dnscache queries still reaching the custom
@@ -303,6 +339,7 @@
 
 | Release | Status |
 |---|---|
+| mod56 | PRE-RELEASE (fake-IP Split DNS + faster Apply) |
 | mod55 | PRE-RELEASE (continuous logs + adapter DNS switch) |
 | mod54 | PRE-RELEASE (Split DNS Proxy for any routed entry) |
 | mod53 | ⭐ PERFECT BUILD — Latest/stable (Split bootstrap pin) |

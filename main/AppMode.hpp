@@ -46,6 +46,7 @@
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -54,6 +55,8 @@
 #include <QString>
 #include <QStringList>
 #include <QUrl>
+
+#include <mutex>
 
 #include "main/AppRoutingEntries.hpp"
 #include "main/SplitStats.hpp"
@@ -1627,6 +1630,10 @@ namespace NekoRay::appmode {
     // missing or do not match their pinned SHA-256. Empty = the
     // engine folder is complete and exactly the official build.
     // Read-only: nothing is extracted or written here (mod17).
+    // mod56 fast Apply: hashes are cached by path+size+mtime,
+    // so repeated Start/Apply prechecks do not re-hash the
+    // ~4 MB payload every time; a changed file (size or mtime)
+    // is always re-hashed.
     // LICENSE/NOTICE are not required to start (a downloaded
     // payload may carry only the NOTICE source offer); when
     // LICENSE is present its hash must match, NOTICE is ours
@@ -1643,12 +1650,94 @@ namespace NekoRay::appmode {
                 continue;
             }
             if (name == QStringLiteral("NOTICE-ProxiFyre.txt")) continue;
-            const QString sha = QString::fromLatin1(
-                QCryptographicHash::hash(f.readAll(), QCryptographicHash::Sha256).toHex());
+            const QFileInfo info(f);
+            const QString cacheKey = info.absoluteFilePath() +
+                                     QStringLiteral("|") +
+                                     QString::number(info.size()) +
+                                     QStringLiteral("|") +
+                                     QString::number(info.lastModified()
+                                                         .toMSecsSinceEpoch());
+            static std::mutex hashCacheMutex;
+            static QMap<QString, QString> hashCache;
+            QString sha;
+            {
+                std::lock_guard<std::mutex> lock(hashCacheMutex);
+                sha = hashCache.value(cacheKey);
+            }
+            if (sha.isEmpty()) {
+                sha = QString::fromLatin1(QCryptographicHash::hash(
+                                              f.readAll(),
+                                              QCryptographicHash::Sha256)
+                                              .toHex());
+                std::lock_guard<std::mutex> lock(hashCacheMutex);
+                if (hashCache.size() > 64) hashCache.clear();
+                hashCache[cacheKey] = sha;
+            }
             if (sha != ProxiFyreFileSha256(name)) bad << name;
         }
         return bad;
     }
+
+    // mod56 fast Apply: incremental engine-log polling.
+    // Snapshot() records each log file's size before launch;
+    // Poll() reads ONLY bytes appended since the last poll
+    // (mod55 re-read up to 1 MB from the snapshot offset and
+    // re-listed both directories every 25 ms). A short tail
+    // is kept so a needle split across two appends is still
+    // found. Directory listing is refreshed only when the
+    // caller asks (new log file may appear after launch).
+    struct EngineLogTail {
+        QMap<QString, qint64> offsets;
+        QString tail;
+
+        static QStringList LogFiles(const QString &proxifyreDir) {
+            QStringList files;
+            for (const auto &dirPath :
+                 {proxifyreDir + QStringLiteral("/logs"),
+                  proxifyreDir}) {
+                QDir dir(dirPath);
+                for (const auto &info : dir.entryInfoList(
+                         {QStringLiteral("*.log"),
+                          QStringLiteral("*.txt")},
+                         QDir::Files))
+                    files << info.absoluteFilePath();
+            }
+            return files;
+        }
+        void Snapshot(const QString &proxifyreDir) {
+            offsets.clear();
+            tail.clear();
+            for (const auto &path : LogFiles(proxifyreDir))
+                offsets[path] = QFileInfo(path).size();
+        }
+        bool Poll(const QString &proxifyreDir, const QString &needle,
+                  bool refreshList) {
+            if (refreshList || offsets.isEmpty()) {
+                for (const auto &path : LogFiles(proxifyreDir))
+                    if (!offsets.contains(path)) offsets[path] = 0;
+            }
+            for (auto it = offsets.begin(); it != offsets.end();
+                 ++it) {
+                const qint64 size = QFileInfo(it.key()).size();
+                if (size < it.value()) it.value() = 0; // rotated
+                if (size <= it.value()) continue;
+                QFile f(it.key());
+                if (!f.open(QIODevice::ReadOnly)) continue;
+                f.seek(it.value());
+                const QByteArray chunk =
+                    f.read(qMin<qint64>(size - it.value(),
+                                        4 * 1024 * 1024));
+                it.value() += chunk.size();
+                const QString text =
+                    tail + QString::fromUtf8(chunk);
+                if (text.contains(needle)) return true;
+                tail = needle.size() > 1
+                           ? text.right(needle.size() - 1)
+                           : QString();
+            }
+            return false;
+        }
+    };
 
     inline int EnabledAppCount(const QList<AppRoutingEntry> &apps) {
         int n = 0;

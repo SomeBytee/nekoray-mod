@@ -23,6 +23,16 @@
 // private core instances behind them are swapped by retargeting
 // slots, with no stop/start and no dropped connections.
 //
+// mod56: SOCKS5 fake-IP dest rewrite. When a fake-IP map
+// is set (main/SplitFakeIp.hpp), a TCP CONNECT / UDP
+// datagram whose destination is a mapped fake IP
+// (198.18.0.0/15 or 2001:db8::/32) is rewritten to the
+// original hostname before reaching the private core, so
+// the core dials by name through the pinned Split config.
+// UDP replies are rewritten back to the fake dest the app
+// sent to. Non-SOCKS / unmapped traffic passes byte-exact
+// (blind fallback), existing connections are unaffected.
+//
 // Plain std + raw sockets only (Winsock on Windows, POSIX
 // elsewhere), one poll thread, no Qt. All sockets are
 // non-blocking; the poll loop also reaps idle UDP sessions.
@@ -40,6 +50,8 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
+
+#include "main/SplitFakeIp.hpp"
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -155,6 +167,14 @@ class SplitRelay {
             if (port >= base && port < base + span) n += c;
         return n;
     }
+    // mod56: fake-IP map for SOCKS dest rewriting (shared
+    // with the DNS listener; persists across Apply, cleared
+    // on Stop after adapter restore + cache flush).
+    void SetFakeIpMap(
+        std::shared_ptr<splitfakeip::FakeIpMap> map) {
+        std::lock_guard<std::mutex> lock(fakeMapMutex_);
+        fakeMap_ = std::move(map);
+    }
     int basePort() const { return basePort_; }
     int span() const { return span_; }
     bool running() const { return running_.load(); }
@@ -179,8 +199,12 @@ class SplitRelay {
         bool upstreamWriteShut = false;
         bool clientWriteShut = false;
         int target = 0; // upstream port dialed at accept (mod46)
-        std::string c2u; // client -> upstream pending
+        std::string c2u; // client -> upstream, pre-SOCKS-parse
+        std::string c2uReady; // parsed, ready to send upstream
         std::string u2c; // upstream -> client pending
+        // mod56 SOCKS handshake state for fake-IP rewrite.
+        enum class SocksState { Greeting, Request, Blind };
+        SocksState socksState = SocksState::Greeting;
     };
 
     struct UdpSession {
@@ -195,6 +219,10 @@ class SplitRelay {
         int target = 0; // port upstream is connected to
         sockaddr_in client{};
         std::chrono::steady_clock::time_point lastSeen;
+        // mod56: last fake dest rewritten in this session
+        // (ATYP+addr bytes + hostname), for reply rewriting.
+        std::string fakeAddr;
+        std::string fakeHost;
     };
 
     static bool ensureWsa() {
@@ -389,6 +417,118 @@ class SplitRelay {
             targetCounts_ = std::move(counts);
         };
 
+        // mod56: move client bytes through the SOCKS5
+        // handshake parser into c2uReady, rewriting a fake
+        // dest to its hostname. Anything unrecognized falls
+        // back to blind forwarding, byte-exact.
+        auto processSocks = [this](TcpPair &pair) {
+            std::shared_ptr<splitfakeip::FakeIpMap> map;
+            {
+                std::lock_guard<std::mutex> lock(fakeMapMutex_);
+                map = fakeMap_;
+            }
+            if (!map || pair.socksState == TcpPair::SocksState::Blind) {
+                pair.c2uReady += pair.c2u;
+                pair.c2u.clear();
+                pair.socksState = TcpPair::SocksState::Blind;
+                return;
+            }
+            if (pair.socksState == TcpPair::SocksState::Greeting) {
+                if (pair.c2u.size() < 2) {
+                    if (!pair.c2u.empty() &&
+                        uint8_t(pair.c2u[0]) != 0x05) {
+                        pair.c2uReady += pair.c2u;
+                        pair.c2u.clear();
+                        pair.socksState = TcpPair::SocksState::Blind;
+                    }
+                    return; // wait for the full greeting
+                }
+                const size_t greetingLen = 2 + uint8_t(pair.c2u[1]);
+                if (uint8_t(pair.c2u[0]) != 0x05 ||
+                    greetingLen > 258) {
+                    pair.c2uReady += pair.c2u;
+                    pair.c2u.clear();
+                    pair.socksState = TcpPair::SocksState::Blind;
+                    return;
+                }
+                if (pair.c2u.size() < greetingLen) return;
+                bool noAuth = false;
+                for (size_t i = 2; i < greetingLen; i++)
+                    if (pair.c2u[i] == 0) noAuth = true;
+                pair.c2uReady.append(pair.c2u, 0, greetingLen);
+                pair.c2u.erase(0, greetingLen);
+                // Auth sub-negotiation would sit between
+                // greeting and request; the private core
+                // selects no-auth when offered, so only then
+                // can the next bytes be the request.
+                pair.socksState = noAuth
+                                      ? TcpPair::SocksState::Request
+                                      : TcpPair::SocksState::Blind;
+                if (pair.socksState == TcpPair::SocksState::Blind) {
+                    pair.c2uReady += pair.c2u;
+                    pair.c2u.clear();
+                    return;
+                }
+            }
+            if (pair.socksState == TcpPair::SocksState::Request) {
+                size_t headerLen = 0;
+                int atyp = 0;
+                std::string dest;
+                uint16_t port = 0;
+                const auto parsed = splitfakeip::ParseSocksRequest(
+                    pair.c2u, headerLen, atyp, dest, port);
+                if (parsed == splitfakeip::SocksParse::NeedMore &&
+                    pair.c2u.size() <= 4096 && !pair.clientEof)
+                    return; // wait for the full request header
+                std::string rewritten;
+                if (parsed == splitfakeip::SocksParse::Done &&
+                    splitfakeip::RewriteSocksRequest(pair.c2u, *map,
+                                                     rewritten)) {
+                    pair.c2uReady += rewritten;
+                } else {
+                    pair.c2uReady += pair.c2u;
+                }
+                pair.c2u.clear();
+                pair.socksState = TcpPair::SocksState::Blind;
+            }
+        };
+        // mod56: forward one client UDP datagram upstream,
+        // rewriting a mapped fake dest to its hostname and
+        // remembering it for the reply rewrite.
+        auto sendUdpClient = [this](UdpSession &session,
+                                    const char *buf, size_t n) {
+            std::shared_ptr<splitfakeip::FakeIpMap> map;
+            {
+                std::lock_guard<std::mutex> lock(fakeMapMutex_);
+                map = fakeMap_;
+            }
+            std::string datagram(buf, n);
+            std::string rewritten, host, fakeAddr;
+            if (map && splitfakeip::RewriteSocksUdpDatagram(
+                           datagram, *map, rewritten, &host,
+                           &fakeAddr)) {
+                session.fakeAddr = fakeAddr;
+                session.fakeHost = host;
+                datagram = rewritten;
+            } else if (datagram.size() >= 4 && datagram[0] == 0 &&
+                       datagram[1] == 0 && datagram[2] == 0 &&
+                       (uint8_t(datagram[3]) == 1 ||
+                        uint8_t(datagram[3]) == 3 ||
+                        uint8_t(datagram[3]) == 4)) {
+                // Plain SOCKS UDP to a real dest: replies
+                // must not be rewritten to an old fake.
+                session.fakeAddr.clear();
+                session.fakeHost.clear();
+            }
+#ifdef _WIN32
+            ::send(session.upstream, datagram.data(),
+                   (int)datagram.size(), 0);
+#else
+            ::send(session.upstream, datagram.data(),
+                   datagram.size(), MSG_NOSIGNAL);
+#endif
+        };
+
         struct Entry {
             enum Kind { TcpListen, UdpListen, PairClient, PairUpstream, UdpUpstream, UdpDownstream } kind;
             int slot = -1;
@@ -418,7 +558,7 @@ class SplitRelay {
                     uev |= POLLOUT;
                 } else {
                     if (!p.upstreamEof && p.u2c.size() < kBufCap) uev |= POLLIN;
-                    if (!p.c2u.empty()) uev |= POLLOUT;
+                    if (!p.c2u.empty() || !p.c2uReady.empty()) uev |= POLLOUT;
                 }
                 pfds.push_back({p.client, cev, 0});
                 entries.push_back({Entry::PairClient, -1, id, {}});
@@ -516,11 +656,7 @@ class SplitRelay {
                                 it->second.target = want;
                             }
                             it->second.lastSeen = std::chrono::steady_clock::now();
-#ifdef _WIN32
-                            ::send(it->second.upstream, buf, (int)n, 0);
-#else
-                            ::send(it->second.upstream, buf, (size_t)n, MSG_NOSIGNAL);
-#endif
+                            sendUdpClient(it->second, buf, (size_t)n);
                         }
                     } else if (e.kind == Entry::UdpUpstream && (rev & (POLLIN | POLLERR | POLLHUP))) {
                         auto it = sessions.find(e.key);
@@ -533,18 +669,29 @@ class SplitRelay {
                                 break;
                             }
                             it->second.lastSeen = std::chrono::steady_clock::now();
+                            // mod56: reply source back to the
+                            // fake dest the app sent to.
+                            std::string reply(buf, (size_t)n);
+                            if (!it->second.fakeAddr.empty()) {
+                                std::string rewritten;
+                                if (splitfakeip::RewriteSocksUdpReply(
+                                        reply, it->second.fakeAddr,
+                                        it->second.fakeHost,
+                                        rewritten))
+                                    reply = rewritten;
+                            }
                             if (it->second.downstream != kInvalid) {
 #ifdef _WIN32
-                                ::send(it->second.downstream, buf, (int)n, 0);
+                                ::send(it->second.downstream, reply.data(), (int)reply.size(), 0);
 #else
-                                ::send(it->second.downstream, buf, (size_t)n, MSG_NOSIGNAL);
+                                ::send(it->second.downstream, reply.data(), reply.size(), MSG_NOSIGNAL);
 #endif
                             } else if (it->second.slot >= 0 && it->second.slot < (int)udpListeners_.size()) {
 #ifdef _WIN32
-                                ::sendto(udpListeners_[it->second.slot], buf, (int)n, 0,
+                                ::sendto(udpListeners_[it->second.slot], reply.data(), (int)reply.size(), 0,
                                          (sockaddr *)&it->second.client, sizeof(it->second.client));
 #else
-                                ::sendto(udpListeners_[it->second.slot], buf, (size_t)n, MSG_NOSIGNAL,
+                                ::sendto(udpListeners_[it->second.slot], reply.data(), reply.size(), MSG_NOSIGNAL,
                                          (sockaddr *)&it->second.client, sizeof(it->second.client));
 #endif
                             }
@@ -571,11 +718,7 @@ class SplitRelay {
                                 it->second.target = want;
                             }
                             it->second.lastSeen = std::chrono::steady_clock::now();
-#ifdef _WIN32
-                            ::send(it->second.upstream, buf, (int)n, 0);
-#else
-                            ::send(it->second.upstream, buf, (size_t)n, MSG_NOSIGNAL);
-#endif
+                            sendUdpClient(it->second, buf, (size_t)n);
                         }
                     } else if (e.kind == Entry::PairClient || e.kind == Entry::PairUpstream) {
                         auto it = pairs.find(e.id);
@@ -615,8 +758,12 @@ class SplitRelay {
                                 }
                             }
                             if (rev & POLLOUT) {
-                                std::string &outBuf = isClient ? p.u2c : p.c2u;
-                                if (!flushBuf(src, outBuf)) dead = true;
+                                // mod56: client->upstream goes
+                                // through processSocks + the
+                                // opportunistic flush below,
+                                // never raw (fake-IP rewrite).
+                                if (isClient && !flushBuf(src, p.u2c))
+                                    dead = true;
                             }
                         }
                         if (dead) deadPairs.push_back(e.id);
@@ -627,10 +774,11 @@ class SplitRelay {
             // Opportunistic flush + half-close propagation + reap.
             for (auto &[id, p] : pairs) {
                 bool dead = false;
+                processSocks(p); // mod56 fake-IP rewrite / blind
                 if (!p.connecting) {
-                    if (!p.c2u.empty() && !flushBuf(p.upstream, p.c2u)) dead = true;
+                    if (!p.c2uReady.empty() && !flushBuf(p.upstream, p.c2uReady)) dead = true;
                     if (!dead && !p.u2c.empty() && !flushBuf(p.client, p.u2c)) dead = true;
-                    if (!dead && p.clientEof && p.c2u.empty() && !p.upstreamWriteShut) {
+                    if (!dead && p.clientEof && p.c2u.empty() && p.c2uReady.empty() && !p.upstreamWriteShut) {
                         ::shutdown(p.upstream, 
 #ifdef _WIN32
                                    SD_SEND
@@ -650,7 +798,7 @@ class SplitRelay {
                         );
                         p.clientWriteShut = true;
                     }
-                    if (p.clientEof && p.upstreamEof && p.c2u.empty() && p.u2c.empty()) dead = true;
+                    if (p.clientEof && p.upstreamEof && p.c2u.empty() && p.c2uReady.empty() && p.u2c.empty()) dead = true;
                 }
                 if (dead) deadPairs.push_back(id);
             }
@@ -698,6 +846,8 @@ class SplitRelay {
     std::atomic<long> active_{0};
     mutable std::mutex countsMutex_;
     std::unordered_map<int, long> targetCounts_; // mod46
+    std::mutex fakeMapMutex_;
+    std::shared_ptr<splitfakeip::FakeIpMap> fakeMap_; // mod56
 };
 
 } // namespace NekoRay::splitrelay

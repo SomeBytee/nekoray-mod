@@ -1,5 +1,28 @@
 #pragma once
 
+// mod56 fake-IP on top of mod55: see main/SplitFakeIp.hpp.
+// The listener below no longer tunnels every query: it
+// attributes the query to a process (source port -> PID ->
+// exe path, Windows extended TCP/UDP table) and decides:
+//   attributable routed app  -> fake A/AAAA (TTL 60),
+//     HTTPS/SVCB NODATA; the relay rewrites the fake dest
+//     back to the hostname, the private core dials by name
+//     through the pinned Split config (Proxifier-style
+//     "Resolve hostnames through proxy").
+//   attributable Direct/unlisted app -> real answer from
+//     the ORIGINAL adapter resolver, untouched (no tunnel,
+//     no fake): its traffic and DNS stay exactly as before.
+//   Dnscache / unattributable -> mod55 behavior (real
+//     answer via private-core dns-out) while Everything is
+//     off; fake when Everything routed is on (unlisted
+//     programs are routed then). A direct-only domain rule
+//     still wins over the unattributable fake.
+//   Split server (bootstrap/pin) hostname, localhost/LAN
+//     names and Nekoray's own processes -> never faked,
+//     original resolver. The pin itself is unchanged.
+// The fake map persists across live Apply and is cleared
+// on Stop after adapter restore + resolver-cache flush.
+//
 // mod55 stronger Split DNS: while Split runs with routed
 // entries, point the physical adapters' DNS at a local
 // DNS listener (127.0.0.1:53 / ::1:53) that forwards every
@@ -40,10 +63,10 @@
 //
 // Scope: every Up adapter with a gateway or DNS servers,
 // except loopback and nekoray-tun (VPN TUN DNS is managed
-// separately, mod36). Direct/unlisted programs' DNS also
-// goes through the tunnel listener while Split runs
-// (Dnscache is global; documented + logged); their
-// traffic itself stays direct/untouched.
+// separately, mod36). mod56: attributable Direct/unlisted
+// DNS is answered by the original adapter resolver
+// untouched; only unattributable Dnscache queries tunnel
+// (Everything off) or fake (Everything routed on).
 
 #include <QByteArray>
 #include <QJsonArray>
@@ -56,6 +79,9 @@
 
 #include <atomic>
 #include <memory>
+
+#include "main/SplitDomainRules.hpp"
+#include "main/SplitFakeIp.hpp"
 
 namespace NekoRay::splitdns {
 
@@ -283,6 +309,7 @@ namespace NekoRay::splitdns {
             case 16: return QStringLiteral("TXT");
             case 28: return QStringLiteral("AAAA");
             case 33: return QStringLiteral("SRV");
+            case 64: return QStringLiteral("SVCB");
             case 65: return QStringLiteral("HTTPS");
             default: return QStringLiteral("TYPE%1").arg(qtype);
         }
@@ -317,6 +344,389 @@ namespace NekoRay::splitdns {
         return packet;
     }
 
+
+    // ---- mod56 fake-IP policy (pure, harness-tested) ----
+
+    enum class DnsDecision {
+        Fake,         // fake A/AAAA, HTTPS/SVCB NODATA
+        RealOriginal, // original adapter resolver, untouched
+        RealTunnel,   // mod55: private-core dns-out real answer
+    };
+    inline QString DnsDecisionName(DnsDecision d) {
+        return d == DnsDecision::Fake
+                   ? QStringLiteral("fake-ip")
+                   : d == DnsDecision::RealOriginal
+                         ? QStringLiteral("real-original-adapter")
+                         : QStringLiteral("real-tunnel-dns-out");
+    }
+
+    // Who sent the query, as far as the listener can tell.
+    // App = source port resolved to a process exe path
+    // (candidatePaths = own exe + ancestors when
+    // includeChildren is on). Dnscache = svchost / system
+    // resolver service: the real owner is unknowable.
+    // Own = Nekoray / its cores / ProxiFyre. Unknown =
+    // attribution failed (treated like Dnscache).
+    struct DnsAttribution {
+        enum class Kind { App, Dnscache, Own, Unknown };
+        Kind kind = Kind::Unknown;
+        QStringList candidatePaths; // exe paths, self first
+        int pid = 0;
+        QString Describe() const {
+            switch (kind) {
+                case Kind::App:
+                    return candidatePaths.isEmpty()
+                               ? QStringLiteral("app(pid %1)").arg(pid)
+                               : QStringLiteral("app %1 (pid %2)")
+                                     .arg(candidatePaths.first())
+                                     .arg(pid);
+                case Kind::Dnscache:
+                    return QStringLiteral("dnscache-unattributable");
+                case Kind::Own:
+                    return QStringLiteral("own-process");
+                default:
+                    return QStringLiteral("unknown-unattributable");
+            }
+        }
+    };
+
+    struct FakeIpPolicy {
+        QList<AppRoutingEntry> apps;       // incl. @catchall
+        QList<SplitDomainRule> domainRules; // effective rules
+        QStringList bootstrapHosts;         // never faked
+        QStringList originalServers;        // adapter resolver(s)
+        std::shared_ptr<splitfakeip::FakeIpMap> map;
+        bool includeChildren = true;
+    };
+
+    // Entry text normalized for matching: quotes/folder:
+    // stripped, '/' -> '\', lower-case, no trailing slash.
+    inline QString NormalizeEntryPath(QString text) {
+        text = text.trimmed();
+        if (text.length() > 2 && text.startsWith('"') &&
+            text.endsWith('"'))
+            text = text.mid(1, text.length() - 2).trimmed();
+        if (text.startsWith(QStringLiteral("folder:"),
+                            Qt::CaseInsensitive))
+            text = text.mid(7).trimmed();
+        text = text.toLower().replace('/', '\\');
+        while (text.length() > 3 && text.endsWith('\\'))
+            text.chop(1);
+        return text;
+    }
+    // Does one exe path match one Split entry? Same
+    // semantics as the engine capture rules: bare name =
+    // whole exe name, full path = exact path, folder =
+    // path under that folder. Score: exact path 3, folder
+    // 2, bare name 1, no match 0 (specificity order).
+    inline int EntryMatchScore(const AppRoutingEntry &entry,
+                               const QString &exePath) {
+        const QString path = NormalizeEntryPath(exePath);
+        const QString text = NormalizeEntryPath(entry.text);
+        if (path.isEmpty() || text.isEmpty() ||
+            IsSplitCatchAllScope(entry.text))
+            return 0;
+        const QString fileName = path.section('\\', -1);
+        if (!text.contains('\\'))
+            return fileName == text ? 1 : 0;
+        const auto kind = ClassifyAppRoutingEntry(entry.text);
+        if (kind == AppRoutingEntryKind::Path)
+            return path == text ? 3 : 0;
+        // Folder: absolute folder prefix, or a relative
+        // folder segment anywhere in the path.
+        if (text.length() > 2 && text[1] == ':')
+            return path.startsWith(text + '\\') ? 2 : 0;
+        return path.contains('\\' + text + '\\') ||
+                       path.startsWith(text + '\\')
+                   ? 2
+                   : 0;
+    }
+    // Best entry for an exe path (specificity, then list
+    // order). Disabled entries only match when Everything
+    // is off (then they mean Direct/unlisted); with
+    // Everything on a disabled entry is "not there" and
+    // falls through to the catch-all, exactly like capture.
+    inline const AppRoutingEntry *MatchEntryForExe(
+        const QList<AppRoutingEntry> &apps,
+        const QStringList &candidatePaths) {
+        const bool catchAllOn = SplitCatchAllEnabled(apps);
+        const AppRoutingEntry *best = nullptr;
+        int bestScore = 0;
+        for (const auto &path : candidatePaths) {
+            for (const auto &e : apps) {
+                if (IsSplitCatchAllScope(e.text)) continue;
+                if (catchAllOn && !e.enabled) continue;
+                const int score = EntryMatchScore(e, path);
+                if (score > bestScore) {
+                    bestScore = score;
+                    best = &e;
+                }
+            }
+            if (best != nullptr) return best; // self before ancestors
+        }
+        return best;
+    }
+    // Domain-rule mode for (entry, hostname), mirroring the
+    // private-core rule order: per-app rules first, then
+    // expanded global-group rules, then global rules; first
+    // match in list order wins. No match -> entry mode.
+    inline SplitAppMode DomainModeForEntry(
+        const AppRoutingEntry &entry, const QString &hostname,
+        const QList<SplitDomainRule> &rules) {
+        const QString host = hostname.trimmed().toLower();
+        for (int pass = 0; pass < 3; pass++) {
+            for (const auto &r : rules) {
+                if (!r.enabled || r.isIp()) continue;
+                const bool applies =
+                    SplitDomainRuleAppliesTo(r, entry);
+                if (!applies) continue;
+                const int rulePass = r.scope.isEmpty()
+                                         ? 2
+                                         : r.fromGlobalGroup ? 1 : 0;
+                if (rulePass != pass) continue;
+                const QString suffix = r.domainSuffix().toLower();
+                if (host == suffix ||
+                    host.endsWith(QStringLiteral(".") + suffix))
+                    return r.mode;
+            }
+        }
+        return entry.mode;
+    }
+    // Any enabled Direct domain rule covering hostname with
+    // no routed rule covering it (unattributable guard: a
+    // name the user explicitly made Direct must not fake
+    // just because Everything is on).
+    inline bool DirectOnlyDomainRule(
+        const QString &hostname,
+        const QList<SplitDomainRule> &rules) {
+        const QString host = hostname.trimmed().toLower();
+        bool direct = false;
+        for (const auto &r : rules) {
+            if (!r.enabled || r.isIp()) continue;
+            const QString suffix = r.domainSuffix().toLower();
+            if (host == suffix ||
+                host.endsWith(QStringLiteral(".") + suffix)) {
+                if (r.mode == SplitAppMode::Direct) direct = true;
+                else return false; // routed somewhere: routed wins
+            }
+        }
+        return direct;
+    }
+    inline bool IsBootstrapHost(const QString &hostname,
+                                const QStringList &bootstrapHosts) {
+        const QString host = hostname.trimmed().toLower();
+        for (const auto &b : bootstrapHosts)
+            if (host == b.trimmed().toLower()) return true;
+        return false;
+    }
+
+    // The mod56 decision. hostname = query name.
+    inline DnsDecision DecideDns(const FakeIpPolicy &policy,
+                                 const DnsAttribution &who,
+                                 const QString &hostname) {
+        const QString host = hostname.trimmed().toLower();
+        // Bootstrap/pin hostname and non-fakeable names
+        // (localhost, LAN suffixes, IP literals) always
+        // resolve on the original adapter resolver.
+        if (IsBootstrapHost(host, policy.bootstrapHosts) ||
+            !splitfakeip::IsFakeableHostname(host.toStdString()))
+            return DnsDecision::RealOriginal;
+        if (who.kind == DnsAttribution::Kind::Own)
+            return DnsDecision::RealOriginal;
+        if (who.kind == DnsAttribution::Kind::App) {
+            const AppRoutingEntry *entry =
+                MatchEntryForExe(policy.apps, who.candidatePaths);
+            if (entry != nullptr) {
+                if (!entry->enabled)
+                    return DnsDecision::RealOriginal;
+                const SplitAppMode mode = DomainModeForEntry(
+                    *entry, host, policy.domainRules);
+                return mode == SplitAppMode::Direct
+                           ? DnsDecision::RealOriginal
+                           : DnsDecision::Fake;
+            }
+            // Unlisted app: Everything decides.
+            const AppRoutingEntry *catchAll =
+                SplitCatchAllEntry(policy.apps);
+            if (catchAll == nullptr || !catchAll->enabled)
+                return DnsDecision::RealOriginal;
+            const SplitAppMode mode = DomainModeForEntry(
+                *catchAll, host, policy.domainRules);
+            return mode == SplitAppMode::Direct
+                       ? DnsDecision::RealOriginal
+                       : DnsDecision::Fake;
+        }
+        // Dnscache / unknown: unattributable. Everything
+        // routed on -> fake (unlisted programs route; a
+        // listed Direct program's connection is captured to
+        // its slot, the relay rewrites the hostname, and the
+        // core bypass resolves it direct -- unless a
+        // direct-only domain rule says otherwise, checked
+        // here). Everything off/Direct -> mod55 real tunnel
+        // answer, never fake, never adapter.
+        const AppRoutingEntry *catchAll =
+            SplitCatchAllEntry(policy.apps);
+        if (catchAll != nullptr && catchAll->enabled &&
+            catchAll->mode != SplitAppMode::Direct &&
+            !DirectOnlyDomainRule(host, policy.domainRules))
+            return DnsDecision::Fake;
+        return DnsDecision::RealTunnel;
+    }
+
+    // ---- fake / NODATA response synthesis (pure) ----
+
+    // Offset just past the question section, or -1.
+    inline int DnsQuestionEnd(const QByteArray &query) {
+        if (query.size() < 12) return -1;
+        const int qd = (quint8(query[4]) << 8) | quint8(query[5]);
+        if (qd < 1) return -1;
+        int pos = 12;
+        while (pos < query.size()) {
+            const int len = quint8(query[pos]);
+            if (len == 0) {
+                pos++;
+                break;
+            }
+            if (len > 63 || pos + 1 + len > query.size())
+                return -1;
+            pos += 1 + len;
+        }
+        if (pos + 4 > query.size()) return -1;
+        return pos + 4; // qtype + qclass
+    }
+    inline quint16 DnsQueryClass(const QByteArray &query) {
+        const int end = DnsQuestionEnd(query);
+        if (end < 0) return 0;
+        return quint16((quint8(query[end - 2]) << 8) |
+                       quint8(query[end - 1]));
+    }
+    // Response skeleton: ID + RD copied, QR/RA set, RCODE 0,
+    // question copied verbatim, counts set by caller.
+    inline QByteArray BuildDnsResponseSkeleton(
+        const QByteArray &query, int answerCount) {
+        const int end = DnsQuestionEnd(query);
+        if (end < 0) return QByteArray();
+        QByteArray response = query.left(end);
+        response[2] = char(0x80 | (quint8(query[2]) & 0x01)); // QR+RD
+        response[3] = char(0x80);                             // RA
+        response[4] = char(0);
+        response[5] = char(1); // QDCOUNT
+        response[6] = char(answerCount >> 8);
+        response[7] = char(answerCount & 0xFF);
+        response[8] = response[9] = response[10] = response[11] = 0;
+        return response;
+    }
+    // Fake A (qtype 1) / AAAA (28) answer, TTL 60.
+    inline QByteArray BuildFakeDnsResponse(const QByteArray &query,
+                                           quint16 qtype,
+                                           uint32_t fakeIndex) {
+        if (fakeIndex == 0 || (qtype != 1 && qtype != 28))
+            return QByteArray();
+        QByteArray response = BuildDnsResponseSkeleton(query, 1);
+        if (response.isEmpty()) return response;
+        const std::string rdata =
+            qtype == 1 ? splitfakeip::FakeIpv4Bytes(fakeIndex)
+                       : splitfakeip::FakeIpv6Bytes(fakeIndex);
+        response.append(char(0xC0)).append(char(0x0C)); // name ptr
+        response.append(char(qtype >> 8)).append(char(qtype & 0xFF));
+        response.append(char(0)).append(char(1)); // IN
+        const quint32 ttl = splitfakeip::kFakeTtlSeconds;
+        response.append(char(ttl >> 24)).append(char(ttl >> 16));
+        response.append(char(ttl >> 8)).append(char(ttl & 0xFF));
+        response.append(char(rdata.size() >> 8));
+        response.append(char(rdata.size() & 0xFF));
+        response.append(rdata.data(), int(rdata.size()));
+        return response;
+    }
+    // NODATA: NOERROR, zero answers (HTTPS/SVCB for a fake
+    // name must not leak real hints/ECH).
+    inline QByteArray BuildNodataResponse(const QByteArray &query) {
+        return BuildDnsResponseSkeleton(query, 0);
+    }
+    // Reverse PTR for a fake address -> original hostname.
+    // Query name is the in-addr.arpa / ip6.arpa form.
+    inline QByteArray BuildFakePtrResponse(const QByteArray &query,
+                                           const QString &hostname) {
+        QByteArray response = BuildDnsResponseSkeleton(query, 1);
+        if (response.isEmpty() || hostname.isEmpty())
+            return QByteArray();
+        QByteArray rdata;
+        for (const auto &label : hostname.split('.')) {
+            rdata.append(char(label.size()));
+            rdata.append(label.toUtf8());
+        }
+        rdata.append(char(0));
+        response.append(char(0xC0)).append(char(0x0C));
+        response.append(char(0)).append(char(12)); // PTR
+        response.append(char(0)).append(char(1));  // IN
+        const quint32 ttl = splitfakeip::kFakeTtlSeconds;
+        response.append(char(ttl >> 24)).append(char(ttl >> 16));
+        response.append(char(ttl >> 8)).append(char(ttl & 0xFF));
+        response.append(char(rdata.size() >> 8));
+        response.append(char(rdata.size() & 0xFF));
+        response += rdata;
+        return response;
+    }
+    // Hostname a reverse query asks about, via the fake
+    // map; "" when the reverse name is not a mapped fake.
+    inline QString FakeHostForReverseQuery(
+        const QString &qname,
+        const splitfakeip::FakeIpMap &map) {
+        const QString name = qname.trimmed().toLower();
+        if (name.endsWith(QStringLiteral(".in-addr.arpa"))) {
+            const auto parts =
+                name.left(name.size() - 13).split('.');
+            if (parts.size() != 4) return QString();
+            std::string bytes;
+            for (int i = 3; i >= 0; i--) {
+                bool ok = false;
+                const int v = parts[i].toInt(&ok);
+                if (!ok || v < 0 || v > 255) return QString();
+                bytes.push_back(char(v));
+            }
+            return QString::fromStdString(
+                map.HostForFakeBytes(1, bytes.data(), bytes.size()));
+        }
+        if (name.endsWith(QStringLiteral(".ip6.arpa"))) {
+            const auto nibbles =
+                name.left(name.size() - 9).split('.');
+            if (nibbles.size() != 32) return QString();
+            std::string bytes(16, char(0));
+            for (int i = 0; i < 32; i++) {
+                bool ok = false;
+                const int v = nibbles[31 - i].toInt(&ok, 16);
+                if (!ok || v < 0 || v > 15) return QString();
+                if (i % 2 == 0) bytes[i / 2] = char(v << 4);
+                else bytes[i / 2] = char(bytes[i / 2] | v);
+            }
+            return QString::fromStdString(
+                map.HostForFakeBytes(4, bytes.data(), bytes.size()));
+        }
+        return QString();
+    }
+    // Original-resolver server list from an adapter
+    // snapshot: static + DHCP lists, v4 first, deduped,
+    // never our own listener (loop guard).
+    inline QStringList OriginalServersFromSnapshot(
+        const QList<AdapterDns> &snapshot) {
+        QStringList out;
+        for (int family = 0; family < 2; family++) {
+            for (const auto &a : snapshot) {
+                const QStringList &servers =
+                    family == 0 ? a.v4Servers : a.v6Servers;
+                for (const auto &server : servers) {
+                    const QString s = server.trimmed();
+                    if (s.isEmpty() || s == QStringLiteral("127.0.0.1") ||
+                        s == QStringLiteral("::1"))
+                        continue;
+                    if (!out.contains(s, Qt::CaseInsensitive))
+                        out << s;
+                }
+            }
+        }
+        return out;
+    }
+
     // Local DNS listener forwarding through the private
     // core SOCKS (relay base port) to 1.1.1.1:53, where
     // the private core's port-53 rule sends it dns-out
@@ -337,6 +747,11 @@ namespace NekoRay::splitdns {
         bool running() const { return running_.load(); }
         void setSocksPort(int port) { socksPort_.store(port); }
         int socksPort() const { return socksPort_.load(); }
+        // mod56: fake-IP policy (apps/rules/bootstrap/
+        // original servers/map). Set before start and on
+        // every live Apply; the map object itself persists
+        // across Apply (see SplitFakeIp.hpp).
+        void setPolicy(const FakeIpPolicy &policy);
 
     private:
         struct Impl;
@@ -351,6 +766,22 @@ namespace NekoRay::splitdns {
     QByteArray ForwardDnsQuery(int socksPort, const QByteArray &query,
                                int timeoutMs = 5000);
     bool SelfTest(int socksPort, QString *detailOut);
+    // mod56: forward one raw DNS query directly to the
+    // ORIGINAL adapter resolver(s), untouched (Direct /
+    // unlisted / bootstrap / own-process answers). UDP
+    // first, TCP on truncation/failure. Empty on failure.
+    QByteArray ForwardDnsQueryOriginal(const QStringList &servers,
+                                       const QByteArray &query,
+                                       int timeoutMs = 2500);
+    // Current adapter snapshot (Win32 GetAdaptersAddresses
+    // + registry, no PowerShell) and its original-resolver
+    // server list. Empty on other platforms / no adapter.
+    QList<AdapterDns> CurrentAdapterSnapshot();
+    QStringList CurrentOriginalDnsServers();
+    // Flush the Windows resolver cache in-process
+    // (DnsFlushResolverCache, dnsapi.dll); false when
+    // unavailable (caller falls back to ipconfig).
+    bool FlushResolverCache();
 
     // Windows lifecycle (other platforms: log + no-op).
     // Apply: snapshot -> persist -> elevated netsh ->

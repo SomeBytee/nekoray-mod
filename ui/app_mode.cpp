@@ -247,6 +247,7 @@ namespace {
         bool engineStopped = true;
         bool profileLoaded = false; // selected-profile config loaded
         bool bootstrapPinFailed = false; // mod53: server host unresolvable
+        QStringList bootstrapHosts;      // mod56: never faked
         bool directLoaded = false;  // mod22 direct config loaded
         QString appDir;
         int socksPort = 0;
@@ -300,6 +301,12 @@ namespace {
         // mod55 adapter DNS + local listener + conn log dedupe
         std::shared_ptr<NekoRay::splitdns::LocalDnsListener> dnsListener;
         bool adapterDnsApplied = false;
+        // mod56 fake-IP map: one per Split session, persists
+        // across live Apply, cleared on Stop after adapter
+        // restore + resolver-cache flush.
+        std::shared_ptr<NekoRay::splitfakeip::FakeIpMap> fakeIpMap =
+            std::make_shared<NekoRay::splitfakeip::FakeIpMap>();
+        QStringList originalDnsServers; // captured pre-switch
         QSet<QString> loggedConnKeys;
     };
     using SessionPtr = std::shared_ptr<AppModeSession>;
@@ -409,7 +416,7 @@ namespace {
                 return true;
             }
             DrainLogs(s, ui, 0);
-            QThread::msleep(20); // mod55 fast Apply poll
+            QThread::msleep(10); // mod56 fast Apply poll
         }
         return false;
     }
@@ -423,7 +430,7 @@ namespace {
             if (proc->state() == QProcess::NotRunning && t.elapsed() > 200) return false;
             if (Cancelled(cycle)) return false;
             DrainLogs(s, ui, 0);
-            QThread::msleep(40);
+            QThread::msleep(10); // mod56 fast Apply poll
         }
         return proc->state() == QProcess::Running;
     }
@@ -441,35 +448,9 @@ namespace {
         return NekoRay::appmode::win::ElevatedProcessExitCode(s->pfElevated);
     }
 
-    // Log files the engine may append to; snapshot sizes before
-    // launch so a stale "running" line cannot fake readiness.
-    QMap<QString, qint64> SnapshotEngineLogs(const QString &proxifyreDir) {
-        QMap<QString, qint64> snap;
-        for (const auto &dirPath: {proxifyreDir + "/logs", proxifyreDir}) {
-            QDir dir(dirPath);
-            for (const auto &info: dir.entryInfoList({"*.log", "*.txt"}, QDir::Files)) {
-                snap[info.absoluteFilePath()] = info.size();
-            }
-        }
-        return snap;
-    }
-
-    bool NewEngineLogContains(const QString &proxifyreDir,
-                              const QMap<QString, qint64> &snapshot,
-                              const QString &needle) {
-        for (const auto &dirPath: {proxifyreDir + "/logs", proxifyreDir}) {
-            QDir dir(dirPath);
-            for (const auto &info: dir.entryInfoList({"*.log", "*.txt"}, QDir::Files)) {
-                QFile f(info.absoluteFilePath());
-                if (!f.open(QIODevice::ReadOnly)) continue;
-                const qint64 offset = snapshot.value(info.absoluteFilePath(), 0);
-                if (f.size() > offset) f.seek(offset);
-                const auto text = QString::fromUtf8(f.read(1024 * 1024));
-                if (text.contains(needle)) return true;
-            }
-        }
-        return false;
-    }
+    // mod56: incremental engine-log polling lives in
+    // appmode::EngineLogTail (main/AppMode.hpp): snapshot
+    // sizes before launch, then read only appended bytes.
 
     // Terminate the engine and remove our app-config.json.
     // Worker thread only; every wait is bounded except a UAC
@@ -501,7 +482,7 @@ namespace {
                 t.start();
                 while (t.elapsed() < 3000 && ElevatedProcessAlive(s->pfElevated)) {
                     DrainLogs(s, ui, 0);
-                    QThread::msleep(100);
+                    QThread::msleep(25); // mod56 fast Apply poll
                 }
             }
             if (ElevatedProcessAlive(s->pfElevated)) {
@@ -514,7 +495,7 @@ namespace {
                     t.start();
                     while (t.elapsed() < 7000 && ElevatedProcessAlive(s->pfElevated)) {
                         DrainLogs(s, ui, 0);
-                        QThread::msleep(100);
+                        QThread::msleep(25); // mod56 fast Apply poll
                     }
                     CloseElevatedProcess(&killer);
                 } else {
@@ -782,7 +763,11 @@ namespace {
             if (errorOut != nullptr) *errorOut = msg;
             return false;
         };
+        QElapsedTimer precheckTimer;
+        precheckTimer.start();
         const auto badPayload = NekoRay::appmode::VerifyProxiFyreFiles(params.appDir);
+        ApplyTiming(QStringLiteral("engine-payload-verify (hash cached)"),
+                    precheckTimer.elapsed());
         if (!badPayload.isEmpty()) {
             return fail(QObject::tr("ProxiFyre engine file(s) missing or not the official "
                                     "v2.12.0 build in the proxifyre folder next to "
@@ -836,6 +821,24 @@ namespace {
     // browser if icons still look stale.)
     void FlushWindowsDnsCache(const UiCallbacks &ui) {
 #ifdef Q_OS_WIN
+        // mod56: in-process DnsFlushResolverCache first
+        // (no ipconfig.exe spawn); ipconfig is the fallback.
+        {
+            QElapsedTimer flushTimer;
+            flushTimer.start();
+            if (NekoRay::splitdns::FlushResolverCache()) {
+                ui.log(QObject::tr("[Split] Windows DNS cache flushed "
+                                   "(DnsFlushResolverCache); new "
+                                   "conventional DNS queries use "
+                                   "the Split DNS listener while "
+                                   "Split runs. Restart the browser "
+                                   "if it still shows stale icons "
+                                   "from its own cache."));
+                ApplyTiming(QStringLiteral("dns-cache-flush"),
+                            flushTimer.elapsed());
+                return;
+            }
+        }
         QProcess proc;
         proc.setProcessChannelMode(QProcess::MergedChannels);
         proc.start(QStringLiteral("ipconfig.exe"),
@@ -924,7 +927,8 @@ namespace {
         if (Cancelled(cycle)) return StepResult::Cancelled;
 
         const auto proxifyreDir = NekoRay::appmode::win::ProxiFyreDir(params.appDir);
-        auto logSnapshot = SnapshotEngineLogs(proxifyreDir);
+        NekoRay::appmode::EngineLogTail engineLogTail;
+        engineLogTail.Snapshot(proxifyreDir); // mod56 incremental
         s->engineLaunched = true; // teardown/rollback stops it from here on
 #ifdef Q_OS_WIN
         if (Windows_IsInAdmin()) {
@@ -957,11 +961,17 @@ namespace {
         bool ready = false;
         QElapsedTimer wait;
         wait.start();
+        QElapsedTimer listRefresh;
+        listRefresh.start();
         while (wait.elapsed() < 20000) {
             if (Cancelled(cycle)) return StepResult::Cancelled;
             if (!EngineAlive(s)) break;
-            if (NewEngineLogContains(proxifyreDir, logSnapshot,
-                                     QStringLiteral("ProxiFyre Service is running"))) {
+            const bool refreshList = listRefresh.elapsed() >= 500;
+            if (refreshList) listRefresh.restart();
+            if (engineLogTail.Poll(
+                    proxifyreDir,
+                    QStringLiteral("ProxiFyre Service is running"),
+                    refreshList)) {
                 ready = true;
                 break;
             }
@@ -969,7 +979,7 @@ namespace {
                 return fail(QObject::tr("private core instance exited during startup."));
             }
             DrainLogs(s, ui, 0);
-            QThread::msleep(25); // mod55 fast Apply poll
+            QThread::msleep(10); // mod56 fast Apply poll (incremental log tail)
         }
         if (!ready) {
             if (Cancelled(cycle)) return StepResult::Cancelled;
@@ -1122,7 +1132,8 @@ namespace {
                                    QSharedPointer<NekoRay::BuildConfigResult> *resultOut,
                                    QJsonObject *coreConfigOut, QString *errorOut,
                                    const UiCallbacks *ui = nullptr,
-                                   bool *pinFailedOut = nullptr) {
+                                   bool *pinFailedOut = nullptr,
+                                   QStringList *bootstrapHostsOut = nullptr) {
         auto result = NekoRay::BuildConfig(params.ent, false, false, false);
         if (!result->error.isEmpty()) {
             if (errorOut != nullptr)
@@ -1249,6 +1260,7 @@ namespace {
             }
         }
         if (pinFailedOut != nullptr) *pinFailedOut = pinFailed;
+        if (bootstrapHostsOut != nullptr) *bootstrapHostsOut = hosts;
         options.bootstrapHosts = hosts;
         options.bootstrapPins = pins;
         // mod31: options carry the LAN checkbox into the
@@ -1421,7 +1433,8 @@ namespace {
         StartParams cp = params;
         cp.apps = PaddedApps(params);
         if (!BuildPrivateProfileConfig(cp, gen->socksPort, &result, &coreConfig, &err,
-                                       &ui, &gen->bootstrapPinFailed)) {
+                                       &ui, &gen->bootstrapPinFailed,
+                                       &gen->bootstrapHosts)) {
             if (errorOut) *errorOut = err;
             return StepResult::Failed;
         }
@@ -1753,9 +1766,37 @@ namespace {
                NekoRay::SplitDnsProxyNeeded(params.apps,
                                             params.options.domainRules);
     }
+    // mod56 fake-IP policy for the listener. The map object
+    // is the session's (persists across Apply); apps/rules/
+    // bootstrap/original servers refresh on every Apply.
+    NekoRay::splitdns::FakeIpPolicy MakeFakeIpPolicy(
+        const InstancePtr &s, const SessionPtr &cycle,
+        const StartParams &params) {
+        NekoRay::splitdns::FakeIpPolicy policy;
+        policy.apps = params.apps;
+        policy.domainRules = params.options.domainRules;
+        policy.bootstrapHosts = s->bootstrapHosts;
+        policy.originalServers = cycle->originalDnsServers;
+        policy.map = cycle->fakeIpMap;
+        policy.includeChildren = params.options.includeChildren;
+        return policy;
+    }
     void EnsureAdapterDns(const InstancePtr &s, const SessionPtr &cycle,
                           const StartParams &params, const UiCallbacks &ui) {
-        if (cycle->adapterDnsApplied) return;
+        if (cycle->adapterDnsApplied) {
+            // Live Apply while already switched: refresh the
+            // fake-IP policy only (map persists, adapter DNS
+            // untouched, no flush, no UAC).
+            QElapsedTimer policyTimer;
+            policyTimer.start();
+            if (cycle->dnsListener)
+                cycle->dnsListener->setPolicy(
+                    MakeFakeIpPolicy(s, cycle, params));
+            if (cycle->relay) cycle->relay->SetFakeIpMap(cycle->fakeIpMap);
+            ApplyTiming(QStringLiteral("fake-ip policy update (apply)"),
+                        policyTimer.elapsed());
+            return;
+        }
         if (!DesiredAdapterDns(params, s->bootstrapPinFailed)) {
             if (s->bootstrapPinFailed &&
                 NekoRay::SplitDnsProxyNeeded(params.apps,
@@ -1771,8 +1812,27 @@ namespace {
         adapterTimer.start();
         const int socksPort = params.relayBase > 0 ? params.relayBase
                                                    : s->socksPort;
+        // Capture the ORIGINAL adapter resolver BEFORE the
+        // switch (Win32 snapshot, no PowerShell): Direct/
+        // unlisted/bootstrap answers come from it untouched.
+        QElapsedTimer snapshotTimer;
+        snapshotTimer.start();
+        cycle->originalDnsServers =
+            NekoRay::splitdns::CurrentOriginalDnsServers();
+        ApplyTiming(QStringLiteral("adapter-dns win32-snapshot"),
+                    snapshotTimer.elapsed());
+        ui.log(QObject::tr("[Split] DNS original adapter resolver: %1 "
+                           "(Direct/unlisted/bootstrap answers stay "
+                           "on it untouched; routed apps get "
+                           "fake-IP).")
+                   .arg(cycle->originalDnsServers.isEmpty()
+                            ? QObject::tr("(none found)")
+                            : cycle->originalDnsServers.join(
+                                  QStringLiteral(", "))));
         auto listener =
             std::make_shared<NekoRay::splitdns::LocalDnsListener>();
+        listener->setPolicy(MakeFakeIpPolicy(s, cycle, params));
+        if (cycle->relay) cycle->relay->SetFakeIpMap(cycle->fakeIpMap);
         QString error;
         bool v6Ok = false;
         if (!listener->start(socksPort, &error, &v6Ok)) {
@@ -1815,11 +1875,24 @@ namespace {
         cycle->adapterDnsApplied = true;
         ApplyTiming(QStringLiteral("adapter-dns ensure TOTAL"),
                     adapterTimer.elapsed());
-        // No extra ipconfig flush: the elevated apply script
-        // already flushed after the switch (mod55 fast Apply).
+        ui.log(QObject::tr("[Split] DNS fake-IP ON: attributable "
+                           "routed apps get fake A 198.18.0.0/15 / "
+                           "AAAA 2001:db8::/32 (TTL 60, HTTPS/SVCB "
+                           "NODATA), the relay rewrites the fake "
+                           "dest to the hostname and the private "
+                           "core dials by name through the pinned "
+                           "Split config. Direct/unlisted keep the "
+                           "original adapter resolver; Dnscache "
+                           "tunnels real answers (Everything off) "
+                           "or fakes (Everything routed on). "
+                           "Browser Secure DNS/DoH bypasses "
+                           "fake-IP: turn it off in the browser "
+                           "if icons stay broken."));
+        // No extra flush: the elevated apply script already
+        // flushed after the switch.
     }
     void ReleaseAdapterDns(const SessionPtr &cycle, const UiCallbacks &ui,
-                           const QString &why) {
+                           const QString &why, bool clearFakeMap = true) {
         if (!cycle->adapterDnsApplied && !cycle->dnsListener) return;
         ui.log(QObject::tr("[Split] DNS restoring adapter DNS (%1)...")
                    .arg(why));
@@ -1829,6 +1902,29 @@ namespace {
         const bool restored = NekoRay::splitdns::RestoreAdapterDns(&error);
         ApplyTiming(QStringLiteral("adapter-dns restore"),
                     restoreTimer.elapsed());
+        if (restored) {
+            // mod56 order: adapter restored, THEN resolver
+            // cache flushed, THEN the fake map cleared (apps
+            // re-resolve real answers; cached fakes expire
+            // within the 60 s TTL).
+            QElapsedTimer flushTimer;
+            flushTimer.start();
+            if (!NekoRay::splitdns::FlushResolverCache())
+                FlushWindowsDnsCache(ui);
+            ApplyTiming(QStringLiteral("dns-cache-flush (stop)"),
+                        flushTimer.elapsed());
+            if (clearFakeMap && cycle->fakeIpMap) {
+                ui.log(QObject::tr("[Split] DNS fake-IP map cleared "
+                                   "(%1 hostname(s)) after adapter "
+                                   "restore + cache flush.")
+                           .arg(qulonglong(cycle->fakeIpMap->Size())));
+                cycle->fakeIpMap->Clear();
+            }
+            // Live Apply to no-routed keeps the map: a later
+            // Apply back to routed reuses the same fake
+            // addresses (no collision with cached answers).
+            // Only Stop clears it (above).
+        }
         if (cycle->dnsListener) {
             cycle->dnsListener->stop();
             cycle->dnsListener.reset();
@@ -1837,7 +1933,8 @@ namespace {
         if (!restored)
             ui.log(QObject::tr("[Split] DNS WARNING: adapter DNS restore "
                                "incomplete (%1); snapshot kept, retried "
-                               "on next program start.")
+                               "on next program start. Fake-IP map "
+                               "kept until restore succeeds.")
                        .arg(error));
     }
 
@@ -1862,6 +1959,8 @@ namespace {
         AssignSlots(params);
         if (params.captureApps.isEmpty()) params.captureApps = params.apps;
         cycle->appliedParams = params;
+        if (cycle->relay)
+            cycle->relay->SetFakeIpMap(cycle->fakeIpMap); // mod56
         auto finish = [&](FinalKind kind, const QString &msg = QString(), int code = -1) {
             // mod55: adapter DNS back to original BEFORE
             // engine/core teardown, while the listener is
@@ -1918,6 +2017,7 @@ namespace {
             }
             s = gen;
             cycle->relay = std::make_shared<NekoRay::splitrelay::SplitRelay>();
+            cycle->relay->SetFakeIpMap(cycle->fakeIpMap); // mod56
             std::string rerr;
             if (!cycle->relay->Start(params.relayBase, params.span, s->socksPort, &rerr)) {
                 fail(QObject::tr("live-edit relay failed: %1").arg(QString::fromStdString(rerr)));
@@ -1952,12 +2052,12 @@ namespace {
         QElapsedTimer enginePoll;
         enginePoll.start();
         while (!Cancelled(cycle)) {
-            DrainLogs(s, ui, 15);
+            DrainLogs(s, ui, 5); // mod56 shorter poll
             if (s->pfProc != nullptr && s->pfProc->state() == QProcess::NotRunning) {
                 finish(FinalKind::EngineExited, QString(), s->pfProc->exitCode());
                 return;
             }
-            if (s->pfElevated.isValid() && enginePoll.elapsed() >= 500) {
+            if (s->pfElevated.isValid() && enginePoll.elapsed() >= 250) {
                 enginePoll.restart();
                 if (!EngineAlive(s)) {
                     finish(FinalKind::EngineExited, QString(), EngineExitCode(s));
@@ -2015,7 +2115,8 @@ namespace {
                             EnsureAdapterDns(s, cycle, params, ui);
                         else
                             ReleaseAdapterDns(cycle, ui,
-                                              QStringLiteral("live apply: no routed entry or pin failed"));
+                                              QStringLiteral("live apply: no routed entry or pin failed"),
+                                              false);
                         if (ui.reloaded)
                             ui.reloaded(params.ent->id, RunningStatusText(params));
                     } else if (reload == ReloadResult::KeptOld) {
