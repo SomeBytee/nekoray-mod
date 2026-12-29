@@ -20,14 +20,14 @@
 > fails to start ("could not allocate local ports") and the
 > bottom Split speed is missing. Fixed in mod24.
 >
-> **⭐ PERFECT BUILD (2026-12-28): mod37** — best System Proxy,
+> **⭐ PERFECT BUILD (2026-12-29): mod42** — best System Proxy,
 > best VPN mode (Microsoft Store/Xbox login error still appears,
 > accepted for now), best Split tunnel, all config types work.
 > **Latest release.** (Earlier perfect build: mod18, 2026-12-26.)
 
 | Release | Status |
 |---|---|
-| mod42 | PRE-RELEASE (checkable IP/Domain routing lists) |
+| mod42 | ⭐ PERFECT BUILD — Latest (checkable IP/Domain routing lists) |
 | mod41 | Latest (mod37 base + glow Latest-only + update ZIP cache) |
 | mod40 | ⚠ BUG (pre-release) |
 | mod39 | ⚠ BUG (pre-release) |
