@@ -1530,3 +1530,16 @@ Live Split editing: capture superset (all entries Full TCP+UDP to stable slot re
 
 ## §52 mod46
 Per-entry generation isolation: ChangedSlots diff (entry mode/enabled/per-app rules; config/bypass/global rules = global), relay SetTarget only changed slots, generations list kept until untargeted + relay activeForTargetRange==0 (reaped in monitor), stats summed across generations. Staged Apply/Discard + pendingChanges summary in panel; no auto-apply; failure keeps pending. Harness test/mod46_harness.cpp.
+
+## §53 mod47
+Split UI fixes: domain manager Apply/Discard inside dialog
+(mirrors panel pending state, queued applyLiveSplitEdit /
+restoreAppliedSplitSettings); preset domain sets
+main/SplitDomainPresets.hpp (YouTube/Twitch/Discord/Google/
+Microsoft-Xbox/Steam/GitHub/Telegram/Spotify/Netflix,
+MergeSplitDomainPreset dedupes + re-enables disabled, scope
+match group-name/app-key); panel Apply/Discard/pending row at
+top; panel+manager no scroll wrapper, layout shrinks with
+window (list takes slack), sizes remembered
+config/dialog-sizes.ini keys app-mode-mod47 /
+app-mode-domain-manager. Harness test/mod47_harness.cpp.

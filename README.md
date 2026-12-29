@@ -1,5 +1,15 @@
-# Nekoray 2.28-mod46 — Windows x64 (portable) PRE-RELEASE
+# Nekoray 2.28-mod47 — Windows x64 (portable) PRE-RELEASE
 
+> **mod47 PRE-RELEASE:** Split UI fixes. Domain/IP manager
+> has its own **Apply/Discard** (no back-and-forth to the
+> panel) and **Import preset** domain sets (YouTube, Twitch,
+> Discord, Google, Microsoft/Xbox, Steam, GitHub, Telegram,
+> Spotify, Netflix — duplicates skipped, manual rules kept).
+> Panel **Apply/Discard + pending summary moved to the top**,
+> always visible. Panel and manager layouts shrink/grow with
+> the window (no scrolling to reach controls) and remember
+> their window size. Latest mod44, ⭐ perfect mod42.
+>
 > **mod46 PRE-RELEASE:** Live-edit isolation fix + staged
 > Apply. Changing one rule switches only that entry's slot
 > to the new generation; untouched entries keep their exact
@@ -65,6 +75,7 @@
 | Release | Status |
 |---|---|
 | mod44 | Latest (Split UI correction + domain groups) |
+| mod47 | PRE-RELEASE (Split UI: manager Apply/Discard, presets, top Apply, shrinkable) |
 | mod46 | PRE-RELEASE (live-edit isolation + staged Apply) |
 | mod45 | PRE-RELEASE (live Split editing, queued) |
 | mod43 | PRE-RELEASE (Split domain/IP rules) |

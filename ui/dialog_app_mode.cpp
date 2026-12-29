@@ -8,6 +8,7 @@
 #include "main/GuiUtils.hpp"
 #include "main/ProfileTools.hpp"
 #include "main/ProxiFyreWin.hpp"
+#include "main/SplitDomainPresets.hpp"
 #include "main/SplitDomainRules.hpp"
 
 #include <QApplication>
@@ -223,6 +224,25 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
     vbox->addLayout(headerRow);
     connect(helpBtn, &QPushButton::clicked, this, [this] { ShowSplitConnectionHelp(this); });
 
+    // mod47: Apply/Discard + pending summary at the TOP, always
+    // visible without scrolling; greyed until edits pend.
+    auto *applyRow = new QHBoxLayout;
+    applyBtn = new QPushButton(tr("Apply"), this);
+    applyBtn->setEnabled(false);
+    applyBtn->setToolTip(tr("Apply pending Split changes live (queued, "
+                            "one apply at a time). Nothing changes until "
+                            "you click Apply — check HTTP ping first."));
+    discardBtn = new QPushButton(tr("Discard"), this);
+    discardBtn->setEnabled(false);
+    discardBtn->setToolTip(tr("Throw away pending changes, back to the "
+                              "settings Split is currently running."));
+    pendingLabel = new QLabel(this);
+    pendingLabel->setWordWrap(true);
+    applyRow->addWidget(applyBtn);
+    applyRow->addWidget(discardBtn);
+    applyRow->addWidget(pendingLabel, 1);
+    vbox->addLayout(applyRow);
+
     // mod22: Start/Stop at the TOP, always reachable without
     // scrolling; status dot + status text beside it. The long
     // explanation that used to sit here is behind "?" above.
@@ -234,7 +254,7 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
     statusLabel->setWordWrap(true);
     topRow->addWidget(statusLabel, 1);
     startStopBtn = new QPushButton(this);
-    startStopBtn->setMinimumWidth(190);
+    startStopBtn->setMinimumWidth(150);
     topRow->addWidget(startStopBtn);
     vbox->addLayout(topRow);
 
@@ -242,7 +262,7 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
     configRow->addWidget(new QLabel(tr("Config:"), this));
     profileCombo = new QComboBox(this);
     profileCombo->setToolTip(tr("Config from your existing groups"));
-    profileCombo->setMinimumWidth(320);
+    profileCombo->setMinimumWidth(180);
     configRow->addWidget(profileCombo, 1);
     // mod13: check the selected config works before starting.
     pingBtn = new QPushButton(tr("HTTP ping"), this);
@@ -278,14 +298,14 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
     vbox->addLayout(appHeaderRow);
     appList = new QListWidget(this);
     appList->setSelectionMode(QAbstractItemView::ExtendedSelection);
-    appList->setMinimumHeight(90);
+    appList->setMinimumHeight(48);
     appList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     vbox->addWidget(appList, 1);
 
     auto *inputRow = new QHBoxLayout;
     input = new QPlainTextEdit(this);
     input->setPlaceholderText(tr("chrome.exe or D:\\Games\\ (paste many lines ok)"));
-    input->setMaximumHeight(32);
+    input->setMaximumHeight(28);
     input->setTabChangesFocus(true);
     auto *addBtn = new QPushButton(tr("Add"), this);
     inputRow->addWidget(input, 1);
@@ -449,22 +469,9 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
     // mod22: bottom row is total Split speed + Close only; the
     // single Start/Stop button lives at the top (no mirror, so
     // there is never a question which one is authoritative).
-    // mod46 staged Apply: edits pend until Apply clicked.
-    pendingLabel = new QLabel(this);
-    pendingLabel->setWordWrap(true);
-    vbox->addWidget(pendingLabel);
+    // mod47: Apply/Discard/pending live at the top (see above);
+    // bottom row is total speed + Close only.
     auto *bottomRow = new QHBoxLayout;
-    applyBtn = new QPushButton(tr("Apply"), this);
-    applyBtn->setEnabled(false);
-    applyBtn->setToolTip(tr("Apply pending Split changes live (queued, "
-                            "one apply at a time). Nothing changes until "
-                            "you click Apply — check HTTP ping first."));
-    discardBtn = new QPushButton(tr("Discard"), this);
-    discardBtn->setEnabled(false);
-    discardBtn->setToolTip(tr("Throw away pending changes, back to the "
-                              "settings Split is currently running."));
-    bottomRow->addWidget(applyBtn);
-    bottomRow->addWidget(discardBtn);
     totalSpeedLabel = new QLabel(this);
     totalSpeedLabel->setToolTip(
         tr("Total Split traffic since Split start, all entries plus "
@@ -621,17 +628,24 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
     connect(timer, &QTimer::timeout, this, [this] { refreshStatus(); });
     timer->start(250); // mod45 queue poll
 
-    // mod44: new size key, so the giant mod43 panel size saved
-    // under "app-mode" does not stick; panel is back to the
-    // compact mod42 layout/size, then remembers from here.
-    MakeDialogResizableScrollable(this, "app-mode-mod44");
-    // mod22: first open (no remembered size) gets a size the whole
-    // panel fits in without scrolling; a remembered size wins.
+    // mod47: no scroll area — the layout itself shrinks/grows
+    // with the window (app list takes the slack), everything
+    // stays visible, and the window size is remembered.
+    setMinimumSize(680, 520);
+    setSizeGripEnabled(true);
     {
-        QSettings settings(QApplication::applicationDirPath() +
-                               "/config/dialog-sizes.ini",
-                           QSettings::IniFormat);
-        if (!settings.contains("app-mode-mod44")) resize(820, 540);
+        const auto settingsPath = QApplication::applicationDirPath() +
+                                  "/config/dialog-sizes.ini";
+        QSettings settings(settingsPath, QSettings::IniFormat);
+        const auto saved = settings.value("app-mode-mod47").toSize();
+        resize(saved.width() >= 680 && saved.height() >= 520
+                   ? saved
+                   : QSize(860, 640));
+        connect(this, &QDialog::finished, this, [this, settingsPath] {
+            QDir().mkpath(QApplication::applicationDirPath() + "/config");
+            QSettings s(settingsPath, QSettings::IniFormat);
+            s.setValue("app-mode-mod47", size());
+        });
     }
 }
 
@@ -790,7 +804,7 @@ void DialogAppMode::addSplitRow(const QString &text, int modeInt, bool enabled,
     auto *row = new QWidget(appList);
     auto *rowLayout = new QHBoxLayout(row);
     rowLayout->setContentsMargins(4, 1, 4, 1);
-    rowLayout->setSpacing(8);
+    rowLayout->setSpacing(5);
     auto *enableCheck = new QCheckBox(row);
     enableCheck->setObjectName(QStringLiteral("enableCheck"));
     enableCheck->setToolTip(isGroup ? tr("Enable this domain group (off = all "
@@ -845,7 +859,7 @@ void DialogAppMode::addSplitRow(const QString &text, int modeInt, bool enabled,
                                   row);
     statsLabel->setObjectName(QStringLiteral("statsLabel"));
     statsLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    statsLabel->setMinimumWidth(250);
+    statsLabel->setMinimumWidth(205);
     statsLabel->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
     rowLayout->addWidget(enableCheck);
     rowLayout->addWidget(tcpCheck);
@@ -929,7 +943,7 @@ void DialogAppMode::openDomainManager(const QString &scope, const QString &title
     const bool isGroup = NekoRay::IsSplitDomainGroupScope(scope);
     QDialog dialog(this);
     dialog.setWindowTitle(title);
-    dialog.setMinimumSize(560, 380);
+    dialog.setMinimumSize(520, 360);
     auto *vbox = new QVBoxLayout(&dialog);
     auto *header = new QLabel(
         isGroup ? tr("Rules apply to every captured Split app, capped by the "
@@ -941,7 +955,7 @@ void DialogAppMode::openDomainManager(const QString &scope, const QString &title
                      "TCP/UDP: that domain/IP stays direct on your "
                      "system/adapter DNS. A routed rule inside a Direct "
                      "app sends only that domain through the Split config. "
-                     "Edits here are pending until Apply in the Split panel."),
+                     "Edits pend until Apply — here or in the Split panel."),
         &dialog);
     header->setWordWrap(true);
     vbox->addWidget(header);
@@ -950,7 +964,7 @@ void DialogAppMode::openDomainManager(const QString &scope, const QString &title
     vbox->addWidget(colHeader);
     auto *list = new QListWidget(&dialog);
     list->setSelectionMode(QAbstractItemView::ExtendedSelection);
-    list->setMinimumHeight(180);
+    list->setMinimumHeight(80);
     list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     vbox->addWidget(list, 1);
     auto *inputRow = new QHBoxLayout;
@@ -960,16 +974,57 @@ void DialogAppMode::openDomainManager(const QString &scope, const QString &title
     inputRow->addWidget(input, 1);
     inputRow->addWidget(addBtn);
     vbox->addLayout(inputRow);
+    // mod47: preset import — one click adds a site's subdomain
+    // set as ordinary rules (duplicates skipped).
+    auto *presetRow = new QHBoxLayout;
+    auto *presetCombo = new QComboBox(&dialog);
+    for (const auto &preset : NekoRay::SplitDomainPresets())
+        presetCombo->addItem(tr("%1 (%2 domains)").arg(preset.name)
+                                 .arg(preset.patterns.size()),
+                             preset.name);
+    auto *presetBtn = new QPushButton(tr("Import preset"), &dialog);
+    presetBtn->setToolTip(tr("Add this site's subdomain set as rules "
+                             "here. Duplicates are skipped; manual "
+                             "rules are untouched. Pending until Apply."));
+    presetRow->addWidget(new QLabel(tr("Preset:"), &dialog));
+    presetRow->addWidget(presetCombo, 1);
+    presetRow->addWidget(presetBtn);
+    vbox->addLayout(presetRow);
     auto *btnRow = new QHBoxLayout;
     auto *removeBtn = new QPushButton(tr("Remove selected"), &dialog);
     removeBtn->setEnabled(false);
     auto *hint = new QLabel(&dialog);
+    hint->setWordWrap(true);
+    // mod47: Apply/Discard inside the manager too — no
+    // back-and-forth to the Split panel.
+    auto *discardBtn = new QPushButton(tr("Discard"), &dialog);
+    discardBtn->setEnabled(false);
+    discardBtn->setToolTip(tr("Throw away all pending Split changes, "
+                              "back to the settings Split is running."));
+    auto *applyBtn = new QPushButton(tr("Apply"), &dialog);
+    applyBtn->setEnabled(false);
+    applyBtn->setToolTip(tr("Apply pending Split changes live (queued). "
+                            "Greyed until edits pend and Split is running."));
     auto *closeBtn = new QPushButton(tr("Close"), &dialog);
     btnRow->addWidget(removeBtn);
     btnRow->addWidget(hint, 1);
+    btnRow->addWidget(discardBtn);
+    btnRow->addWidget(applyBtn);
     btnRow->addWidget(closeBtn);
     vbox->addLayout(btnRow);
 
+    // mod47: manager Apply/Discard mirror the panel state.
+    auto refreshPending = [this, applyBtn, discardBtn, hint] {
+        const bool running =
+            mw->appModeState == MainWindow::AppModeState::Running;
+        const bool hasPending = running && splitSettingsDirty();
+        applyBtn->setEnabled(hasPending && !mw->appModeLiveApplying);
+        discardBtn->setEnabled(hasPending && !mw->appModeLiveApplying);
+        if (hasPending && !mw->appModeLiveApplying &&
+            (hint->text().isEmpty() || hint->text().startsWith(tr("Pending"))))
+            hint->setText(tr("Pending (%1) — Apply here or in the Split panel.")
+                              .arg(pendingChanges().size()));
+    };
     auto scopeMatches = [scope, isGroup](const QString &ruleScope) {
         return isGroup ? ruleScope.compare(scope, Qt::CaseInsensitive) == 0
                        : (!NekoRay::IsSplitDomainGroupScope(ruleScope) &&
@@ -1059,12 +1114,13 @@ void DialogAppMode::openDomainManager(const QString &scope, const QString &title
                 label->setEnabled(enabled);
             };
             syncRow();
-            auto saveItem = [this, item, updateRule] {
+            auto saveItem = [this, item, updateRule, refreshPending] {
                 updateRule(item->data(Qt::UserRole).toString(),
                            item->data(Qt::UserRole + 2).toBool(),
                            static_cast<NekoRay::SplitAppMode>(
                                item->data(Qt::UserRole + 1).toInt()));
-                refreshStatus(); // auto-apply key includes the rules
+                refreshStatus();
+                refreshPending();
             };
             connect(enableCheck, &QCheckBox::toggled, &dialog,
                     [item, syncRow, saveItem](bool checked) {
@@ -1130,8 +1186,52 @@ void DialogAppMode::openDomainManager(const QString &scope, const QString &title
                                    ? tr(", re-enabled %1").arg(reenabled)
                                    : QString()));
         refreshStatus();
+        refreshPending();
     };
     connect(addBtn, &QPushButton::clicked, &dialog, addFromInput);
+    connect(presetBtn, &QPushButton::clicked, &dialog, [&] {
+        const auto name = presetCombo->currentData().toString();
+        for (const auto &preset : NekoRay::SplitDomainPresets()) {
+            if (preset.name != name) continue;
+            auto rules = loadRules();
+            int skipped = 0, reenabled = 0;
+            const int added = NekoRay::MergeSplitDomainPreset(
+                rules, scope, preset.patterns, &skipped, &reenabled);
+            storeRules(rules);
+            fill();
+            list->scrollToBottom();
+            hint->setText(tr("Imported %1 preset: added %2 rule(s), "
+                             "skipped %3 duplicate(s)%4.")
+                              .arg(name).arg(added).arg(skipped)
+                              .arg(reenabled > 0
+                                       ? tr(", re-enabled %1").arg(reenabled)
+                                       : QString()));
+            refreshStatus();
+            refreshPending();
+        }
+    });
+    connect(applyBtn, &QPushButton::clicked, &dialog, [this, hint, refreshPending] {
+        saveSettings();
+        QString err;
+        hint->setText(tr("Applying…"));
+        if (!mw->applyLiveSplitEdit(&err))
+            hint->setText(tr("Apply failed: %1 Pending changes kept.").arg(err));
+        refreshStatus();
+        refreshPending();
+    });
+    connect(discardBtn, &QPushButton::clicked, &dialog,
+            [this, fill, hint, refreshPending] {
+                mw->restoreAppliedSplitSettings();
+                fillProfiles();
+                fillApps();
+                includeChildrenCheck->setChecked(
+                    NekoRay::dataStore->appmode_include_children);
+                bypassLanCheck->setChecked(NekoRay::dataStore->appmode_bypass_lan);
+                fill();
+                hint->setText(tr("Pending changes discarded."));
+                refreshStatus();
+                refreshPending();
+            });
     connect(input, &QLineEdit::returnPressed, &dialog, addFromInput);
     auto removeSelected = [&] {
         QStringList patterns;
@@ -1146,6 +1246,7 @@ void DialogAppMode::openDomainManager(const QString &scope, const QString &title
         fill();
         hint->setText(tr("Removed %1 rule(s).").arg(patterns.count()));
         refreshStatus();
+        refreshPending();
     };
     connect(removeBtn, &QPushButton::clicked, &dialog, removeSelected);
     auto *delSc = new QShortcut(QKeySequence::Delete, list, nullptr, nullptr,
@@ -1158,23 +1259,54 @@ void DialogAppMode::openDomainManager(const QString &scope, const QString &title
     // mod45: same live queue inside the manager.
     auto *liveTimer = new QTimer(&dialog);
     quint64 seenSeq = mw->appModeLiveResultSeq;
-    connect(liveTimer, &QTimer::timeout, &dialog, [this, &dialog, hint, closeBtn, fill, &seenSeq] {
+    connect(liveTimer, &QTimer::timeout, &dialog,
+            [this, &dialog, hint, closeBtn, applyBtn, discardBtn, removeBtn,
+             list, refreshPending, &seenSeq] {
         const bool applying = mw->appModeLiveApplying;
         for (auto *w : dialog.findChildren<QWidget *>()) {
-            if (w == closeBtn) continue;
+            if (w == closeBtn || w == applyBtn || w == discardBtn ||
+                w == removeBtn)
+                continue;
             if (qobject_cast<QCheckBox *>(w) || qobject_cast<QPushButton *>(w) ||
-                qobject_cast<QLineEdit *>(w) || qobject_cast<QListWidget *>(w))
+                qobject_cast<QLineEdit *>(w) || qobject_cast<QComboBox *>(w) ||
+                qobject_cast<QListWidget *>(w))
                 w->setEnabled(!applying);
         }
-        if (applying) hint->setText(tr("Applying…"));
+        if (applying) {
+            hint->setText(tr("Applying…"));
+            applyBtn->setEnabled(false);
+            discardBtn->setEnabled(false);
+            removeBtn->setEnabled(false);
+        } else {
+            removeBtn->setEnabled(!list->selectedItems().isEmpty());
+            refreshPending();
+        }
         if (mw->appModeLiveResultSeq != seenSeq) {
             seenSeq = mw->appModeLiveResultSeq;
             if (mw->appModeLiveLastOk) hint->setText(tr("Rule changed!"));
             else hint->setText(tr("Apply failed: %1 Pending kept.").arg(mw->appModeLiveLastError));
+            refreshPending();
         }
     });
     liveTimer->start(250);
-    dialog.resize(600, 440);
+    refreshPending();
+    // mod47: manager size remembered too; layout shrinks.
+    {
+        const auto settingsPath = QApplication::applicationDirPath() +
+                                  "/config/dialog-sizes.ini";
+        QSettings settings(settingsPath, QSettings::IniFormat);
+        const auto saved = settings.value("app-mode-domain-manager").toSize();
+        dialog.resize(saved.width() >= 520 && saved.height() >= 360
+                          ? saved
+                          : QSize(640, 500));
+        QObject::connect(&dialog, &QDialog::finished, &dialog,
+                         [&dialog, settingsPath] {
+                             QDir().mkpath(QApplication::applicationDirPath() +
+                                           "/config");
+                             QSettings s(settingsPath, QSettings::IniFormat);
+                             s.setValue("app-mode-domain-manager", dialog.size());
+                         });
+    }
     input->setFocus();
     dialog.exec();
 }
