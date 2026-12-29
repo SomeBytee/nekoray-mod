@@ -31,13 +31,13 @@ private:
     } CACHE;
 
     QMenu *builtInSchemesMenu;
-    Qv2ray::ui::widgets::AutoCompleteTextEdit *directDomainTxt;
-    Qv2ray::ui::widgets::AutoCompleteTextEdit *proxyDomainTxt;
-    Qv2ray::ui::widgets::AutoCompleteTextEdit *blockDomainTxt;
-    //
-    Qv2ray::ui::widgets::AutoCompleteTextEdit *directIPTxt;
-    Qv2ray::ui::widgets::AutoCompleteTextEdit *blockIPTxt;
-    Qv2ray::ui::widgets::AutoCompleteTextEdit *proxyIPTxt;
+    // mod42: IP/Domain routing checkable lists (like app lists)
+    QListWidget *directDomainList = nullptr;
+    QListWidget *proxyDomainList = nullptr;
+    QListWidget *blockDomainList = nullptr;
+    QListWidget *directIPList = nullptr;
+    QListWidget *blockIPList = nullptr;
+    QListWidget *proxyIPList = nullptr;
     // mod7: app/process routing entry lists (checkable rows)
     QListWidget *appProxyList = nullptr;
     QListWidget *appDirectList = nullptr;

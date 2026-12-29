@@ -1282,6 +1282,14 @@ These settings can be changed later.</source>
         <source>Pick from programs that are running right now</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Edit entry</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Entry:</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>DialogRunningProcesses</name>
@@ -3190,10 +3198,6 @@ Continue?</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>You have %1. Pick any version below to download and install it instead (older or newer). Your config folder, profiles and settings are kept.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Select a version.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -3232,14 +3236,6 @@ Continue?</source>
         <source>
 
 WARNING: %1 is a BUG version (broken Split connection / Defender-flagged). Install it only if you know why.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>%1
-
-Download: %2 (%3 MB)%4%5
-
-Nekoray will close, replace its files (config folder, profiles and settings kept), and restart as %6.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -3314,10 +3310,6 @@ Release notes:
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Keep Riot Client / VALORANT platform hosts direct while System Proxy is on, so the game does not fail at startup (VAL 59). Adds Riot bypass entries to the Windows proxy exceptions and the WinHTTP bypass list, keeping your existing entries; restored exactly when unchecked, when System Proxy is turned off, and on exit. If Riot Client / VALORANT is already running, restart it so it picks up the bypass.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Delete group</source>
         <translation type="unfinished"></translation>
     </message>
@@ -3359,6 +3351,51 @@ Release notes:
     </message>
     <message>
         <source>[Split] DNS is not captured: other apps keep your adapter DNS untouched; selected apps are re-resolved by hostname through the Split config.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Keep Riot Client / VALORANT platform hosts direct while System Proxy is on, so the game does not fail at startup (VAL 59). Adds Riot bypass entries to the Windows proxy exceptions and the WinHTTP bypass list, and routes Riot domains/processes direct in the core for every config type (Hysteria2/WireGuard included), keeping your existing entries; restored exactly when unchecked, when System Proxy is turned off, and on exit. If Riot Client / VALORANT is already running, restart it so it picks up the bypass.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Update] Cached ZIP failed SHA-256; downloading fresh copy.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Update] ZIP cached at %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Using cached %1 (no download)...</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Update] Using cached ZIP %1; no download needed.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Update] Cached ZIP could not be copied; downloading.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1
+
+%2: %3 (%4 MB)%5%6
+
+Nekoray will close, replace its files (config folder, profiles and settings kept), and restart as %6.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Cached locally, no download</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>You have %1. Pick any version below to download and install it instead (older or newer). Your config folder, profiles and settings are kept. 💾 cached versions install with no download (kept in config/update-cache/).</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>💾 Cached locally in config/update-cache/ — installs with no download.
+</source>
         <translation type="unfinished"></translation>
     </message>
 </context>

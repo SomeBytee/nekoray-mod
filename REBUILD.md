@@ -1508,3 +1508,6 @@ SHA-256 (SHA256SUMS/sidecar), corrupt cache dropped and
 fresh download once; Install-from-ZIP release-named ZIPs
 also cached, user file untouched. Harness
 test/mod41_harness.cpp 21 checks both trees.
+
+## §48 mod42
+Routing IP/Domain six lists checkable like app lists: checkbox enable/disable (#disabled: lines in existing keys, config generation skips #), input type/paste Enter/Add multi-entry, Remove selected/Delete, double-click edit. Preset/Custom/Default unchanged. Harness test/mod42_harness.cpp 18 checks both trees.

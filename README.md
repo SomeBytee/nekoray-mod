@@ -1,5 +1,9 @@
-# Nekoray 2.28-mod41 — Windows x64 (portable) PRE-RELEASE
+# Nekoray 2.28-mod42 — Windows x64 (portable) PRE-RELEASE
 
+> **mod42 PRE-RELEASE:** Routing IP/Domain lists are now
+> checkable like exe/folder lists — type/paste + Enter to add,
+> uncheck to disable without deleting, double-click to edit.
+>
 > **⚠ BUG — mod38, mod39, mod40: do not download/test.**
 > mod41 = mod37 ⭐ PERFECT BUILD base exactly (VPN/Split/System
 > Proxy untouched) + glow only for a higher Latest stable
@@ -9,7 +13,7 @@
 >
 > **⚠ BUG — mod26, mod27, mod28: do not download/test.**
 > The DNS changes in mod26–mod28 broke Split connection.
-> **Stable ground / Latest is mod37 ⭐ PERFECT BUILD.** Every new build is a
+> **Latest is mod41. ⭐ PERFECT BUILD mod37.** Every new build is a
 > **pre-release** until tested and promoted to latest.
 >
 > **⚠ BUG — mod23: do not download/test.** Split connection
@@ -23,11 +27,12 @@
 
 | Release | Status |
 |---|---|
-| mod41 | PRE-RELEASE (mod37 base + glow Latest-only + update ZIP cache) |
+| mod42 | PRE-RELEASE (checkable IP/Domain routing lists) |
+| mod41 | Latest (mod37 base + glow Latest-only + update ZIP cache) |
 | mod40 | ⚠ BUG (pre-release) |
 | mod39 | ⚠ BUG (pre-release) |
 | mod38 | ⚠ BUG (pre-release, VPN DNS deadlock) |
-| mod37 | ⭐ PERFECT BUILD — Latest / stable ground |
+| mod37 | ⭐ PERFECT BUILD |
 | mod36 | stable (VPN TUN adapter DNS 8.8.8.8) |
 | mod35 | PRE-RELEASE (games fix for external configs) |
 | mod34 | PRE-RELEASE (VPN reverted to mod30) |

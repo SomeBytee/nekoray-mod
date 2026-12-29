@@ -17,6 +17,7 @@
 #include <QLabel>
 #include <QShortcut>
 #include <QStyle>
+#include <QInputDialog>
 
 #define REFRESH_ACTIVE_ROUTING(name, obj)           \
     this->active_routing = name;                    \
@@ -25,14 +26,55 @@
     SetRouteConfig(*obj);
 
 #define SAVE_TO_ROUTING(r)                             \
-    r->direct_ip = directIPTxt->toPlainText();         \
-    r->direct_domain = directDomainTxt->toPlainText(); \
-    r->proxy_ip = proxyIPTxt->toPlainText();           \
-    r->proxy_domain = proxyDomainTxt->toPlainText();   \
-    r->block_ip = blockIPTxt->toPlainText();           \
-    r->block_domain = blockDomainTxt->toPlainText();   \
+    r->direct_ip = SerializeRouteList(directIPList);         \
+    r->direct_domain = SerializeRouteList(directDomainList); \
+    r->proxy_ip = SerializeRouteList(proxyIPList);           \
+    r->proxy_domain = SerializeRouteList(proxyDomainList);   \
+    r->block_ip = SerializeRouteList(blockIPList);           \
+    r->block_domain = SerializeRouteList(blockDomainList);   \
     r->def_outbound = ui->def_outbound->currentText(); \
     r->custom = CACHE.custom_route;
+
+
+// mod42: IP/Domain entries stored one per line in existing keys;
+// disabled = "#disabled: entry" (SplitLinesSkipSharp skips it in
+// config generation, older builds see an inert comment).
+static QString SerializeRouteList(QListWidget *list) {
+    QStringList lines;
+    if (!list) return {};
+    for (int i = 0; i < list->count(); i++) {
+        auto *item = list->item(i);
+        auto text = item->data(Qt::UserRole).toString();
+        lines << (item->checkState() == Qt::Checked ? text : "#disabled: " + text);
+    }
+    return lines.join("\n");
+}
+static void FillRouteList(QListWidget *list, const QString &stored) {
+    list->clear();
+    for (auto line : stored.split(QRegularExpression("[\\r\\n]"))) {
+        line = line.trimmed();
+        if (line.isEmpty()) continue;
+        bool enabled = true;
+        if (line.startsWith("#disabled:", Qt::CaseInsensitive)) {
+            enabled = false;
+            line = line.mid(10).trimmed();
+        }
+        if (line.isEmpty() || line.startsWith('#')) continue;
+        auto *item = new QListWidgetItem(line, list);
+        item->setData(Qt::UserRole, line);
+        item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+        item->setCheckState(enabled ? Qt::Checked : Qt::Unchecked);
+        if (!enabled) item->setForeground(QBrush(Qt::gray));
+    }
+}
+static QStringList SplitRouteInput(const QString &input) {
+    QStringList out;
+    for (auto part : input.split(QRegularExpression("[\\r\\n,;\\s]+"))) {
+        part = part.trimmed();
+        if (!part.isEmpty() && !part.startsWith('#')) out << part;
+    }
+    return out;
+}
 
 DialogManageRoutes::DialogManageRoutes(QWidget *parent) : QDialog(parent), ui(new Ui::DialogManageRoutes) {
     ui->setupUi(this);
@@ -66,27 +108,85 @@ DialogManageRoutes::DialogManageRoutes(QWidget *parent) : QDialog(parent), ui(ne
     builtInSchemesMenu->addActions(this->getBuiltInSchemes());
     ui->preset->setMenu(builtInSchemesMenu);
 
-    QString geoipFn = NekoRay::FindCoreAsset("geoip.dat");
-    QString geositeFn = NekoRay::FindCoreAsset("geosite.dat");
-    //
-    const auto sourceStringsDomain = Qv2ray::components::GeositeReader::ReadGeoSiteFromFile(geoipFn);
-    directDomainTxt = new AutoCompleteTextEdit("geosite", sourceStringsDomain, this);
-    proxyDomainTxt = new AutoCompleteTextEdit("geosite", sourceStringsDomain, this);
-    blockDomainTxt = new AutoCompleteTextEdit("geosite", sourceStringsDomain, this);
-    //
-    const auto sourceStringsIP = Qv2ray::components::GeositeReader::ReadGeoSiteFromFile(geositeFn);
-    directIPTxt = new AutoCompleteTextEdit("geoip", sourceStringsIP, this);
-    proxyIPTxt = new AutoCompleteTextEdit("geoip", sourceStringsIP, this);
-    blockIPTxt = new AutoCompleteTextEdit("geoip", sourceStringsIP, this);
-    //
-    ui->directTxtLayout->addWidget(directDomainTxt, 0, 0);
-    ui->proxyTxtLayout->addWidget(proxyDomainTxt, 0, 0);
-    ui->blockTxtLayout->addWidget(blockDomainTxt, 0, 0);
-    //
-    ui->directIPLayout->addWidget(directIPTxt, 0, 0);
-    ui->proxyIPLayout->addWidget(proxyIPTxt, 0, 0);
-    ui->blockIPLayout->addWidget(blockIPTxt, 0, 0);
-    //
+    // mod42: six checkable IP/Domain lists with add input.
+    {
+        struct RouteCol { QListWidget **list; QGridLayout *layout; const char *placeholder; };
+        const RouteCol routeCols[] = {
+            {&directDomainList, ui->directTxtLayout, "example.com or geosite:cn (paste many ok)"},
+            {&proxyDomainList, ui->proxyTxtLayout, "example.com or geosite:cn (paste many ok)"},
+            {&blockDomainList, ui->blockTxtLayout, "example.com or geosite:cn (paste many ok)"},
+            {&directIPList, ui->directIPLayout, "1.2.3.4 or 10.0.0.0/8 or geoip:cn"},
+            {&proxyIPList, ui->proxyIPLayout, "1.2.3.4 or 10.0.0.0/8 or geoip:cn"},
+            {&blockIPList, ui->blockIPLayout, "1.2.3.4 or 10.0.0.0/8 or geoip:cn"},
+        };
+        for (const auto &c : routeCols) {
+            auto *list = new QListWidget(this);
+            list->setSelectionMode(QAbstractItemView::ExtendedSelection);
+            list->setMinimumHeight(90);
+            list->setMinimumWidth(140);
+            *c.list = list;
+            c.layout->addWidget(list, 0, 0);
+            auto *input = new QPlainTextEdit(this);
+            input->setPlaceholderText(tr(c.placeholder));
+            input->setMaximumHeight(30);
+            input->setTabChangesFocus(true);
+            auto *addBtn = new QPushButton(tr("Add"), this);
+            auto *row = new QHBoxLayout;
+            row->addWidget(input, 1);
+            row->addWidget(addBtn);
+            c.layout->addLayout(row, 1, 0);
+            auto *removeBtn = new QPushButton(tr("Remove selected"), this);
+            removeBtn->setEnabled(false);
+            c.layout->addWidget(removeBtn, 2, 0);
+            auto addFromInput = [=] {
+                for (const auto &text : SplitRouteInput(input->toPlainText())) {
+                    bool exists = false;
+                    for (int i = 0; i < list->count(); i++) {
+                        if (list->item(i)->data(Qt::UserRole).toString().compare(text, Qt::CaseInsensitive) == 0) {
+                            list->item(i)->setCheckState(Qt::Checked);
+                            exists = true;
+                            break;
+                        }
+                    }
+                    if (!exists) {
+                        auto *item = new QListWidgetItem(text, list);
+                        item->setData(Qt::UserRole, text);
+                        item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+                        item->setCheckState(Qt::Checked);
+                    }
+                }
+                input->clear();
+                list->scrollToBottom();
+            };
+            connect(addBtn, &QPushButton::clicked, this, addFromInput);
+            for (auto key : {Qt::Key_Return, Qt::Key_Enter}) {
+                auto *sc = new QShortcut(QKeySequence(key), input, nullptr, nullptr, Qt::WidgetShortcut);
+                connect(sc, &QShortcut::activated, this, addFromInput);
+            }
+            auto removeSelected = [=] {
+                for (auto *item : list->selectedItems()) delete list->takeItem(list->row(item));
+            };
+            connect(removeBtn, &QPushButton::clicked, this, removeSelected);
+            auto *delSc = new QShortcut(QKeySequence::Delete, list, nullptr, nullptr, Qt::WidgetShortcut);
+            connect(delSc, &QShortcut::activated, this, removeSelected);
+            connect(list, &QListWidget::itemSelectionChanged, this, [=] {
+                removeBtn->setEnabled(!list->selectedItems().isEmpty());
+            });
+            connect(list, &QListWidget::itemChanged, this, [=](QListWidgetItem *item) {
+                if (item->checkState() == Qt::Checked) item->setData(Qt::ForegroundRole, QVariant());
+                else item->setForeground(QBrush(Qt::gray));
+            });
+            connect(list, &QListWidget::itemDoubleClicked, this, [=](QListWidgetItem *item) {
+                bool ok = false;
+                auto text = QInputDialog::getText(this, tr("Edit entry"), tr("Entry:"),
+                                                  QLineEdit::Normal, item->data(Qt::UserRole).toString(), &ok).trimmed();
+                if (ok && !text.isEmpty()) {
+                    item->setText(text);
+                    item->setData(Qt::UserRole, text);
+                }
+            });
+        }
+    }
     REFRESH_ACTIVE_ROUTING(NekoRay::dataStore->active_routing, NekoRay::dataStore->routing)
 
     // mod7: App / process routing section. Each entry is a row in a
@@ -327,13 +427,12 @@ QAction *DialogManageRoutes::schemeToAction(const QString &name, const NekoRay::
 
 void DialogManageRoutes::SetRouteConfig(const NekoRay::Routing &conf) {
     //
-    directDomainTxt->setPlainText(conf.direct_domain);
-    proxyDomainTxt->setPlainText(conf.proxy_domain);
-    blockDomainTxt->setPlainText(conf.block_domain);
-    //
-    blockIPTxt->setPlainText(conf.block_ip);
-    directIPTxt->setPlainText(conf.direct_ip);
-    proxyIPTxt->setPlainText(conf.proxy_ip);
+    FillRouteList(directDomainList, conf.direct_domain);
+    FillRouteList(proxyDomainList, conf.proxy_domain);
+    FillRouteList(blockDomainList, conf.block_domain);
+    FillRouteList(blockIPList, conf.block_ip);
+    FillRouteList(directIPList, conf.direct_ip);
+    FillRouteList(proxyIPList, conf.proxy_ip);
     //
     CACHE.custom_route = conf.custom;
     ui->def_outbound->setCurrentText(conf.def_outbound);
