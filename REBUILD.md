@@ -1899,3 +1899,7 @@ Windows**: attribution, fake-IP in Chrome/Twitch,
 Dnscache/Everything behavior, exact restore and Apply
 timing need the user's test; mod56 stays PRE-RELEASE
 until then. Latest/stable/perfect remains mod53.
+
+## mod57
+
+SNI/Host sniff-override routed TCP (existing private-core destOverride verified), QUIC UDP/443 block for TCP-routed entries in SplitStats, block outbound ensured in AppMode, sni-rescue connection logging, Domains checkbox label width 92. Harness test/mod57_harness.cpp.

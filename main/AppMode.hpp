@@ -560,6 +560,16 @@ namespace NekoRay::appmode {
                 }
                 kept += v;
             }
+            bool hasBlock = false;
+            for (const auto &v: kept)
+                if (v.toObject().value(QStringLiteral("tag")).toString() == QStringLiteral("block")) hasBlock = true;
+            if (!hasBlock) {
+                kept += isSingBox
+                            ? QJsonObject{{QStringLiteral("type"), QStringLiteral("block")},
+                                          {QStringLiteral("tag"), QStringLiteral("block")}}
+                            : QJsonObject{{QStringLiteral("protocol"), QStringLiteral("blackhole")},
+                                          {QStringLiteral("tag"), QStringLiteral("block")}};
+            }
             if (!hasBypass) {
                 kept += isSingBox
                             ? QJsonObject{{QStringLiteral("type"), QStringLiteral("direct")},
@@ -690,6 +700,8 @@ namespace NekoRay::appmode {
                  QJsonArray{QStringLiteral("localhost")}},
                 {QStringLiteral("outbound"), QStringLiteral("bypass")},
             };
+            for (const auto &rule: splitstats::SplitQuicBlockRulesSingBox(apps, span))
+                rules += rule;
             for (const auto &rule: splitstats::SplitDomainRulesSingBox(
                      apps, span, entryOutbounds, options.domainRules))
                 rules += rule;
@@ -828,6 +840,8 @@ namespace NekoRay::appmode {
                  QJsonArray{QStringLiteral("domain:localhost")}},
                 {QStringLiteral("outboundTag"), QStringLiteral("bypass")},
             };
+            for (const auto &rule: splitstats::SplitQuicBlockRulesV2Ray(apps, span))
+                rules += rule;
             for (const auto &rule: splitstats::SplitDomainRulesV2Ray(
                      apps, span, entryOutbounds, options.domainRules))
                 rules += rule;

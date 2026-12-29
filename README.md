@@ -1,5 +1,21 @@
-# Nekoray 2.28-mod56 — Windows x64 (portable) PRE-RELEASE
+# Nekoray 2.28-mod57 — Windows x64 (portable) PRE-RELEASE
 
+> **mod57 PRE-RELEASE:** mandatory SNI/Host sniff-override
+> for routed TCP + QUIC block. Mod56 fake-IP could not be
+> attributed through Dnscache, so Twitch stayed broken with
+> custom adapter DNS. Proxifier "Resolve hostnames through
+> proxy" works by sending the hostname, not the poisoned IP
+> (10.10.34.35 / IPv6 form). Mod57 does the same in Split:
+> routed TCP dest IP is ignored, SNI/Host hostname is dialed
+> through the Split config (sniff destOverride, routeOnly
+> false, remote DoH re-resolve). QUIC UDP/443 on TCP-routed
+> entries + base is blocked so browsers fall back to TCP
+> SNI rescue; Discord voice UDP non-443 untouched, Direct
+> untouched. Connection log marks `sni-rescue=hostname-dial`,
+> QUIC blocks log as blocked. Dom checkbox now full
+> "Domains" label visible. **Latest/stable/perfect =
+> mod53 ⭐ PERFECT BUILD** (only perfect build).
+>
 > **mod56 PRE-RELEASE:** Proxifier-style **fake-IP** Split
 > DNS + faster Apply. mod55 worked and Apply was faster,
 > but Twitch avatars stayed broken with custom adapter DNS

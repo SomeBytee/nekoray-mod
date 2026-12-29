@@ -502,6 +502,10 @@ namespace NekoRay::applog {
                                    QDateTime::fromSecsSinceEpoch(end)
                                        .toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"))
                              : QString());
+        // mod57: routed hostname dest = SNI/Host sniff-override
+        // dialed by name, poisoned adapter IP ignored.
+        if (decision == QStringLiteral("routed"))
+            line += QStringLiteral(" sni-rescue=hostname-dial");
         return Redact(line);
     }
 

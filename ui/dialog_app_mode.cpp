@@ -1011,8 +1011,8 @@ void DialogAppMode::addSplitRow(const QString &text, int modeInt, bool enabled,
     iconBtn->setObjectName(QStringLiteral("iconBtn"));
     iconBtn->setFixedWidth(30);
     iconBtn->setToolTip(tr("Rule icon — click to pick from running processes or a file, or reset to default."));
-    auto *domCheck = new QCheckBox(tr("Dom"), row);
-    domCheck->setFixedWidth(56);
+    auto *domCheck = new QCheckBox(tr("Domains"), row);
+    domCheck->setFixedWidth(92); // mod57 full label visible, not cut off
     domCheck->setObjectName(QStringLiteral("domCheck"));
     domCheck->setToolTip(tr("Domain/IP rules for this row on/off. Off = own saved rules ignored; a global group ABOVE this row can then control matched domains (a group below never can). Dom ON + routed = own domains control, groups above ignored. Pending until Apply."));
     auto *renameBtn = new QPushButton(QStringLiteral("✎"), row);
