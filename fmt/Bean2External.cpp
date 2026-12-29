@@ -484,8 +484,37 @@ namespace NekoRay::fmt {
                 }
             }
 
+            // mod53: destination hostnames handed to this
+            // external core (sniffed SNI/Host from the private
+            // Split core, or System Proxy) must re-resolve
+            // through the tunnel, never adapter DNS -- with
+            // no dns section Xray used the system resolver,
+            // so a poisoned adapter answer for a CDN/avatar
+            // domain (Twitch icons) was dialed as-is even
+            // though the connection was routed. IP-literal
+            // DoH dialed through the proxy outbound (mapping
+            // inbound -> real server, pinned in Split) needs
+            // no bootstrap lookup of its own.
             QJsonObject config{
                 {"log", QJsonObject{{"loglevel", "warning"}}},
+                {"dns", QJsonObject{
+                            {"tag", "dns"},
+                            {"servers", QJsonArray{QJsonObject{
+                                            {"address", "https://8.8.8.8/dns-query"},
+                                            {"queryStrategy", "UseIPv4"},
+                                            {"fallbackStrategy", "disabled"},
+                                        }}},
+                            {"queryStrategy", "UseIPv4"},
+                            {"fallbackStrategy", "disabled"},
+                        }},
+                {"routing", QJsonObject{
+                                {"domainStrategy", "AsIs"},
+                                {"rules", QJsonArray{QJsonObject{
+                                              {"type", "field"},
+                                              {"inboundTag", QJsonArray{"dns"}},
+                                              {"outboundTag", "proxy"},
+                                          }}},
+                            }},
                 {"inbounds", QJsonArray{QJsonObject{
                                  {"tag", "socks-in"},
                                  {"listen", "127.0.0.1"},

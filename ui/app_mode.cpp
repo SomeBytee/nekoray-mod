@@ -22,6 +22,7 @@
 #include <QDateTime>
 #include <QFile>
 #include <QFileInfo>
+#include <QHostInfo>
 #include <QIcon>
 #include <QJsonDocument>
 #include <QMap>
@@ -34,6 +35,7 @@
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QThread>
+#include <QUrl>
 
 #include <atomic>
 #include <condition_variable>
@@ -237,6 +239,7 @@ namespace {
         bool configWritten = false;
         bool engineStopped = true;
         bool profileLoaded = false; // selected-profile config loaded
+        bool bootstrapPinFailed = false; // mod53: server host unresolvable
         bool directLoaded = false;  // mod22 direct config loaded
         QString appDir;
         int socksPort = 0;
@@ -812,8 +815,13 @@ namespace {
             if (errorOut != nullptr) *errorOut = msg;
             return StepResult::Failed;
         };
+        auto engineOptions = params.options;
+        // mod53: no pinned server IP -> no engine DNS tunnel
+        // this session (bootstrap loop avoidance, logged at
+        // build time); capture/routing otherwise unchanged.
+        if (s->bootstrapPinFailed) engineOptions.dnsTunnelBootstrapOk = false;
         auto cfgJson = NekoRay::appmode::BuildProxiFyreConfigJson(params.relayBase > 0 ? params.relayBase : s->socksPort, params.captureApps.isEmpty() ? params.apps : params.captureApps,
-                                                                   params.options, params.appDir, params.slotMap);
+                                                                   engineOptions, params.appDir, params.slotMap);
         QString writeError;
         if (!NekoRay::appmode::win::WriteFileAtomically(
                 NekoRay::appmode::win::ProxiFyreConfigPath(params.appDir),
@@ -886,9 +894,24 @@ namespace {
 
     // Build the private profile config (excludeSplit=false: this
     // instance IS the Split path, never chains to itself).
+    // mod53: BEFORE capture/engine start (callers build the
+    // generation first, launch the engine after), pre-resolve
+    // the Split config's server hostname(s) via system/adapter
+    // DNS and pin the IP(s) in the private core + external
+    // core configs. Without this, Everything DNS capture
+    // (Full/TCP-only) sends the core's own server lookup into
+    // dns-out -> proxy outbound -> same unresolved server:
+    // bootstrap loop, nothing routes with UDP on. Refreshed
+    // on every start / live apply / new generation because
+    // every generation rebuilds through here. Unresolvable
+    // hostname: clear log, unpinned fallback (direct-DNS rule
+    // for that name only in the private core; engine DNS
+    // tunnel disabled for the session via pinFailedOut).
     bool BuildPrivateProfileConfig(const StartParams &params, int socksPort,
                                    QSharedPointer<NekoRay::BuildConfigResult> *resultOut,
-                                   QJsonObject *coreConfigOut, QString *errorOut) {
+                                   QJsonObject *coreConfigOut, QString *errorOut,
+                                   const UiCallbacks *ui = nullptr,
+                                   bool *pinFailedOut = nullptr) {
         auto result = NekoRay::BuildConfig(params.ent, false, false, false);
         if (!result->error.isEmpty()) {
             if (errorOut != nullptr)
@@ -896,12 +919,123 @@ namespace {
             return false;
         }
         *resultOut = result;
+        auto options = params.options;
+        // Server hostnames: private core outbounds/mapping
+        // inbounds, external core JSON configs, and the
+        // profile's own server address (direct external
+        // cores dial it themselves, outside the core config).
+        QStringList hosts = NekoRay::appmode::SplitBootstrapHostsIn(result->coreConfig);
+        for (const auto &ext : result->exts) {
+            const auto doc = QJsonDocument::fromJson(ext.first.config_export.toUtf8());
+            if (doc.isObject())
+                for (const auto &h : NekoRay::appmode::SplitBootstrapHostsIn(doc.object()))
+                    if (!hosts.contains(h, Qt::CaseInsensitive)) hosts << h;
+        }
+        if (params.ent != nullptr && params.ent->bean != nullptr) {
+            const QString server = params.ent->bean->serverAddress.trimmed();
+            if (NekoRay::appmode::SplitIsBootstrapHostname(server) &&
+                !hosts.contains(server, Qt::CaseInsensitive))
+                hosts << server;
+        }
+        QMap<QString, QString> pins;
+        bool pinFailed = false;
+        for (const auto &host : hosts) {
+            // System/adapter resolver, on the worker thread,
+            // before any capture of this session is live
+            // (live apply: old generation still routes, its
+            // pinned server resolves the new name via tunnel
+            // DNS if capture is already on).
+            const QHostInfo info = QHostInfo::fromName(host);
+            QString ip;
+            for (const auto &addr : info.addresses()) {
+                if (addr.protocol() == QAbstractSocket::IPv4Protocol) {
+                    ip = addr.toString();
+                    break;
+                }
+                if (ip.isEmpty()) ip = addr.toString();
+            }
+            if (ip.isEmpty()) {
+                pinFailed = true;
+                if (ui != nullptr && ui->log)
+                    ui->log(QObject::tr("[Split] WARNING: could not pre-resolve Split "
+                                        "server hostname %1 via system DNS (%2). "
+                                        "Continuing unpinned: routed TCP + hostname "
+                                        "rescue still apply, but the Everything DNS "
+                                        "tunnel is OFF this session so DNS cannot "
+                                        "loop through the unresolved proxy. Check "
+                                        "the server hostname / adapter DNS, then "
+                                        "Stop/Start Split to retry.")
+                                .arg(host, info.errorString()));
+            } else {
+                pins[host] = ip;
+                if (ui != nullptr && ui->log)
+                    ui->log(QObject::tr("[Split] Bootstrap: pre-resolved server host "
+                                        "%1 -> %2 via system DNS before capture; "
+                                        "pinned in the Split core (SNI/Host kept), "
+                                        "refreshed on restart/apply.")
+                                .arg(host, ip));
+            }
+        }
+        if (pinFailedOut != nullptr) *pinFailedOut = pinFailed;
+        options.bootstrapHosts = hosts;
+        options.bootstrapPins = pins;
         // mod31: options carry the LAN checkbox into the
         // private core (LAN-direct there, engine bypassLan is
-        // always false); DNS is never captured.
+        // always false).
         *coreConfigOut = NekoRay::appmode::MakeAppModeCoreConfig(
             result->coreConfig, params.isNekoBox, socksPort, params.apps,
-            params.options);
+            options);
+        // External cores: pin direct server endpoints in
+        // their JSON config (temp file the process actually
+        // reads) and exact host[:port] arguments. Mapping-
+        // inbound cores are already covered by the pinned
+        // mapping inbound above; SNI keys stay untouched.
+        for (auto &ext : result->exts) {
+            const QString pinnedJson =
+                NekoRay::appmode::PinSplitBootstrapExternalJson(ext.first.config_export, pins);
+            if (!pinnedJson.isEmpty()) ext.first.config_export = pinnedJson;
+            auto &args = ext.second->arguments;
+            for (int i = 0; i < args.size(); i++) {
+                QString value = args[i];
+                if (NekoRay::appmode::SplitPinAddressValue(value, pins)) {
+                    args[i] = value;
+                    continue;
+                }
+                if (value.endsWith(QStringLiteral(".json"), Qt::CaseInsensitive) &&
+                    QFile::exists(value)) {
+                    QFile f(value);
+                    if (f.open(QIODevice::ReadOnly)) {
+                        const QString text = QString::fromUtf8(f.readAll());
+                        f.close();
+                        const QString pinned =
+                            NekoRay::appmode::PinSplitBootstrapExternalJson(text, pins);
+                        if (!pinned.isEmpty() && f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                            f.write(pinned.toUtf8());
+                            f.close();
+                        }
+                    }
+                }
+            }
+            // Naive: proxy URL host is the SNI/name; map it to
+            // the pinned server IP so Chromium never resolves
+            // it through captured/adapter DNS.
+            bool hasResolverRules = false;
+            QString proxyHost;
+            for (const auto &arg : args) {
+                if (arg.startsWith(QStringLiteral("--host-resolver-rules=")))
+                    hasResolverRules = true;
+                if (arg.startsWith(QStringLiteral("--proxy=")))
+                    proxyHost = QUrl(arg.mid(8)).host();
+            }
+            if (!hasResolverRules &&
+                NekoRay::appmode::SplitIsBootstrapHostname(proxyHost)) {
+                QString ip = pins.value(proxyHost);
+                if (ip.isEmpty() && pins.size() == 1) ip = pins.first();
+                if (!ip.isEmpty())
+                    args << QStringLiteral("--host-resolver-rules=MAP %1 %2")
+                                .arg(proxyHost, ip);
+            }
+        }
         return true;
     }
 
@@ -1010,7 +1144,8 @@ namespace {
         QJsonObject coreConfig;
         StartParams cp = params;
         cp.apps = PaddedApps(params);
-        if (!BuildPrivateProfileConfig(cp, gen->socksPort, &result, &coreConfig, &err)) {
+        if (!BuildPrivateProfileConfig(cp, gen->socksPort, &result, &coreConfig, &err,
+                                       &ui, &gen->bootstrapPinFailed)) {
             if (errorOut) *errorOut = err;
             return StepResult::Failed;
         }
@@ -1155,15 +1290,12 @@ namespace {
                 return false;
             };
             if (catchAllOn(params) != catchAllOn(newParams)) captureGrows = true;
-            {   // mod52: Everything Full toggles engine DNS
-                // Proxy mode; mode change must restart engine.
-                auto catchAllFull = [](const StartParams &p) {
-                    for (const auto &e : p.apps)
-                        if (NekoRay::IsSplitCatchAllScope(e.text))
-                            return e.enabled && e.mode == NekoRay::SplitAppMode::Full;
-                    return false;
-                };
-                if (catchAllFull(params) != catchAllFull(newParams))
+            {   // mod52/53: Everything Full/TCP-only toggles
+                // engine DNS Proxy mode; a change of that
+                // boolean must restart the engine (Full <->
+                // TCP-only keeps DNS tunneled, no restart).
+                if (NekoRay::SplitEverythingDnsTunnel(params.apps) !=
+                    NekoRay::SplitEverythingDnsTunnel(newParams.apps))
                     captureGrows = true;
             }
             if (catchAllOn(params) || catchAllOn(newParams)) {
@@ -1214,12 +1346,14 @@ namespace {
             InstancePtr holder = std::make_shared<PrivateInstance>();
             holder->appDir = s->appDir;
             MoveEngine(const_cast<InstancePtr&>(s), holder);
+            holder->bootstrapPinFailed = gen->bootstrapPinFailed;
             StopEngine(holder, ui);
             step = LaunchEngine(holder, cycle, ep, ui, &err);
             if (step != StepResult::Ok) {
                 TeardownCoreOnly(gen, ui);
                 QString err2;
                 StartParams op = params;
+                holder->bootstrapPinFailed = s->bootstrapPinFailed;
                 LaunchEngine(holder, cycle, op, ui, &err2);
                 MoveEngine(holder, const_cast<InstancePtr&>(s));
                 return failKept(err);

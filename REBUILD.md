@@ -1657,3 +1657,42 @@ Live Everything Full-ness change restarts the engine.
 Harness covers slot capture/chain, DNS gating, suffix
 filter, rule order both cores.
 
+
+## §59 mod53
+
+Split bootstrap pinning (`main/AppMode.hpp`
+`SplitBootstrapHostsIn`/`PinSplitBootstrap`/
+`PinSplitBootstrapExternalJson`, `ui/app_mode.cpp`
+`BuildPrivateProfileConfig`): before engine capture
+starts (generation built first, engine launched after;
+refreshed on every start/live apply/new generation) the
+Split server hostname(s) -- private-core outbound
+server/address, mapping-inbound override, external-core
+JSON server/endpoint, profile serverAddress -- are
+pre-resolved via `QHostInfo::fromName` (system/adapter
+DNS, worker thread) and pinned to IPs in the private
+core (proxy + split-entry copies + chain hops + mapping
+inbounds) and direct external-core JSON configs/temp
+files + exact host[:port] args; Naive gets
+`--host-resolver-rules=MAP <name> <pinned IP>`. Implicit
+SNI/ws-Host/http-Host/grpc-authority/xhttp-host names
+are made explicit with the real hostname before pinning.
+Unresolvable: clear log, unpinned, private-core DNS
+fallback rule for that name only (V2Ray localhost
+`full:<host>` first / sing-box `dns-direct` domain rule
+first), engine DNS tunnel disabled that session
+(`dnsTunnelBootstrapOk=false` via
+`PrivateInstance.bootstrapPinFailed`). Remote DoH is
+IP-literal `https://8.8.8.8/dns-query` in the private
+V2Ray core (was dns.google, itself a bootstrap lookup)
+and in external Xray configs (`fmt/Bean2External.cpp`,
+dns tag + routing inboundTag dns -> proxy), so
+destination hostnames re-resolve through the tunnel,
+never adapter DNS. Everything DNS tunnel
+(`SplitEverythingDnsTunnel`, `main/SplitDomainRules.hpp`)
+now Full **and TCP-only** (only DNS tunneled in
+TCP-only, other UDP direct; catch-all slot port-53
+both protocols -> dns-out in `SplitDnsPortRules*`);
+UDP-only/Direct/off unchanged. Engine restart when the
+DNS-tunnel boolean changes (Full<->TCP-only no restart).
+Harness `test/mod53_harness.cpp`. Not Windows-tested yet.

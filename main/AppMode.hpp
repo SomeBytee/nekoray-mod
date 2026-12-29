@@ -34,8 +34,11 @@
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
+#include <QHostAddress>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
+#include <QMap>
 #include <QString>
 #include <QStringList>
 
@@ -70,6 +73,24 @@ namespace NekoRay::appmode {
         bool dnsRespectSystem = true; // legacy default, ignored
         // mod43 domain/IP rules (empty = mod42 exactly).
         QList<SplitDomainRule> domainRules;
+        // mod53 bootstrap pinning: Split config server
+        // hostname(s) pre-resolved via system/adapter DNS
+        // BEFORE engine capture starts (ui/app_mode.cpp),
+        // pinned to IPs in the private core so dns-out /
+        // captured DNS never depends on resolving the proxy
+        // server through the tunnel itself (bootstrap loop:
+        // Everything Full/TcpOnly DNS -> dns-out -> VMess
+        // whose server hostname lookup was captured too).
+        // bootstrapHosts = every server hostname found (even
+        // unpinned, for the direct-DNS fallback rule);
+        // bootstrapPins = host -> resolved IP.
+        QStringList bootstrapHosts;
+        QMap<QString, QString> bootstrapPins;
+        // False when a server hostname could not be
+        // pre-resolved: engine DNS tunnel stays OFF this
+        // session (no bootstrap loop), TCP routing + SNI
+        // rescue still work, clear log tells the user.
+        bool dnsTunnelBootstrapOk = true;
         QString dnsServerOverride;
         bool DnsPreserveDestination() const {
             return dnsRespectSystem && !dnsServerOverride.isEmpty();
@@ -95,6 +116,279 @@ namespace NekoRay::appmode {
     // now only the private core's dns-out target.
     inline QString DnsProxyServerOverride() { return SplitDnsOutAddress(); }
 
+
+    // ---- mod53 Split bootstrap pinning ----
+    // The Split profile's own server hostname must never be
+    // resolved through the tunnel it bootstraps. With
+    // Everything DNS capture on, the core's lookup of e.g. a
+    // VMess server hostname was itself captured into dns-out,
+    // which dials through that same VMess outbound: lookup
+    // fails forever, nothing routes (unchecking UDP "fixed"
+    // it by disabling DNS capture). Fix: pre-resolve server
+    // hostname(s) via system/adapter DNS before capture
+    // starts (ui/app_mode.cpp, refreshed on every start /
+    // live apply / new generation) and pin the IP in the
+    // private core outbound + mapping inbounds, keeping
+    // SNI/Host/authority names exactly as configured. Only
+    // the server hostname itself is looked up on adapter DNS
+    // (same as the main config's domainListDNSDirect);
+    // routed user traffic still re-resolves through the
+    // tunnel and never touches adapter DNS.
+    inline bool SplitIsIpLiteral(const QString &host) {
+        auto h = host.trimmed();
+        if (h.startsWith('[') && h.endsWith(']')) h = h.mid(1, h.length() - 2);
+        return !QHostAddress(h).isNull();
+    }
+    // A dial-address value worth pre-resolving: a hostname,
+    // not an IP, localhost, URL, wildcard or geo rule.
+    inline bool SplitIsBootstrapHostname(const QString &value) {
+        const auto h = value.trimmed();
+        if (h.isEmpty() || h.length() > 253) return false;
+        if (h.compare(QStringLiteral("localhost"), Qt::CaseInsensitive) == 0)
+            return false;
+        if (SplitIsIpLiteral(h)) return false;
+        for (const QChar c : h) {
+            if (!(c.isLetterOrNumber() || c == '.' || c == '-' || c == '_'))
+                return false;
+        }
+        return h.front().isLetterOrNumber();
+    }
+    // Host part of an endpoint value "host:port" /
+    // "[v6]:port" / bare host; "" when not endpoint-shaped.
+    inline QString SplitEndpointHost(const QString &value, QString *portOut = nullptr) {
+        const auto v = value.trimmed();
+        if (v.startsWith('[')) {
+            const int close = v.indexOf(']');
+            if (close < 0) return QString();
+            if (portOut != nullptr)
+                *portOut = v.mid(close + 1).startsWith(':') ? v.mid(close + 2) : QString();
+            return v.mid(1, close - 1);
+        }
+        const int colon = v.lastIndexOf(':');
+        if (colon > 0) {
+            bool ok = false;
+            v.mid(colon + 1).toInt(&ok);
+            if (ok) {
+                if (portOut != nullptr) *portOut = v.mid(colon + 1);
+                return v.left(colon);
+            }
+        }
+        if (portOut != nullptr) *portOut = QString();
+        return v;
+    }
+    // Collect server hostnames from a generated core config
+    // (outbound server/address, mapping inbound override)
+    // or an external core's JSON config (server/endpoint).
+    // SNI/Host keys are deliberately NOT collected: they are
+    // names to keep, not addresses to dial.
+    inline void SplitCollectBootstrapHosts(const QJsonValue &v, QStringList &out) {
+        if (v.isObject()) {
+            const auto obj = v.toObject();
+            for (auto it = obj.begin(); it != obj.end(); ++it) {
+                const QString key = it.key();
+                if ((key == QStringLiteral("server") ||
+                     key == QStringLiteral("address") ||
+                     key == QStringLiteral("override_address") ||
+                     key == QStringLiteral("endpoint")) &&
+                    it.value().isString()) {
+                    const QString host = SplitEndpointHost(it.value().toString());
+                    if (SplitIsBootstrapHostname(host) &&
+                        !out.contains(host, Qt::CaseInsensitive))
+                        out << host;
+                }
+                SplitCollectBootstrapHosts(it.value(), out);
+            }
+        } else if (v.isArray()) {
+            for (const auto &e : v.toArray()) SplitCollectBootstrapHosts(e, out);
+        }
+    }
+    inline QStringList SplitBootstrapHostsIn(const QJsonObject &cfg) {
+        QStringList out;
+        SplitCollectBootstrapHosts(cfg, out);
+        return out;
+    }
+    // Pin one dial-address value; returns changed.
+    inline bool SplitPinAddressValue(QString &value,
+                                     const QMap<QString, QString> &pins) {
+        QString port;
+        const QString host = SplitEndpointHost(value, &port);
+        QString ip;
+        for (auto it = pins.begin(); it != pins.end(); ++it)
+            if (it.key().compare(host, Qt::CaseInsensitive) == 0) ip = it.value();
+        if (ip.isEmpty()) return false;
+        const QString ipHost = ip.contains(':') ? QStringLiteral("[%1]").arg(ip) : ip;
+        value = port.isEmpty() ? ip : ipHost + QStringLiteral(":") + port;
+        return true;
+    }
+    inline int SplitPinBootstrapWalk(QJsonValue &v,
+                                     const QMap<QString, QString> &pins) {
+        int changed = 0;
+        if (v.isObject()) {
+            auto obj = v.toObject();
+            for (auto it = obj.begin(); it != obj.end(); ++it) {
+                const QString key = it.key();
+                QJsonValue child = it.value();
+                if ((key == QStringLiteral("server") ||
+                     key == QStringLiteral("address") ||
+                     key == QStringLiteral("override_address") ||
+                     key == QStringLiteral("endpoint")) &&
+                    child.isString()) {
+                    QString value = child.toString();
+                    if (SplitPinAddressValue(value, pins)) {
+                        child = value;
+                        changed++;
+                    }
+                } else {
+                    changed += SplitPinBootstrapWalk(child, pins);
+                }
+                obj[key] = child;
+            }
+            v = obj;
+        } else if (v.isArray()) {
+            auto arr = v.toArray();
+            for (int i = 0; i < arr.size(); i++) {
+                QJsonValue child = arr[i];
+                changed += SplitPinBootstrapWalk(child, pins);
+                arr[i] = child;
+            }
+            v = arr;
+        }
+        return changed;
+    }
+    // Server hostname an outbound dials (before pinning), or
+    // "" for IP/loopback/external-SOCKS outbounds.
+    inline QString SplitOutboundServerHost(const QJsonObject &outbound, bool isSingBox) {
+        QString value;
+        if (isSingBox) {
+            value = outbound.value(QStringLiteral("server")).toString();
+        } else {
+            const auto settings = outbound.value(QStringLiteral("settings")).toObject();
+            value = settings.value(QStringLiteral("address")).toString();
+            if (value.isEmpty())
+                for (const auto &k : {QStringLiteral("servers"), QStringLiteral("vnext")}) {
+                    const auto arr = settings.value(k).toArray();
+                    if (!arr.isEmpty())
+                        value = arr.first().toObject().value(QStringLiteral("address")).toString();
+                    if (!value.isEmpty()) break;
+                }
+        }
+        const QString host = SplitEndpointHost(value);
+        return SplitIsBootstrapHostname(host) ? host : QString();
+    }
+    // Pin every bootstrap hostname in a private core config
+    // (proxy + split-entry copies + chain hops + mapping
+    // inbounds). SNI/Host/authority that were implicit in
+    // the server hostname are made explicit first, so TLS
+    // and CDN routing keep the real name while the dial
+    // goes to the pinned IP. Returns pin count.
+    inline int PinSplitBootstrap(QJsonObject &cfg, bool isSingBox,
+                                 const QMap<QString, QString> &pins) {
+        if (pins.isEmpty()) return 0;
+        auto outbounds = cfg.value(QStringLiteral("outbounds")).toArray();
+        for (int i = 0; i < outbounds.size(); i++) {
+            auto ob = outbounds[i].toObject();
+            const QString host = SplitOutboundServerHost(ob, isSingBox);
+            if (host.isEmpty()) continue;
+            bool pinned = false;
+            for (auto it = pins.begin(); it != pins.end(); ++it)
+                if (it.key().compare(host, Qt::CaseInsensitive) == 0) pinned = true;
+            if (!pinned) continue;
+            if (isSingBox) {
+                auto tls = ob.value(QStringLiteral("tls")).toObject();
+                if (!tls.isEmpty() &&
+                    tls.value(QStringLiteral("server_name")).toString().trimmed().isEmpty()) {
+                    tls[QStringLiteral("server_name")] = host;
+                    ob[QStringLiteral("tls")] = tls;
+                }
+                auto transport = ob.value(QStringLiteral("transport")).toObject();
+                const QString type = transport.value(QStringLiteral("type")).toString();
+                if (type == QStringLiteral("ws")) {
+                    auto headers = transport.value(QStringLiteral("headers")).toObject();
+                    if (headers.value(QStringLiteral("Host")).toString().isEmpty()) {
+                        headers[QStringLiteral("Host")] = host;
+                        transport[QStringLiteral("headers")] = headers;
+                        ob[QStringLiteral("transport")] = transport;
+                    }
+                } else if (type == QStringLiteral("http") &&
+                           transport.value(QStringLiteral("host")).toArray().isEmpty()) {
+                    transport[QStringLiteral("host")] = QJsonArray{host};
+                    ob[QStringLiteral("transport")] = transport;
+                }
+            } else {
+                auto stream = ob.value(QStringLiteral("streamSettings")).toObject();
+                if (!stream.isEmpty()) {
+                    for (const auto &k : {QStringLiteral("tlsSettings"),
+                                          QStringLiteral("realitySettings")}) {
+                        auto sec = stream.value(k).toObject();
+                        if (stream.contains(k) &&
+                            sec.value(QStringLiteral("serverName")).toString().trimmed().isEmpty()) {
+                            sec[QStringLiteral("serverName")] = host;
+                            stream[k] = sec;
+                        }
+                    }
+                    auto utls = stream.value(QStringLiteral("utlsSettings")).toObject();
+                    if (!utls.isEmpty()) {
+                        auto tls = utls.value(QStringLiteral("tlsConfig")).toObject();
+                        if (tls.value(QStringLiteral("serverName")).toString().trimmed().isEmpty()) {
+                            tls[QStringLiteral("serverName")] = host;
+                            utls[QStringLiteral("tlsConfig")] = tls;
+                            stream[QStringLiteral("utlsSettings")] = utls;
+                        }
+                    }
+                    auto ws = stream.value(QStringLiteral("wsSettings")).toObject();
+                    if (!ws.isEmpty()) {
+                        auto headers = ws.value(QStringLiteral("headers")).toObject();
+                        if (headers.value(QStringLiteral("Host")).toString().isEmpty()) {
+                            headers[QStringLiteral("Host")] = host;
+                            ws[QStringLiteral("headers")] = headers;
+                            stream[QStringLiteral("wsSettings")] = ws;
+                        }
+                    }
+                    auto http = stream.value(QStringLiteral("httpSettings")).toObject();
+                    if (!http.isEmpty() &&
+                        http.value(QStringLiteral("host")).toArray().isEmpty()) {
+                        http[QStringLiteral("host")] = QJsonArray{host};
+                        stream[QStringLiteral("httpSettings")] = http;
+                    }
+                    for (const auto &k : {QStringLiteral("grpcSettings"),
+                                          QStringLiteral("xhttpSettings"),
+                                          QStringLiteral("httpupgradeSettings")}) {
+                        auto sec = stream.value(k).toObject();
+                        const QString nameKey = k == QStringLiteral("grpcSettings")
+                                                    ? QStringLiteral("authority")
+                                                    : QStringLiteral("host");
+                        if (!sec.isEmpty() && sec.value(nameKey).toString().isEmpty()) {
+                            sec[nameKey] = host;
+                            stream[k] = sec;
+                        }
+                    }
+                    ob[QStringLiteral("streamSettings")] = stream;
+                }
+            }
+            outbounds[i] = ob;
+        }
+        cfg[QStringLiteral("outbounds")] = outbounds;
+        QJsonValue root = cfg;
+        const int changed = SplitPinBootstrapWalk(root, pins);
+        cfg = root.toObject();
+        return changed;
+    }
+    // Pin an external core's JSON config text (direct
+    // Hysteria/Hysteria2/SSH/WG/OpenVPN/Xray shapes):
+    // server/endpoint/address dial values only, SNI keys
+    // (sni/server_name/host) untouched. Returns the pinned
+    // text, or "" when not JSON / nothing changed.
+    inline QString PinSplitBootstrapExternalJson(const QString &text,
+                                                 const QMap<QString, QString> &pins) {
+        if (pins.isEmpty()) return QString();
+        QJsonParseError err;
+        const auto doc = QJsonDocument::fromJson(text.toUtf8(), &err);
+        if (err.error != QJsonParseError::NoError || !doc.isObject()) return QString();
+        QJsonValue root = doc.object();
+        if (SplitPinBootstrapWalk(root, pins) == 0) return QString();
+        return QString::fromUtf8(
+            QJsonDocument(root.toObject()).toJson(QJsonDocument::Compact));
+    }
     // isSingBox: coreConfig was generated by BuildConfigSingBox.
     // apps = the Split entry snapshot for this session, in slot
     // order (mod45: list position = slot; pass a padded
@@ -128,6 +422,13 @@ namespace NekoRay::appmode {
         // enforce the Everything mode (chain/stale-capture
         // traffic); Everything OFF -> apps unchanged (mod50).
         const QList<AppRoutingEntry> apps = SplitCoreEffectiveApps(appsIn);
+        // mod53: pin pre-resolved server IP(s) before entry
+        // duplication, so proxy + every split-entry copy +
+        // chain hop + mapping inbound dial the IP and never
+        // resolve the server hostname through dns-out/the
+        // tunnel (bootstrap loop). SNI/Host kept (see
+        // PinSplitBootstrap).
+        PinSplitBootstrap(cfg, isSingBox, options.bootstrapPins);
         // Duplicate before rewriting rules; if there is no proxy
         // outbound to duplicate, entry rules must not be emitted
         // (they would reference missing outbounds).
@@ -343,16 +644,36 @@ namespace NekoRay::appmode {
             if (hasProxy) remote[QStringLiteral("detour")] = QStringLiteral("proxy");
             QJsonArray dnsServers{remote};
             QJsonArray dnsRules;
-            if (HasEnabledSplitDomainRules(options.domainRules)) {
-                // mod43: direct domains resolve via underlying
-                // (system/adapter) DNS, routed via dns-remote.
-                // Routed patterns first so a domain routed in
-                // one scope is never resolved direct.
+            // mod53 bootstrap fallback: the Split server
+            // hostname itself (only that name) resolves via
+            // underlying/adapter DNS, never through the
+            // profile it bootstraps. Normally unused: the
+            // outbound is pinned to a pre-resolved IP. This
+            // covers a failed pre-resolution (routed-apps
+            // mode still works; Everything DNS tunnel is
+            // disabled then, see dnsTunnelBootstrapOk).
+            if (!options.bootstrapHosts.isEmpty()) {
                 dnsServers += QJsonObject{
                     {QStringLiteral("tag"), QStringLiteral("dns-direct")},
                     {QStringLiteral("address"), QStringLiteral("underlying://0.0.0.0")},
                     {QStringLiteral("detour"), QStringLiteral("bypass")},
                 };
+                dnsRules += QJsonObject{
+                    {QStringLiteral("domain"),
+                     QJsonArray::fromStringList(options.bootstrapHosts)},
+                    {QStringLiteral("server"), QStringLiteral("dns-direct")}};
+            }
+            if (HasEnabledSplitDomainRules(options.domainRules)) {
+                // mod43: direct domains resolve via underlying
+                // (system/adapter) DNS, routed via dns-remote.
+                // Routed patterns first so a domain routed in
+                // one scope is never resolved direct.
+                if (options.bootstrapHosts.isEmpty())
+                    dnsServers += QJsonObject{
+                        {QStringLiteral("tag"), QStringLiteral("dns-direct")},
+                        {QStringLiteral("address"), QStringLiteral("underlying://0.0.0.0")},
+                        {QStringLiteral("detour"), QStringLiteral("bypass")},
+                    };
                 QStringList routedSuffixes, directSuffixes;
                 SplitDnsSuffixes(options.domainRules, routedSuffixes, directSuffixes);
                 if (!routedSuffixes.isEmpty())
@@ -453,11 +774,15 @@ namespace NekoRay::appmode {
             cfg[QStringLiteral("routing")] = routing;
             // Remote-only resolver: one DoH server, IPv4 only,
             // fallback disabled, no localhost/fakedns server and
-            // no per-domain server lists from the main config.
-            // Dialed through the profile via the inboundTag
-            // "dns" rule above.
+            // no per-domain server lists from the main config
+            // (except the mod53 server-hostname bootstrap
+            // fallback below). Dialed through the profile via
+            // the inboundTag "dns" rule above. IP-literal DoH
+            // (8.8.8.8, certificate covers the IP, mod53): a
+            // dns.google hostname would itself need resolving
+            // before the tunnel exists.
             QJsonArray dnsServers{QJsonObject{
-                {QStringLiteral("address"), QStringLiteral("https://dns.google/dns-query")},
+                {QStringLiteral("address"), QStringLiteral("https://8.8.8.8/dns-query")},
                 {QStringLiteral("queryStrategy"), QStringLiteral("UseIPv4")},
                 {QStringLiteral("fallbackStrategy"), QStringLiteral("disabled")},
             }};
@@ -482,11 +807,26 @@ namespace NekoRay::appmode {
                     });
                 if (!routedDomains.isEmpty())
                     dnsServers.prepend(QJsonObject{
-                        {QStringLiteral("address"), QStringLiteral("https://dns.google/dns-query")},
+                        {QStringLiteral("address"), QStringLiteral("https://8.8.8.8/dns-query")},
                         {QStringLiteral("domains"), QJsonArray::fromStringList(routedDomains)},
                         {QStringLiteral("queryStrategy"), QStringLiteral("UseIPv4")},
                         {QStringLiteral("fallbackStrategy"), QStringLiteral("disabled")},
                     });
+            }
+            if (!options.bootstrapHosts.isEmpty()) {
+                // mod53 bootstrap fallback, FIRST server: only
+                // the Split server hostname(s) resolve via
+                // localhost/system DNS; every routed name
+                // still goes to the remote DoH through the
+                // profile. Normally unused (pinned IP).
+                QStringList fullHosts;
+                for (const auto &h : options.bootstrapHosts)
+                    fullHosts << QStringLiteral("full:") + h;
+                dnsServers.prepend(QJsonObject{
+                    {QStringLiteral("address"), QStringLiteral("localhost")},
+                    {QStringLiteral("domains"), QJsonArray::fromStringList(fullHosts)},
+                    {QStringLiteral("fallbackStrategy"), QStringLiteral("disabled")},
+                });
             }
             cfg[QStringLiteral("dns")] = QJsonObject{
                 {QStringLiteral("tag"), QStringLiteral("dns")},
@@ -1005,25 +1345,35 @@ namespace NekoRay::appmode {
         // entry excludes anymore (mod45 superset).
         QJsonArray excludes;
         for (const auto &name: ProxiFyreExcludes(appDir)) excludes += name;
-        // mod52 DNS: Everything ON + Full (TCP+UDP) tunnels
-        // conventional DNS too -- engine DNS Proxy mode via
-        // the Everything rule, resolver override 1.1.1.1, so
-        // no query reaches the adapter resolver/AdGuard with
-        // the real IP (incl. Windows DNS Client queries,
-        // which no per-app rule can attribute). Scope note:
-        // engine DNS policy is global; with Everything Full
-        // every unlisted program is routed anyway, and only
-        // enabled Direct/partial listed apps' DNS is also
-        // tunneled (their traffic stays direct; Dnscache
-        // queries cannot be attributed per app). Everything
-        // OFF or not Full: NO dns section, exactly mod50 --
-        // unselected/Direct DNS untouched, routed apps are
-        // re-resolved by sniffed hostname through the Split
-        // config and their own captured port-53/DoH traffic
-        // goes through the tunnel (private-core dns-out).
-        const auto *catchAll = SplitCatchAllEntry(apps);
-        const bool dnsTunnel = catchAll != nullptr && catchAll->enabled &&
-                               catchAll->mode == SplitAppMode::Full;
+        // mod52/53 DNS: Everything ON + Full or TCP-only
+        // tunnels conventional DNS too -- engine DNS Proxy
+        // mode via the Everything rule, resolver override
+        // 1.1.1.1, so no query reaches the adapter
+        // resolver/AdGuard with the real IP (incl. Windows
+        // DNS Client queries, which no per-app rule can
+        // attribute) and a poisoned adapter answer
+        // (127.0.0.1/private, Twitch avatar CDN etc.) never
+        // reaches a routed app -- TCP-only included: only
+        // DNS is tunneled there, other UDP stays direct.
+        // Bootstrap safety (mod53): the Split server
+        // hostname is pre-resolved + pinned before capture
+        // starts, so dns-out never needs the tunnel to
+        // resolve its own server; if pre-resolution failed
+        // (dnsTunnelBootstrapOk=false) this section is
+        // omitted for the session instead of looping.
+        // Scope note: engine DNS policy is global; with
+        // Everything on every unlisted program is routed
+        // anyway, and only enabled Direct/partial listed
+        // apps' DNS is also tunneled (their traffic stays
+        // direct; Dnscache queries cannot be attributed per
+        // app). Everything OFF / UDP-only / Direct: NO dns
+        // section, exactly mod50 -- unselected/Direct DNS
+        // untouched, routed apps are re-resolved by sniffed
+        // hostname through the Split config and their own
+        // captured port-53/DoH traffic goes through the
+        // tunnel (private-core dns-out).
+        const bool dnsTunnel = SplitEverythingDnsTunnel(apps) &&
+                               options.dnsTunnelBootstrapOk;
         // mod31 invariants: bypassLan always
         // false (LAN-direct lives in the private core; the
         // checkbox value in options.bypassLan must NOT reach

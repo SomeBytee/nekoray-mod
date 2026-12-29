@@ -108,8 +108,9 @@ void ShowSplitConnectionHelp(QWidget *parent) {
             "(TLS SNI / HTTP Host / QUIC) and re-resolved "
             "through the Split config, their own captured "
             "port-53/DoH traffic goes through the tunnel, and "
-            "🌍 Everything else ON + TCP+UDP also tunnels "
-            "conventional DNS itself (incl. Windows DNS "
+            "🌍 Everything else ON with TCP ticked (TCP+UDP "
+            "or TCP-only) also tunnels conventional DNS "
+            "itself (incl. Windows DNS "
             "Client), so nothing reaches your adapter "
             "resolver/AdGuard with your real IP. Only Direct "
             "decisions use adapter DNS. With Everything off, "
@@ -130,13 +131,17 @@ void ShowSplitConnectionHelp(QWidget *parent) {
             "(127.0.0.1, private, CDN/avatar domains included). "
             "Captured port-53 and DoH traffic of routed apps "
             "goes through the tunnel too. 🌍 Everything else "
-            "ON + TCP+UDP additionally tunnels conventional "
-            "DNS itself via the engine (Windows DNS Client "
+            "ON with TCP ticked (TCP+UDP or TCP-only) "
+            "additionally tunnels conventional DNS itself "
+            "via the engine (Windows DNS Client "
             "included), so AdGuard/adapter sees no query and "
             "no real IP; in that mode Direct listed apps' DNS "
             "is tunneled too (Windows cannot attribute DNS "
             "Client queries per app), while their traffic "
-            "stays direct. Everything off: unselected and "
+            "stays direct. TCP-only: only DNS is tunneled, "
+            "other UDP stays direct, so a poisoned adapter "
+            "answer for a CDN/avatar domain never reaches "
+            "the app. Everything off: unselected and "
             "Direct DNS stays on your adapter exactly as "
             "before, and a routed app that resolves only via "
             "the Windows DNS Client can still show that query "
@@ -419,9 +424,10 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
     // old settings files load unchanged. Honest note instead:
     auto *dnsNote = new QLabel(
         tr("DNS: routed apps are re-resolved by hostname through the "
-           "tunnel (never adapter DNS); 🌍 Everything ON + TCP+UDP also "
-           "tunnels conventional DNS itself, so AdGuard sees no query. "
-           "Everything off: unselected/Direct DNS untouched."),
+           "tunnel (never adapter DNS); 🌍 Everything ON with TCP ticked "
+           "(TCP+UDP or TCP-only) also tunnels conventional DNS itself, "
+           "so AdGuard sees no query. Everything off: unselected/Direct "
+           "DNS untouched."),
         this);
     dnsNote->setWordWrap(true);
     dnsNote->setToolTip(

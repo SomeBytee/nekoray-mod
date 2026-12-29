@@ -1,5 +1,37 @@
-# Nekoray 2.28-mod52 — Windows x64 (portable) PRE-RELEASE
+# Nekoray 2.28-mod53 — Windows x64 (portable) PRE-RELEASE
 
+> **mod53 PRE-RELEASE:** Split bootstrap loop fixed —
+> Everything TCP+UDP (and TCP-only) works with UDP on.
+> The Split config's server hostname (e.g. a VMess
+> server) is now **pre-resolved via system/adapter DNS
+> before capture starts and pinned to that IP** in the
+> private Split core (proxy + per-entry copies + chain
+> hops + mapping inbounds; direct external-core
+> endpoints too), keeping SNI/Host names exactly as
+> configured, refreshed on every Start / live Apply.
+> Before, captured DNS went dns-out → proxy outbound →
+> lookup of that same server hostname → captured again:
+> "no such host" forever, nothing routed until UDP was
+> unticked. Only the server hostname itself uses
+> adapter DNS for bootstrap; routed traffic still
+> re-resolves through the tunnel. If the server
+> hostname cannot be pre-resolved, the log says so
+> clearly and the Everything DNS tunnel stays off for
+> that session (no loop; TCP routing + hostname rescue
+> still work). **Everything TCP-only now also tunnels
+> conventional DNS itself** (only DNS — other UDP stays
+> direct), so a poisoned adapter answer (127.0.0.1/
+> private) for a routed CDN/avatar domain (Twitch
+> icons) never reaches the app; routed apps with
+> Everything off keep the sniffed-hostname/SNI
+> re-resolve rescue (TCP included, before any
+> loopback/LAN direct rule), and external Xray cores
+> re-resolve destination hostnames via IP-literal DoH
+> through the tunnel instead of adapter DNS.
+> **mod50 is the stable ground + ⭐ PERFECT BUILD, Latest
+> mod50** (superseding mod44 Latest / mod42 perfect);
+> mod53 is a pre-release on top of mod52 until tested.
+>
 > **mod52 PRE-RELEASE:** Split priority simplified (mod51's
 > global group never took effect wherever placed). Simply:
 > a global domain group **below** an app/folder row can

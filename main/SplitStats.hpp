@@ -800,7 +800,14 @@ namespace NekoRay::splitstats {
         const int slotCount = qMin(int(apps.size()), span - 1);
         for (int i = 0; i < slotCount; i++) {
             const auto networks = SplitEntryRoutedNetworks(apps[i]);
-            if (networks.size() == 2) {
+            // mod53: Everything TCP-only tunnels conventional
+            // DNS via the catch-all slot (engine DNS Proxy);
+            // its port-53 must reach dns-out on BOTH
+            // protocols even though other UDP stays direct.
+            const bool dnsTunnelSlot =
+                IsSplitCatchAllScope(apps[i].text) &&
+                SplitEverythingDnsTunnel(apps);
+            if (networks.size() == 2 || dnsTunnelSlot) {
                 full += SplitEntryInboundTag(i);
             } else if (networks.size() == 1) {
                 rules += QJsonObject{
@@ -828,7 +835,14 @@ namespace NekoRay::splitstats {
         const int slotCount = qMin(int(apps.size()), span - 1);
         for (int i = 0; i < slotCount; i++) {
             const auto networks = SplitEntryRoutedNetworks(apps[i]);
-            if (networks.size() == 2) {
+            // mod53: Everything TCP-only tunnels conventional
+            // DNS via the catch-all slot (engine DNS Proxy);
+            // its port-53 must reach dns-out on BOTH
+            // protocols even though other UDP stays direct.
+            const bool dnsTunnelSlot =
+                IsSplitCatchAllScope(apps[i].text) &&
+                SplitEverythingDnsTunnel(apps);
+            if (networks.size() == 2 || dnsTunnelSlot) {
                 full += SplitEntryInboundTag(i);
             } else if (networks.size() == 1) {
                 rules += QJsonObject{

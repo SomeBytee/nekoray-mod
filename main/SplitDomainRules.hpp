@@ -116,6 +116,18 @@ inline bool SplitCatchAllEnabled(const QList<AppRoutingEntry> &apps) {
     const auto *c = SplitCatchAllEntry(apps);
     return c != nullptr && c->enabled;
 }
+// Everything DNS tunnel (engine DNS Proxy): Full and
+// TCP-only. TCP-only still tunnels ONLY conventional
+// DNS (other UDP stays direct), so a poisoned adapter
+// answer (127.0.0.1/private) for a routed CDN/avatar
+// domain never reaches the app in the first place;
+// hostname/SNI re-resolve in the private core remains
+// the rescue for routed apps with Everything off.
+inline bool SplitEverythingDnsTunnel(const QList<AppRoutingEntry> &apps) {
+    const auto *c = SplitCatchAllEntry(apps);
+    return c != nullptr && c->enabled &&
+           (c->mode == SplitAppMode::Full || c->mode == SplitAppMode::TcpOnly);
+}
 // Private-core view of the entries: with Everything ON, a
 // disabled listed entry's slot enforces the Everything
 // mode (its traffic arrives there via the main-core chain
