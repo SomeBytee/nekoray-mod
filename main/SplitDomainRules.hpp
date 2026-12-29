@@ -128,6 +128,44 @@ inline bool SplitEverythingDnsTunnel(const QList<AppRoutingEntry> &apps) {
     return c != nullptr && c->enabled &&
            (c->mode == SplitAppMode::Full || c->mode == SplitAppMode::TcpOnly);
 }
+// mod54: a routed entry is any ENABLED entry (app/folder or
+// Everything) whose mode routes at least one protocol.
+// Conventional DNS on Windows is owned by the Dnscache
+// service (svchost.exe), not by the routed app (Chrome), so
+// per-app capture alone can never see it: with Everything
+// off it escaped to the adapter resolver (AdGuard
+// 185.154.155.160) and a poisoned/filtered answer broke
+// routed sites (Twitch icons) before any connection existed
+// to rescue. The engine DNS Proxy is therefore needed
+// whenever ANY routed entry exists, not only Everything.
+// A Direct entry with an enabled routed domain/IP rule also
+// counts (only those domains route, but their DNS must not
+// come from the adapter either). All-Direct/disabled/empty
+// = no DNS proxy, exactly mod50. Scope note: engine DNS
+// policy is global (Dnscache queries cannot be attributed
+// per app), so while it is on, Direct/unlisted programs'
+// conventional DNS queries may also be tunneled; their
+// traffic itself stays direct/untouched.
+inline bool SplitEntryRouted(const AppRoutingEntry &e) {
+    return e.enabled && !e.text.trimmed().isEmpty() &&
+           e.mode != SplitAppMode::Direct;
+}
+inline bool SplitDnsProxyNeeded(
+        const QList<AppRoutingEntry> &apps,
+        const QList<SplitDomainRule> &domainRules = {}) {
+    for (const auto &e : apps)
+        if (SplitEntryRouted(e)) return true;
+    for (const auto &r : domainRules) {
+        if (!r.enabled || r.mode == SplitAppMode::Direct) continue;
+        for (const auto &e : apps) {
+            if (!e.enabled || e.text.trimmed().isEmpty()) continue;
+            if (r.scope.isEmpty() ||
+                AppRoutingEntryKey(r.scope) == AppRoutingEntryKey(e.text))
+                return true;
+        }
+    }
+    return false;
+}
 // Private-core view of the entries: with Everything ON, a
 // disabled listed entry's slot enforces the Everything
 // mode (its traffic arrives there via the main-core chain

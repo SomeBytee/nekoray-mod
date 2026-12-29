@@ -1,4 +1,41 @@
-# Nekoray 2.28-mod53 — Windows x64 (portable) PRE-RELEASE
+# Nekoray 2.28-mod54 — Windows x64 (portable) PRE-RELEASE
+
+> **mod54 PRE-RELEASE:** Split DNS finally reaches the
+> tunnel with Everything off. Diagnosis: the engine `dns`
+> section was only emitted for 🌍 Everything, but Windows
+> conventional DNS is sent by **Dnscache (svchost.exe)**,
+> not by Chrome — so a routed Chrome's queries escaped
+> per-app capture to the adapter resolver (AdGuard
+> 185.154.155.160), whose poisoned/filtered answer broke
+> Twitch icons before any connection existed for SNI
+> rescue. Fix: **ProxiFyre DNS Proxy whenever any routed
+> entry exists** (enabled Full/TCP-only/UDP-only app/folder,
+> Everything in a routed mode, or a Direct entry with a
+> routed domain rule), through a **dedicated DNS-only rule**
+> (`nekoray-split-dns`, matches no real program, captures
+> no traffic — not a catch-all, not svchost) to the private
+> core's base inbound → **dns-out through the pinned Split
+> config** (resolver 1.1.1.1). Server-hostname pinning is
+> hardened: system-DNS failure or a poisoned-looking
+> (loopback/private) answer falls back to **IP-literal DoH**
+> (8.8.8.8/1.1.1.1/8.8.4.4) before giving up, so custom
+> adapter DNS cannot silently disable the DNS Proxy; only
+> if both fail does it stay off for the session (no
+> bootstrap loop, clear log). The **Windows DNS cache is
+> flushed on Start** (`ipconfig /flushdns`, after the
+> engine is live) so stale poisoned answers are dropped —
+> restart the browser too if its own cache keeps stale
+> icons. **Honest scope:** engine DNS policy is global and
+> Dnscache queries cannot be attributed per app, so while
+> any routed entry exists, Direct/unlisted programs'
+> conventional DNS queries may also be tunneled; their
+> traffic itself stays direct/untouched, and Everything
+> OFF still captures no unlisted traffic (mod50 traffic
+> behavior). No routed entry (all Direct/disabled) = no
+> DNS Proxy, exactly mod50. **mod50 is the stable ground +
+> ⭐ PERFECT BUILD, Latest mod50**; mod54 is a pre-release
+> on top of mod53 until tested.
+>
 
 > **mod53 PRE-RELEASE:** Split bootstrap loop fixed —
 > Everything TCP+UDP (and TCP-only) works with UDP on.

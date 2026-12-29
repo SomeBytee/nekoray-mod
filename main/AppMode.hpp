@@ -19,16 +19,28 @@
 //    private/LAN without a sniffed domain while the LAN checkbox
 //    is on).
 //  - BuildProxiFyreConfigJson: app-config.json for the engine.
-//    mod31: NEVER a dns section (ProxiFyre DNS Proxy mode is
-//    global -- mod25 captured every app's DNS; no dns section
-//    means port 53 bypasses per-app rules -- mod28 left selected
-//    apps with poisoned direct answers that bypassLan then never
-//    captured). Split captures no app's DNS; non-selected apps
-//    and the adapter resolver (AdGuard etc.) are untouched, and
-//    selected apps are rescued by hostname sniffing in the
-//    private core. Engine bypassLan is always false so selected
-//    apps' private destinations are captured; LAN-direct lives
-//    in the private core instead.
+//    mod54: a dns section (ProxiFyre DNS Proxy, global) is
+//    emitted whenever ANY routed entry exists -- not only
+//    Everything (mod52/53). Windows conventional DNS is
+//    owned by Dnscache (svchost.exe), not by Chrome, so with
+//    Everything off it escaped per-app capture to the
+//    adapter resolver (AdGuard 185.154.155.160) and poisoned
+//    answers broke routed sites (Twitch icons) before any
+//    connection could be rescued by sniffing. The DNS Proxy
+//    forwards through a dedicated DNS-only rule
+//    (nekoray-split-dns, appNames matches no real program,
+//    so it captures no traffic) to the private base inbound,
+//    whose port-53 rule sends queries to dns-out through
+//    the pinned Split config (resolver 1.1.1.1). Honest
+//    scope: engine DNS policy is global, so Direct/unlisted
+//    programs' conventional DNS queries may also be
+//    tunneled while Split runs; their traffic itself stays
+//    direct/untouched, and Everything off still captures no
+//    unlisted traffic (mod50 traffic behavior). No routed
+//    entry (all Direct/disabled) = no dns section, exactly
+//    mod50. Engine bypassLan is always false so selected
+//    apps' private destinations are captured; LAN-direct
+//    lives in the private core instead.
 //  - VerifyProxiFyreFiles: pinned-hash check of proxifyre/.
 
 #include <QCryptographicHash>
@@ -41,6 +53,7 @@
 #include <QMap>
 #include <QString>
 #include <QStringList>
+#include <QUrl>
 
 #include "main/AppRoutingEntries.hpp"
 #include "main/SplitStats.hpp"
@@ -54,9 +67,9 @@ namespace NekoRay::appmode {
         bool includeChildren = true; // route descendants of matched apps too
         // mod31: the old "Route DNS through tunnel" checkbox is
         // gone and this stored value is IGNORED (kept only so old
-        // settings/harnesses load unchanged): Split never
-        // captures DNS of any app, selected apps are re-resolved
-        // by hostname sniffing through the tunnel instead.
+        // settings/harnesses load unchanged). mod54: DNS Proxy
+        // is decided by SplitDnsProxyNeeded (any routed entry),
+        // never by this legacy stored value.
         bool dnsProxy = false;
         // "Keep LAN destinations direct" checkbox. mod31
         // semantics: implemented in the PRIVATE CORE (private/
@@ -87,9 +100,10 @@ namespace NekoRay::appmode {
         QStringList bootstrapHosts;
         QMap<QString, QString> bootstrapPins;
         // False when a server hostname could not be
-        // pre-resolved: engine DNS tunnel stays OFF this
-        // session (no bootstrap loop), TCP routing + SNI
-        // rescue still work, clear log tells the user.
+        // pre-resolved (system DNS and the mod54 DoH
+        // fallback both failed): engine DNS Proxy stays OFF
+        // this session (no bootstrap loop), TCP routing +
+        // SNI rescue still work, clear log tells the user.
         bool dnsTunnelBootstrapOk = true;
         QString dnsServerOverride;
         bool DnsPreserveDestination() const {
@@ -99,7 +113,7 @@ namespace NekoRay::appmode {
 
     // Legacy mod26-28 helper, kept for stored-settings/harness
     // compatibility; the result is never written to the engine
-    // config (no dns section, no serverOverride, mod31).
+    // config (mod54 serverOverride is always 1.1.1.1).
     inline QString ResolveDnsOverride(bool respectSystemDns,
                                       const QStringList &adapterDnsServers) {
         if (respectSystemDns && !adapterDnsServers.isEmpty())
@@ -107,14 +121,26 @@ namespace NekoRay::appmode {
         return QStringLiteral("1.1.1.1");
     }
 
-    // Resolver a selected app's own captured/chained port-53
-    // query is forwarded to, over TCP through the Split profile
-    // (dns-out outbound). Not a global DNS capture: only queries
-    // that already arrived on a Split inbound reach it.
+    // Resolver conventional DNS is forwarded to, over TCP
+    // through the Split profile (dns-out outbound), and the
+    // engine dns serverOverride (mod54: both, same address,
+    // so no query ever reaches the adapter resolver).
     inline QString SplitDnsOutAddress() { return QStringLiteral("1.1.1.1"); }
-    // Pre-mod31 name (engine dns serverOverride); same address,
-    // now only the private core's dns-out target.
     inline QString DnsProxyServerOverride() { return SplitDnsOutAddress(); }
+    // mod54 dedicated DNS-only engine rule: dns.proxyId points
+    // here, endpoint = private base inbound (port-53 ->
+    // dns-out). appNames deliberately matches no real
+    // program, so this rule captures no app traffic at all;
+    // only the engine's global DNS interception uses it.
+    // (Empty appNames would be a catch-all and tunnel every
+    // unlisted program -- never use it here. svchost.exe
+    // would capture every Windows service -- never either.)
+    inline QString SplitDnsRuleId() {
+        return QStringLiteral("nekoray-split-dns");
+    }
+    inline QString SplitDnsRuleAppName() {
+        return QStringLiteral("nekoray-split-dns-only.invalid.exe");
+    }
 
 
     // ---- mod53 Split bootstrap pinning ----
@@ -152,6 +178,74 @@ namespace NekoRay::appmode {
                 return false;
         }
         return h.front().isLetterOrNumber();
+    }
+    // mod54 pin hardening: a system-DNS answer that is
+    // loopback/private/link-local/CGNAT/multicast/unspecified
+    // for a public server hostname is exactly the poisoned/
+    // filtered shape (127.0.0.1, private) -- or a genuine LAN
+    // server. It is never trusted silently: ui/app_mode.cpp
+    // tries IP-literal DoH fallback first and only keeps
+    // such an answer when DoH also fails (LAN case), with a
+    // warning log. Public answers pin as before (mod53).
+    inline bool SplitPinIpLooksPoisoned(const QString &ip) {
+        QHostAddress addr(ip.trimmed());
+        if (addr.isNull()) return true;
+        if (addr.isLoopback() || addr.isMulticast() ||
+            addr.isBroadcast() || addr.isLinkLocal()) return true;
+        bool ok = false;
+        const quint32 v4 = addr.toIPv4Address(&ok);
+        if (ok) {
+            const quint32 a = (v4 >> 24) & 0xff, b = (v4 >> 16) & 0xff;
+            if (a == 0 || a == 10 || a == 127) return true;
+            if (a == 172 && b >= 16 && b <= 31) return true;
+            if (a == 192 && b == 168) return true;
+            if (a == 169 && b == 254) return true;
+            if (a == 100 && b >= 64 && b <= 127) return true; // CGNAT
+            if (a >= 224) return true;
+            return false;
+        }
+        const QString s = ip.trimmed().toLower();
+        return s == QStringLiteral("::") || s == QStringLiteral("::1") ||
+               s.startsWith(QStringLiteral("fe8")) ||
+               s.startsWith(QStringLiteral("fe9")) ||
+               s.startsWith(QStringLiteral("fea")) ||
+               s.startsWith(QStringLiteral("feb")) ||
+               s.startsWith(QStringLiteral("fc")) ||
+               s.startsWith(QStringLiteral("fd")) ||
+               s.startsWith(QStringLiteral("ff"));
+    }
+    // IP-literal DoH (dns-json) endpoints for the pin
+    // fallback: no hostname lookup needed to reach them, and
+    // they bypass the adapter resolver entirely. Only the
+    // Split server hostname is queried, only when system
+    // DNS failed or returned a poisoned-looking answer.
+    inline QStringList SplitBootstrapDohUrls(const QString &host) {
+        const QString name =
+            QString::fromUtf8(QUrl::toPercentEncoding(host.trimmed()));
+        QStringList urls;
+        for (const auto &base : {QStringLiteral("https://8.8.8.8/dns-query"),
+                                 QStringLiteral("https://1.1.1.1/dns-query"),
+                                 QStringLiteral("https://8.8.4.4/dns-query")})
+            urls << base + QStringLiteral("?name=") + name +
+                        QStringLiteral("&type=A");
+        return urls;
+    }
+    // First A (then AAAA) answer from a dns-json response, or
+    // "" when none/unparseable. CNAME answers are skipped:
+    // the resolver already followed them into A records.
+    inline QString SplitParseDohJson(const QByteArray &body) {
+        const auto doc = QJsonDocument::fromJson(body);
+        if (!doc.isObject()) return QString();
+        QString aaaa;
+        for (const auto &v : doc.object().value(QStringLiteral("Answer")).toArray()) {
+            const auto ans = v.toObject();
+            const int type = ans.value(QStringLiteral("type")).toInt();
+            const QString data = ans.value(QStringLiteral("data")).toString().trimmed();
+            if (data.isEmpty() || QHostAddress(data).isNull()) continue;
+            if (type == 1) return data;
+            if (type == 28 && aaaa.isEmpty()) aaaa = data;
+        }
+        return aaaa;
     }
     // Host part of an endpoint value "host:port" /
     // "[v6]:port" / bare host; "" when not endpoint-shaped.
@@ -398,10 +492,11 @@ namespace NekoRay::appmode {
     // mode enforcement (see main/SplitStats.hpp). Empty apps =
     // no duplicates, everything unattributed on "proxy".
     // mod31: options.bypassLan is the LAN checkbox, implemented
-    // here in the private core; options.dnsProxy and the legacy
-    // DNS fields are ignored (Split captures no DNS, ever).
+    // here in the private core; options.dnsProxy (legacy) is
+    // ignored -- mod54 DNS Proxy is SplitDnsProxyNeeded.
     // Rule order: chain-mapping, [V2Ray core-DNS dials], port 53
-    // -> dns-out (routed entries/protocols only, mod45),
+    // -> dns-out (base inbound = dedicated DNS rule, routed
+    // entries both protocols, mod54),
     // loopback/link-local -> bypass, domain/IP rules, sniffed
     // domain -> entry/bypass, private/LAN no-domain -> bypass
     // (LAN checkbox on), per-entry inbound enforcement,
@@ -568,11 +663,12 @@ namespace NekoRay::appmode {
                 }
                 if (mapping) rules += rule;
             }
-            // 3. Routed entries' own port-53 -> dns-out (mod45
-            // scoped; Direct/disabled/headroom DNS bypasses).
+            // 3. Port-53 -> dns-out (mod54: base inbound is
+            // the dedicated DNS Proxy rule; routed entries
+            // both protocols; Direct app-own DNS bypasses).
             if (hasDnsOut)
-                for (const auto &rule :
-                     splitstats::SplitDnsPortRulesSingBox(apps, span))
+                for (const auto &rule : splitstats::SplitDnsPortRulesSingBox(
+                         apps, span, options.domainRules))
                     rules += rule;
             // 4. mod52: localhost by NAME always direct, then
             // domain/IP rules and sniffed-domain rescue BEFORE
@@ -711,10 +807,10 @@ namespace NekoRay::appmode {
                     {QStringLiteral("outboundTag"), QStringLiteral("proxy")},
                 };
             }
-            // 3. Routed entries' own port-53 -> dns-out (mod45 scoped).
+            // 3. Port-53 -> dns-out (mod54, as sing-box above).
             if (hasDnsOut)
-                for (const auto &rule :
-                     splitstats::SplitDnsPortRulesV2Ray(apps, span))
+                for (const auto &rule : splitstats::SplitDnsPortRulesV2Ray(
+                         apps, span, options.domainRules))
                     rules += rule;
             // 4. mod52: localhost by NAME always direct, then
             // domain/IP + sniffed-domain rescue BEFORE CIDR
@@ -1244,20 +1340,20 @@ namespace NekoRay::appmode {
     // a Direct/disabled app's traffic now detours through the
     // engine + private core bypass instead of never being
     // captured (still direct egress, system DNS for its DNS).
-    // options.domainRules no longer affects capture at all.
-    // mod31: NEVER a dns section and never an empty-appNames
-    // rule, whatever legacy stored options say -- ProxiFyre DNS
-    // Proxy mode is global (every process, Dnscache included)
-    // and captured the whole PC's DNS in mod25; without it port
-    // 53 bypasses per-app rules, which is exactly what we want:
-    // Split captures no app's DNS, the adapter resolver is
-    // untouched for everyone, and selected apps are rescued by
-    // hostname sniffing in the private core. bypassLan is
-    // always false so selected apps' private destinations
-    // (incl. a poisoned private-range DNS answer) are captured;
-    // LAN-direct is reimplemented in the private core (see
-    // MakeAppModeCoreConfig). Non-selected apps match no rule
-    // and are never touched. Known limit: fragmented IPv6 UDP
+    // options.domainRules affects only the mod54 DNS decision
+    // (Direct entry + routed domain rule counts as routed).
+    // mod54: dns section whenever SplitDnsProxyNeeded (any
+    // routed entry), via the dedicated DNS-only rule below;
+    // no routed entry = no dns section, exactly mod50.
+    // Never an empty-appNames rule except Everything itself.
+    // bypassLan is always false so selected apps' private
+    // destinations (incl. a poisoned private-range DNS
+    // answer) are captured; LAN-direct is reimplemented in
+    // the private core (see MakeAppModeCoreConfig).
+    // Non-selected apps match no traffic rule and are never
+    // captured (their conventional DNS queries may still be
+    // tunneled by the global DNS Proxy -- honest scope, see
+    // SplitDnsProxyNeeded). Known limit: fragmented IPv6 UDP
     // is not redirected and passes direct.
     inline QJsonObject BuildProxiFyreConfigJson(int socksPort,
                                                 const QList<AppRoutingEntry> &apps,
@@ -1345,35 +1441,52 @@ namespace NekoRay::appmode {
         // entry excludes anymore (mod45 superset).
         QJsonArray excludes;
         for (const auto &name: ProxiFyreExcludes(appDir)) excludes += name;
-        // mod52/53 DNS: Everything ON + Full or TCP-only
-        // tunnels conventional DNS too -- engine DNS Proxy
-        // mode via the Everything rule, resolver override
-        // 1.1.1.1, so no query reaches the adapter
-        // resolver/AdGuard with the real IP (incl. Windows
-        // DNS Client queries, which no per-app rule can
-        // attribute) and a poisoned adapter answer
-        // (127.0.0.1/private, Twitch avatar CDN etc.) never
-        // reaches a routed app -- TCP-only included: only
-        // DNS is tunneled there, other UDP stays direct.
-        // Bootstrap safety (mod53): the Split server
-        // hostname is pre-resolved + pinned before capture
-        // starts, so dns-out never needs the tunnel to
-        // resolve its own server; if pre-resolution failed
-        // (dnsTunnelBootstrapOk=false) this section is
+        // mod54 DNS: engine DNS Proxy whenever ANY routed
+        // entry exists (SplitDnsProxyNeeded: enabled
+        // Full/TCP-only/UDP-only app/folder, Everything in a
+        // routed mode, or a Direct entry with a routed domain
+        // rule) -- not only Everything Full/TCP-only as in
+        // mod52/53. Diagnosis: Windows conventional DNS is
+        // sent by Dnscache (svchost.exe), not by the routed
+        // app, so per-app rules never saw it; with Everything
+        // off it went to the adapter resolver (AdGuard
+        // 185.154.155.160), whose poisoned/filtered answer
+        // broke Twitch icons before any connection existed
+        // for SNI rescue. The proxy forwards through a
+        // DEDICATED DNS-only rule appended last: appNames
+        // matches no real program (captures no traffic, not
+        // a catch-all, not svchost), endpoint is the private
+        // base inbound, whose port-53 rule sends queries to
+        // dns-out through the pinned Split config; resolver
+        // override 1.1.1.1, so no query reaches the adapter
+        // resolver/AdGuard with the real IP. TCP-only/
+        // UDP-only entries: only DNS is the exception, their
+        // other traffic keeps its mode. Bootstrap safety
+        // (mod53, hardened mod54): the Split server hostname
+        // is pre-resolved + pinned before capture (system
+        // DNS, then IP-literal DoH fallback); only if both
+        // fail (dnsTunnelBootstrapOk=false) is this section
         // omitted for the session instead of looping.
-        // Scope note: engine DNS policy is global; with
-        // Everything on every unlisted program is routed
-        // anyway, and only enabled Direct/partial listed
-        // apps' DNS is also tunneled (their traffic stays
-        // direct; Dnscache queries cannot be attributed per
-        // app). Everything OFF / UDP-only / Direct: NO dns
-        // section, exactly mod50 -- unselected/Direct DNS
-        // untouched, routed apps are re-resolved by sniffed
-        // hostname through the Split config and their own
-        // captured port-53/DoH traffic goes through the
-        // tunnel (private-core dns-out).
-        const bool dnsTunnel = SplitEverythingDnsTunnel(apps) &&
-                               options.dnsTunnelBootstrapOk;
+        // Honest scope: engine DNS policy is global and
+        // Dnscache queries cannot be attributed per app, so
+        // while any routed entry exists, Direct/unlisted
+        // programs' conventional DNS queries may also be
+        // tunneled; their traffic itself stays direct and
+        // Everything OFF still captures no unlisted traffic
+        // (mod50 traffic behavior). No routed entry at all
+        // (all Direct/disabled/empty): NO dns section and no
+        // dedicated rule, exactly mod50.
+        const bool dnsTunnel =
+            SplitDnsProxyNeeded(apps, options.domainRules) &&
+            options.dnsTunnelBootstrapOk;
+        if (dnsTunnel) {
+            auto dnsRule = makeRule(
+                SplitDnsRuleId(), QJsonArray{SplitDnsRuleAppName()},
+                QJsonArray{QStringLiteral("TCP"), QStringLiteral("UDP")},
+                socksPort);
+            dnsRule[QStringLiteral("includeChildren")] = false;
+            proxies += dnsRule;
+        }
         // mod31 invariants: bypassLan always
         // false (LAN-direct lives in the private core; the
         // checkbox value in options.bypassLan must NOT reach
@@ -1388,10 +1501,8 @@ namespace NekoRay::appmode {
         if (dnsTunnel) {
             cfg[QStringLiteral("dns")] = QJsonObject{
                 {QStringLiteral("mode"), QStringLiteral("Proxy")},
-                {QStringLiteral("proxyId"),
-                 QStringLiteral("nekoray-split-catchall")},
-                {QStringLiteral("serverOverride"),
-                 QStringLiteral("1.1.1.1")},
+                {QStringLiteral("proxyId"), SplitDnsRuleId()},
+                {QStringLiteral("serverOverride"), SplitDnsOutAddress()},
             };
         }
         return cfg;

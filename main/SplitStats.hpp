@@ -51,6 +51,19 @@
 // Unattributed is now just base-port traffic matching no entry
 // (HTTP ping, headroom ports, core DNS dials).
 //
+// mod54 correction to mod31 below: conventional DNS is
+// owned by Windows Dnscache (svchost), not the routed app,
+// so capture-then-sniff alone left it on the adapter
+// resolver (poisoned answers, Twitch icons) whenever
+// Everything was off. Engine DNS Proxy now runs whenever
+// any routed entry exists (SplitDnsProxyNeeded), via a
+// dedicated DNS-only rule to the private base inbound,
+// whose port-53 rule below sends it to dns-out through the
+// pinned Split config. Global scope is honest: Direct/
+// unlisted conventional DNS queries may be tunneled too,
+// their traffic stays direct. No routed entry = no DNS
+// proxy, exactly mod50.
+//
 // mod31 capture-then-sniff DNS fix: Split never captures DNS.
 // ProxiFyre's dns Proxy mode is global (every process incl.
 // Dnscache, mod25 BUG: non-selected apps' DNS went through the
@@ -732,12 +745,15 @@ namespace NekoRay::splitstats {
     //   1. chain-mapping rules (unchanged, highest precedence)
     //   2. V2Ray only: core-internal DNS dials (inboundTag
     //      "dns") -> proxy, so DoH never falls to a default
-    //   3. port 53 -> dns-out, scoped mod45 to the base inbound
-    //      plus each entry's ROUTED protocols only (Direct/
-    //      disabled/filler/headroom DNS and a partial entry's
-    //      direct-protocol DNS fall through to bypass, so they
-    //      reach the resolver they addressed, e.g. adapter/
-    //      AdGuard, never the Split profile)
+    //   3. port 53 -> dns-out: base inbound (mod54 dedicated
+    //      engine DNS Proxy rule lands here) plus every
+    //      routed entry on BOTH protocols (DNS is the
+    //      exception to TCP/UDP-only; other traffic keeps
+    //      its mode). Direct/disabled/filler/headroom app-own
+    //      DNS falls through to bypass and reaches the
+    //      resolver it addressed; a Direct entry with a
+    //      routed domain rule is the exception (both
+    //      protocols -> dns-out, its traffic stays direct)
     //   4. loopback/link-local/multicast -> bypass, always:
     //      proxying the user's own loopback is meaningless and
     //      mod25 kept it direct at the engine; a poisoned
@@ -781,85 +797,63 @@ namespace NekoRay::splitstats {
         return tags;
     }
 
-    // Port 53 -> dns-out, mod45 scoped to routed entries only:
-    // base inbound (unattributed chain bucket) plus, per real
-    // entry slot, only the protocols its mode routes (Full =
-    // both, TCP-only = TCP DNS, UDP-only = UDP DNS). Direct/
-    // disabled/filler/headroom DNS gets NO rule here and falls
-    // through domain/LAN rules to the inbound bypass, reaching
-    // the resolver it addressed directly. A routed domain/IP
-    // rule matching the resolver IP can still win later, which
-    // is the documented domain-rule exception. This does NOT
-    // capture DNS of any app by itself -- the engine has no dns
-    // section (mod31), so only traffic already captured/chained
-    // can reach these inbounds.
-    inline QJsonArray SplitDnsPortRulesV2Ray(const QList<AppRoutingEntry> &apps,
-                                             int span) {
-        QJsonArray rules;
+    // Port 53 -> dns-out. Base inbound always: mod54 the
+    // dedicated engine DNS Proxy rule (nekoray-split-dns)
+    // forwards every conventional DNS query the engine
+    // intercepts (Dnscache/svchost included) to the base
+    // port, so it must reach dns-out through the pinned
+    // Split config, never the adapter resolver. Per entry:
+    // a routed entry (enabled, mode != Direct) gets BOTH
+    // protocols -- DNS is the exception to TCP-only/UDP-only
+    // (their other traffic keeps its mode) -- and so does a
+    // Direct entry carrying an enabled routed domain rule.
+    // Direct/disabled/filler/headroom app-own DNS gets NO
+    // rule here and falls through to the inbound bypass,
+    // reaching the resolver it addressed directly. (Global
+    // Dnscache queries are already tunneled by the engine
+    // DNS Proxy while any routed entry exists; Windows
+    // cannot attribute them per app.) This does NOT capture
+    // DNS by itself -- capture is the engine dns section,
+    // emitted only when SplitDnsProxyNeeded (mod54).
+    inline bool SplitEntryDnsRouted(
+            const AppRoutingEntry &e,
+            const QList<SplitDomainRule> &domainRules) {
+        if (SplitEntryRouted(e)) return true;
+        if (!e.enabled || SplitIsFillerEntry(e)) return false;
+        for (const auto &r : domainRules)
+            if (r.enabled && r.mode != SplitAppMode::Direct &&
+                SplitDomainRuleAppliesTo(r, e))
+                return true;
+        return false;
+    }
+    inline QJsonArray SplitDnsPortRulesV2Ray(
+            const QList<AppRoutingEntry> &apps, int span,
+            const QList<SplitDomainRule> &domainRules = {}) {
         QJsonArray full{QStringLiteral("socks-in")};
         const int slotCount = qMin(int(apps.size()), span - 1);
-        for (int i = 0; i < slotCount; i++) {
-            const auto networks = SplitEntryRoutedNetworks(apps[i]);
-            // mod53: Everything TCP-only tunnels conventional
-            // DNS via the catch-all slot (engine DNS Proxy);
-            // its port-53 must reach dns-out on BOTH
-            // protocols even though other UDP stays direct.
-            const bool dnsTunnelSlot =
-                IsSplitCatchAllScope(apps[i].text) &&
-                SplitEverythingDnsTunnel(apps);
-            if (networks.size() == 2 || dnsTunnelSlot) {
+        for (int i = 0; i < slotCount; i++)
+            if (SplitEntryDnsRouted(apps[i], domainRules))
                 full += SplitEntryInboundTag(i);
-            } else if (networks.size() == 1) {
-                rules += QJsonObject{
-                    {QStringLiteral("type"), QStringLiteral("field")},
-                    {QStringLiteral("port"), QStringLiteral("53")},
-                    {QStringLiteral("network"), networks.first()},
-                    {QStringLiteral("inboundTag"),
-                     QJsonArray{SplitEntryInboundTag(i)}},
-                    {QStringLiteral("outboundTag"), QStringLiteral("dns-out")},
-                };
-            }
-        }
-        rules.prepend(QJsonObject{
+        return QJsonArray{QJsonObject{
             {QStringLiteral("type"), QStringLiteral("field")},
             {QStringLiteral("port"), QStringLiteral("53")},
             {QStringLiteral("inboundTag"), full},
             {QStringLiteral("outboundTag"), QStringLiteral("dns-out")},
-        });
-        return rules;
+        }};
     }
-    inline QJsonArray SplitDnsPortRulesSingBox(const QList<AppRoutingEntry> &apps,
-                                               int span) {
-        QJsonArray rules;
+    inline QJsonArray SplitDnsPortRulesSingBox(
+            const QList<AppRoutingEntry> &apps, int span,
+            const QList<SplitDomainRule> &domainRules = {}) {
         QJsonArray full{QStringLiteral("mixed-in")};
         const int slotCount = qMin(int(apps.size()), span - 1);
-        for (int i = 0; i < slotCount; i++) {
-            const auto networks = SplitEntryRoutedNetworks(apps[i]);
-            // mod53: Everything TCP-only tunnels conventional
-            // DNS via the catch-all slot (engine DNS Proxy);
-            // its port-53 must reach dns-out on BOTH
-            // protocols even though other UDP stays direct.
-            const bool dnsTunnelSlot =
-                IsSplitCatchAllScope(apps[i].text) &&
-                SplitEverythingDnsTunnel(apps);
-            if (networks.size() == 2 || dnsTunnelSlot) {
+        for (int i = 0; i < slotCount; i++)
+            if (SplitEntryDnsRouted(apps[i], domainRules))
                 full += SplitEntryInboundTag(i);
-            } else if (networks.size() == 1) {
-                rules += QJsonObject{
-                    {QStringLiteral("inbound"),
-                     QJsonArray{SplitEntryInboundTag(i)}},
-                    {QStringLiteral("port"), QJsonArray{53}},
-                    {QStringLiteral("network"), networks.first()},
-                    {QStringLiteral("outbound"), QStringLiteral("dns-out")},
-                };
-            }
-        }
-        rules.prepend(QJsonObject{
+        return QJsonArray{QJsonObject{
             {QStringLiteral("inbound"), full},
             {QStringLiteral("port"), QJsonArray{53}},
             {QStringLiteral("outbound"), QStringLiteral("dns-out")},
-        });
-        return rules;
+        }};
     }
     // Legacy pre-mod45 shape (every inbound -> dns-out). Kept
     // only so old references compile; do not use in configs.

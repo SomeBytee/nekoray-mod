@@ -1696,3 +1696,42 @@ both protocols -> dns-out in `SplitDnsPortRules*`);
 UDP-only/Direct/off unchanged. Engine restart when the
 DNS-tunnel boolean changes (Full<->TCP-only no restart).
 Harness `test/mod53_harness.cpp`. Not Windows-tested yet.
+
+## §60 mod54
+
+Split DNS Proxy for any routed entry (`SplitDnsProxyNeeded`
++ `SplitEntryRouted`, `main/SplitDomainRules.hpp`): engine
+`dns` section was Everything-only (mod52/53), but Windows
+conventional DNS is sent by Dnscache (svchost.exe), not the
+routed app, so with Everything off it escaped to the
+adapter resolver (AdGuard 185.154.155.160) and poisoned
+answers broke Twitch icons pre-connection. Now
+`BuildProxiFyreConfigJson` emits DNS Proxy whenever any
+routed entry exists (enabled Full/TCP/UDP app/folder,
+Everything routed, or Direct entry + routed domain rule),
+via a dedicated DNS-only rule `nekoray-split-dns`
+(appNames `nekoray-split-dns-only.invalid.exe` matches no
+real program, captures no traffic; endpoint = private base
+inbound) -> base port-53 -> dns-out through the pinned
+Split config, serverOverride 1.1.1.1. `SplitDnsPortRules*`
+(`main/SplitStats.hpp`): base + routed entries both
+protocols -> dns-out (DNS is the TCP/UDP-only exception),
+Direct app-own DNS bypasses, Direct+routed-domain both
+protocols. Honest global scope in log/panel/README:
+Direct/unlisted conventional DNS queries may also be
+tunneled (Dnscache unattributable), traffic stays direct;
+Everything off captures no unlisted traffic; no routed
+entry = no dns section, exactly mod50. Pin hardening
+(`SplitPinIpLooksPoisoned`/`SplitBootstrapDohUrls`/
+`SplitParseDohJson`, `main/AppMode.hpp`;
+`ResolveBootstrapHostViaDoh`, `ui/app_mode.cpp`):
+system-DNS failure or loopback/private/CGNAT answer ->
+IP-literal DoH fallback (8.8.8.8/1.1.1.1/8.8.4.4 dns-json,
+4 s each, server hostname only) before pin failure
+disables DNS Proxy; poisoned-looking system answer kept
+only when DoH gives no public answer (LAN server), with
+warning. `FlushWindowsDnsCache` (`ipconfig /flushdns`)
+runs in `LaunchEngine` after engine-ready. Live apply
+restarts the engine when the DNS-Proxy boolean or the pin
+state flips. Harness `test/mod54_harness.cpp`. Not
+Windows-tested yet.

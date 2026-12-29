@@ -26,7 +26,12 @@
 #include <QIcon>
 #include <QJsonDocument>
 #include <QMap>
+#include <QEventLoop>
 #include <QMessageBox>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QTimer>
 #include <QPainter>
 #include <QPalette>
 #include <QPen>
@@ -806,6 +811,43 @@ namespace {
 
     enum class StepResult { Ok, Cancelled, Failed };
 
+    // mod54: flush the Windows DNS resolver cache after the
+    // engine (and its DNS Proxy, when on) is running, so a
+    // poisoned adapter answer cached before Start (Twitch
+    // CDN/avatar domains) is dropped and the next query goes
+    // through the tunnel instead of being served stale.
+    // ipconfig /flushdns needs no elevation. Bounded; a
+    // failure is logged, never fatal. (A browser's own
+    // internal DNS/host cache is separate -- restart the
+    // browser if icons still look stale.)
+    void FlushWindowsDnsCache(const UiCallbacks &ui) {
+#ifdef Q_OS_WIN
+        QProcess proc;
+        proc.setProcessChannelMode(QProcess::MergedChannels);
+        proc.start(QStringLiteral("ipconfig.exe"),
+                   QStringList{QStringLiteral("/flushdns")});
+        if (proc.waitForFinished(5000) &&
+            proc.exitStatus() == QProcess::NormalExit &&
+            proc.exitCode() == 0) {
+            ui.log(QObject::tr("[Split] Windows DNS cache flushed "
+                               "(ipconfig /flushdns); new conventional "
+                               "DNS queries use the DNS Proxy while "
+                               "Split runs. Restart the browser if it "
+                               "still shows stale icons from its own "
+                               "cache."));
+        } else {
+            proc.kill();
+            ui.log(QObject::tr("[Split] WARNING: Windows DNS cache "
+                               "flush failed; cached adapter answers "
+                               "may persist until they expire. Run "
+                               "ipconfig /flushdns manually if routed "
+                               "sites still look filtered."));
+        }
+#else
+        Q_UNUSED(ui);
+#endif
+    }
+
     // Write app-config.json and launch the engine elevated,
     // waiting for its readiness log line. Bounded, cancel-aware.
     StepResult LaunchEngine(const InstancePtr &s, const SessionPtr &cycle,
@@ -816,12 +858,43 @@ namespace {
             return StepResult::Failed;
         };
         auto engineOptions = params.options;
-        // mod53: no pinned server IP -> no engine DNS tunnel
-        // this session (bootstrap loop avoidance, logged at
-        // build time); capture/routing otherwise unchanged.
+        // mod53/54: no pinned server IP -> no engine DNS
+        // Proxy this session (bootstrap loop avoidance,
+        // logged at build time); capture/routing otherwise
+        // unchanged.
         if (s->bootstrapPinFailed) engineOptions.dnsTunnelBootstrapOk = false;
         auto cfgJson = NekoRay::appmode::BuildProxiFyreConfigJson(params.relayBase > 0 ? params.relayBase : s->socksPort, params.captureApps.isEmpty() ? params.apps : params.captureApps,
                                                                    engineOptions, params.appDir, params.slotMap);
+        // mod54 honest DNS scope log (definitive, after the
+        // pin result is known): DNS Proxy is global because
+        // Dnscache (svchost) owns conventional DNS queries,
+        // not the routed app.
+        if (cfgJson.contains(QStringLiteral("dns"))) {
+            ui.log(QObject::tr("[Split] DNS Proxy ON: conventional DNS "
+                               "(Windows Dnscache/svchost, not the routed "
+                               "app) is tunneled through the Split config "
+                               "to 1.1.1.1 via the dedicated DNS rule, so "
+                               "it never reaches your adapter resolver/"
+                               "AdGuard. Honest scope: this is global -- "
+                               "Direct/unlisted programs' conventional "
+                               "DNS queries may also be tunneled while "
+                               "Split runs; their traffic itself stays "
+                               "direct/untouched."));
+        } else if (NekoRay::SplitDnsProxyNeeded(
+                       params.captureApps.isEmpty() ? params.apps
+                                                    : params.captureApps,
+                       engineOptions.domainRules)) {
+            ui.log(QObject::tr("[Split] DNS Proxy OFF this session: the "
+                               "Split server hostname could not be pinned "
+                               "(see WARNING above), so conventional DNS "
+                               "stays on your adapter resolver to avoid a "
+                               "bootstrap loop. Routed traffic + hostname "
+                               "rescue still apply."));
+        } else {
+            ui.log(QObject::tr("[Split] DNS Proxy OFF: no routed entry, "
+                               "so conventional DNS stays on your adapter "
+                               "resolver exactly as before (mod50)."));
+        }
         QString writeError;
         if (!NekoRay::appmode::win::WriteFileAtomically(
                 NekoRay::appmode::win::ProxiFyreConfigPath(params.appDir),
@@ -889,7 +962,52 @@ namespace {
             return fail(QObject::tr("ProxiFyre did not report running within 30 seconds; "
                                     "stopped it again. See proxifyre/logs."));
         }
+        // mod54: engine (and DNS Proxy) is live -- now flush
+        // the Windows DNS cache so stale poisoned adapter
+        // answers are dropped and re-queried through the
+        // tunnel, not before capture existed.
+        FlushWindowsDnsCache(ui);
         return StepResult::Ok;
+    }
+
+    // mod54 pin fallback: resolve ONLY the Split server
+    // hostname via IP-literal DoH (8.8.8.8/1.1.1.1/8.8.4.4
+    // dns-json), bypassing the adapter resolver entirely.
+    // Used only when system DNS failed or returned a
+    // poisoned-looking (loopback/private/...) answer -- the
+    // custom adapter DNS (AdGuard) must not be able to
+    // disable the DNS Proxy by poisoning/failing the server
+    // hostname itself. Direct HTTPS from this process
+    // (excluded from capture); bounded 4 s per endpoint,
+    // worker thread, before capture of this generation.
+    // Returns "" when every endpoint fails.
+    QString ResolveBootstrapHostViaDoh(const QString &host) {
+        for (const auto &url :
+             NekoRay::appmode::SplitBootstrapDohUrls(host)) {
+            QNetworkAccessManager nam;
+            QNetworkRequest req{QUrl(url)};
+            req.setRawHeader("Accept", "application/dns-json");
+            req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                             QNetworkRequest::ManualRedirectPolicy);
+            QNetworkReply *reply = nam.get(req);
+            QEventLoop loop;
+            QTimer timer;
+            timer.setSingleShot(true);
+            QObject::connect(reply, &QNetworkReply::finished, &loop,
+                             &QEventLoop::quit);
+            QObject::connect(&timer, &QTimer::timeout, &loop,
+                             &QEventLoop::quit);
+            timer.start(4000);
+            loop.exec();
+            QString ip;
+            if (reply->isFinished() &&
+                reply->error() == QNetworkReply::NoError)
+                ip = NekoRay::appmode::SplitParseDohJson(reply->readAll());
+            reply->abort();
+            reply->deleteLater();
+            if (!ip.isEmpty()) return ip;
+        }
+        return QString();
     }
 
     // Build the private profile config (excludeSplit=false: this
@@ -898,15 +1016,18 @@ namespace {
     // generation first, launch the engine after), pre-resolve
     // the Split config's server hostname(s) via system/adapter
     // DNS and pin the IP(s) in the private core + external
-    // core configs. Without this, Everything DNS capture
-    // (Full/TCP-only) sends the core's own server lookup into
-    // dns-out -> proxy outbound -> same unresolved server:
-    // bootstrap loop, nothing routes with UDP on. Refreshed
-    // on every start / live apply / new generation because
-    // every generation rebuilds through here. Unresolvable
-    // hostname: clear log, unpinned fallback (direct-DNS rule
-    // for that name only in the private core; engine DNS
-    // tunnel disabled for the session via pinFailedOut).
+    // core configs. Without this, engine DNS Proxy capture
+    // sends the core's own server lookup into dns-out ->
+    // proxy outbound -> same unresolved server: bootstrap
+    // loop, nothing routes. mod54: system-DNS failure or a
+    // poisoned-looking answer falls back to IP-literal DoH
+    // (above) before giving up, so custom adapter DNS cannot
+    // silently disable the DNS Proxy. Refreshed on every
+    // start / live apply / new generation because every
+    // generation rebuilds through here. Still unresolvable:
+    // clear log, unpinned fallback (direct-DNS rule for that
+    // name only in the private core; engine DNS Proxy
+    // disabled for the session via pinFailedOut).
     bool BuildPrivateProfileConfig(const StartParams &params, int socksPort,
                                    QSharedPointer<NekoRay::BuildConfigResult> *resultOut,
                                    QJsonObject *coreConfigOut, QString *errorOut,
@@ -954,26 +1075,75 @@ namespace {
                 }
                 if (ip.isEmpty()) ip = addr.toString();
             }
+            const bool systemPoisoned =
+                !ip.isEmpty() &&
+                NekoRay::appmode::SplitPinIpLooksPoisoned(ip);
+            if (ip.isEmpty() || systemPoisoned) {
+                // mod54 hardened fallback: custom adapter DNS
+                // failing/poisoning the server hostname must
+                // not disable the DNS Proxy. Try IP-literal
+                // DoH (bypasses the adapter) before giving up.
+                const QString dohIp = ResolveBootstrapHostViaDoh(host);
+                if (!dohIp.isEmpty() &&
+                    !NekoRay::appmode::SplitPinIpLooksPoisoned(dohIp)) {
+                    if (ui != nullptr && ui->log)
+                        ui->log(QObject::tr(
+                                    "[Split] Bootstrap: system DNS %1 for "
+                                    "server host %2; pinned via IP-literal "
+                                    "DoH fallback instead: %2 -> %3 "
+                                    "(SNI/Host kept), refreshed on "
+                                    "restart/apply.")
+                                    .arg(ip.isEmpty()
+                                             ? QObject::tr("failed (%1)")
+                                                   .arg(info.errorString())
+                                             : QObject::tr("returned "
+                                                           "poisoned-looking "
+                                                           "%1")
+                                                   .arg(ip),
+                                         host, dohIp));
+                    ip = dohIp;
+                } else if (!dohIp.isEmpty() && ip.isEmpty()) {
+                    // DoH answered but private-looking (split
+                    // horizon): still better than no pin.
+                    ip = dohIp;
+                }
+                // else: keep a poisoned-looking system answer
+                // (genuine LAN server case, warned below), or
+                // stay empty and fail the pin honestly.
+            }
             if (ip.isEmpty()) {
                 pinFailed = true;
                 if (ui != nullptr && ui->log)
                     ui->log(QObject::tr("[Split] WARNING: could not pre-resolve Split "
-                                        "server hostname %1 via system DNS (%2). "
-                                        "Continuing unpinned: routed TCP + hostname "
-                                        "rescue still apply, but the Everything DNS "
-                                        "tunnel is OFF this session so DNS cannot "
+                                        "server hostname %1 via system DNS (%2) "
+                                        "or IP-literal DoH fallback. "
+                                        "Continuing unpinned: routed traffic + hostname "
+                                        "rescue still apply, but the DNS Proxy "
+                                        "is OFF this session so DNS cannot "
                                         "loop through the unresolved proxy. Check "
                                         "the server hostname / adapter DNS, then "
                                         "Stop/Start Split to retry.")
                                 .arg(host, info.errorString()));
             } else {
                 pins[host] = ip;
-                if (ui != nullptr && ui->log)
+                if (ui != nullptr && ui->log &&
+                    NekoRay::appmode::SplitPinIpLooksPoisoned(ip))
+                    ui->log(QObject::tr("[Split] WARNING: server host %1 "
+                                        "pinned to private/loopback-looking "
+                                        "%2 (system DNS; DoH fallback did "
+                                        "not give a public answer). If this "
+                                        "is not a LAN server, your adapter "
+                                        "DNS may be poisoning it -- check "
+                                        "the config hostname.")
+                                .arg(host, ip));
+                else if (ui != nullptr && ui->log &&
+                         !systemPoisoned)
                     ui->log(QObject::tr("[Split] Bootstrap: pre-resolved server host "
                                         "%1 -> %2 via system DNS before capture; "
                                         "pinned in the Split core (SNI/Host kept), "
                                         "refreshed on restart/apply.")
                                 .arg(host, ip));
+                // systemPoisoned + DoH success already logged.
             }
         }
         if (pinFailedOut != nullptr) *pinFailedOut = pinFailed;
@@ -1290,12 +1460,16 @@ namespace {
                 return false;
             };
             if (catchAllOn(params) != catchAllOn(newParams)) captureGrows = true;
-            {   // mod52/53: Everything Full/TCP-only toggles
-                // engine DNS Proxy mode; a change of that
-                // boolean must restart the engine (Full <->
-                // TCP-only keeps DNS tunneled, no restart).
-                if (NekoRay::SplitEverythingDnsTunnel(params.apps) !=
-                    NekoRay::SplitEverythingDnsTunnel(newParams.apps))
+            {   // mod54: any routed entry toggles engine DNS
+                // Proxy mode; a change of that boolean (entry
+                // mode/enabled, Everything mode, or a routed
+                // domain rule appearing/disappearing) must
+                // restart the engine so the dns section +
+                // dedicated DNS rule appear/disappear with it.
+                if (NekoRay::SplitDnsProxyNeeded(
+                        params.apps, params.options.domainRules) !=
+                    NekoRay::SplitDnsProxyNeeded(
+                        newParams.apps, newParams.options.domainRules))
                     captureGrows = true;
             }
             if (catchAllOn(params) || catchAllOn(newParams)) {
@@ -1338,6 +1512,15 @@ namespace {
             if (gen) TeardownCoreOnly(gen, ui);
             return step == StepResult::Cancelled ? ReloadResult::Cancelled : failKept(err);
         }
+        // mod54: pin success/failure flipped on the new
+        // generation -- the running engine's dns section no
+        // longer matches (DNS Proxy must turn on/off with
+        // it, never loop through an unpinned server), so
+        // restart the engine exactly like a capture change.
+        if (gen->bootstrapPinFailed != s->bootstrapPinFailed &&
+            NekoRay::SplitDnsProxyNeeded(newParams.apps,
+                                         newParams.options.domainRules))
+            captureGrows = true;
         if (captureGrows) {
             // Restart engine with expanded superset; on failure
             // relaunch old capture and keep old generation.
@@ -1989,9 +2172,20 @@ bool MainWindow::startAppMode(QString *errorOut) {
                       .arg(params.noRefresh
                                ? tr("; no-refresh: main connection will not be reloaded")
                                : QString()));
-    show_log_impl(tr("[Split] DNS is not captured: other apps keep your adapter "
-                     "DNS untouched; selected apps are re-resolved by hostname "
-                     "through the Split config."));
+    if (NekoRay::SplitDnsProxyNeeded(params.apps,
+                                     params.options.domainRules)) {
+        show_log_impl(tr("[Split] DNS Proxy will tunnel conventional DNS "
+                         "(Windows Dnscache/svchost owns those queries, not "
+                         "the routed app) through the Split config, so it "
+                         "never reaches your adapter resolver/AdGuard. "
+                         "Global scope: Direct/unlisted conventional DNS "
+                         "queries may also be tunneled; their traffic "
+                         "stays direct/untouched."));
+    } else {
+        show_log_impl(tr("[Split] DNS Proxy off: no routed entry, so "
+                         "conventional DNS stays on your adapter DNS "
+                         "untouched (mod50)."));
+    }
 
     int exclusionCount = 0;
     // mod52: chain by stable slot (no-refresh slotMap is
