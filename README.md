@@ -1,4 +1,20 @@
-# Nekoray 2.28-mod44 — Windows x64 (portable) PRE-RELEASE
+# Nekoray 2.28-mod45 — Windows x64 (portable) PRE-RELEASE
+
+> **mod45 PRE-RELEASE:** Live Split editing while Split is
+> active — TCP/UDP/Direct, domain/IP add/remove/edit/toggle
+> (per-app + global groups), app/folder/group add/remove/
+> enable/disable and config change apply without Stop/Start.
+> One change at a time: controls lock, **Applying…** then
+> **Rule changed!**; failure restores the previous rule.
+> Existing connections finish on the previous rule, new
+> connections use the new one; other rules untouched.
+> Honest limit: adding a brand-new app/folder (or toggling
+> child-process routing) restarts only the ProxiFyre engine
+> (no hot reload), which can briefly interrupt captured
+> connections; every other edit is generation-switched
+> behind a relay with no drop. A second live edit ends the
+> previous generation's drain.
+
 
 > **mod44 PRE-RELEASE:** Split panel back to compact layout;
 > domain/IP rules via per-app **Domains…** button and named
@@ -23,7 +39,7 @@
 >
 > **⚠ BUG — mod26, mod27, mod28: do not download/test.**
 > The DNS changes in mod26–mod28 broke Split connection.
-> **Latest is mod42. ⭐ PERFECT BUILD mod42.** Every new build is a
+> **Latest is mod44. ⭐ PERFECT BUILD mod42.** Every new build is a
 > **pre-release** until tested and promoted to latest.
 >
 > **⚠ BUG — mod23: do not download/test.** Split connection
@@ -37,7 +53,8 @@
 
 | Release | Status |
 |---|---|
-| mod44 | PRE-RELEASE (Split UI correction + domain groups) |
+| mod44 | Latest (Split UI correction + domain groups) |
+| mod45 | PRE-RELEASE (live Split editing, queued) |
 | mod43 | PRE-RELEASE (Split domain/IP rules) |
 | mod42 | ⭐ PERFECT BUILD — Latest (checkable IP/Domain routing lists) |
 | mod41 | Latest (mod37 base + glow Latest-only + update ZIP cache) |

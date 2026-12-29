@@ -235,6 +235,17 @@ private:
     // Running in no-refresh mode is a no-op when nothing changed
     // and only restarts the private part after a real edit.
     QString appModeAppliedConfigKey;
+    // mod45 live edit queue: one change at a time while Running.
+    bool appModeLiveApplying = false;
+    quint64 appModeLiveResultSeq = 0; // bumped on each live result
+    bool appModeLiveLastOk = true;
+    QString appModeLiveLastError;
+    // Applied Split settings snapshot (restore on live failure).
+    QString appModeAppliedApps, appModeAppliedRules, appModeAppliedGroups;
+    int appModeAppliedProfileSetting = -1919;
+    bool appModeAppliedChildren = true, appModeAppliedBypassLan = true;
+    void snapshotAppliedSplitSettings();
+    void restoreAppliedSplitSettings();
     // mod22 stats snapshot store: worker publishes (mutex),
     // splitStatsSnapshot() copies out. No widget access.
     mutable std::mutex splitStatsMutex;
@@ -263,6 +274,8 @@ private:
     // no-refresh mode. Failure rolls back to the direct private
     // config with Split stopped and the error in the status/log.
     bool restartAppModeForConfigChange(QString *errorOut = nullptr);
+    // mod45: live-apply saved Split settings while Running (both modes).
+    bool applyLiveSplitEdit(QString *errorOut = nullptr);
     // Async: returns at once. false + *errorOut only for immediate
     // validation failures; later failures land in appModeStatusText
     // and the log when the worker reports them.

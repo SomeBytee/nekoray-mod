@@ -127,13 +127,10 @@ namespace NekoRay {
         // No-refresh: current enabled entries (edits apply on
         // the next main/sidecar build: profile switch, VPN
         // toggle). Default: the snapshot fixed at Split start.
-        const QString snapshot =
-            dataStore->split_no_refresh_effective
-                ? SplitExclusionSnapshot(SplitEntriesWithEffectiveModes(
-                      ParseAppRoutingEntries(dataStore->appmode_apps),
-                      EffectiveSplitDomainRules(dataStore->appmode_domain_rules,
-                                                dataStore->appmode_domain_groups)))
-                : dataStore->split_exclusion_entries;
+        // mod45: always the capture-superset snapshot fixed when
+        // Split/permanent instance started (stable slot order);
+        // private core enforces live mode/domain decisions.
+        const QString snapshot = dataStore->split_exclusion_entries;
         QStringList classifyWarnings;
         (void)SplitExclusionEntrySets(snapshot, &classifyWarnings);
         for (const auto &w: classifyWarnings) MW_show_log("[Split] " + w);

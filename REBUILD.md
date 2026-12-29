@@ -1524,3 +1524,6 @@ by intersection, disabled group inert). Migration empty-scope ->
 @group:Global. Fix: ParseSplitDomainRules trimmed leading tab
 (global scope) so global rules never showed/applied. Program menu
 Open program folder. Harness test/mod44_harness.cpp 106 checks.
+
+## §51 mod45
+Live Split editing: capture superset (all entries Full TCP+UDP to stable slot relay ports; private core enforces mode/disabled/domain, direct=bypass system DNS). Per-entry relay (main/SplitRelay.hpp) fronts private-core generations; live edit starts new generation beside old, atomically switches relay targets, old drains (torn down next switch/stop). Queue: one change, controls lock, Applying/Rule changed, failure restores applied settings snapshot. Engine restart only capture-set growth/includeChildren (ProxiFyre no hot reload). Harnesses test/mod45_relay_harness.cpp + test/mod45_core_harness.cpp.

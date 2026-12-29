@@ -54,7 +54,11 @@ private:
     QCheckBox *bypassLanCheck = nullptr;
     QCheckBox *noMainRefreshCheck = nullptr; // mod22
     QLabel *noMainRefreshNote = nullptr;     // mod22: restart-needed note
-    QString lastAutoApplyKey; // mod22: last saved-settings key auto-applied while Running (no-refresh)
+    QString lastAutoApplyKey;
+    bool liveLocked = false; // mod45 queue lock
+    quint64 lastSeenLiveSeq = 0;
+    void setLiveLock(bool locked);
+    bool splitSettingsDirty() const;
     QLabel *driverLabel = nullptr;
     QPushButton *downloadEngineBtn = nullptr; // mod17 payload
     QPushButton *installDriverBtn = nullptr;

@@ -456,6 +456,7 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
            "any traffic that could not be attributed to an entry."));
     bottomRow->addWidget(totalSpeedLabel, 1);
     auto *closeBtn = new QPushButton(tr("Close"), this);
+    closeBtn->setObjectName(QStringLiteral("closeBtn"));
     bottomRow->addWidget(closeBtn);
     vbox->addLayout(bottomRow);
 
@@ -584,7 +585,7 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
 
     auto *timer = new QTimer(this);
     connect(timer, &QTimer::timeout, this, [this] { refreshStatus(); });
-    timer->start(1000);
+    timer->start(250); // mod45 queue poll
 
     // mod44: new size key, so the giant mod43 panel size saved
     // under "app-mode" does not stick; panel is back to the
@@ -864,10 +865,7 @@ void DialogAppMode::addSplitRow(const QString &text, int modeInt, bool enabled,
                     : tr("Direct/excluded: neither protocol captured."));
         }
         hintLabel->setText(hintLabel->text() +
-                           (NekoRay::dataStore->split_no_refresh_effective
-                                ? tr(" Applies automatically if Split is running "
-                                     "(main connection is not reloaded).")
-                                : tr(" Applies on next Start if Split is running.")));
+                           tr(" Applies live if Split is running."));
         saveSettings();
         refreshStatus();
     };
@@ -1122,6 +1120,25 @@ void DialogAppMode::openDomainManager(const QString &scope, const QString &title
         removeBtn->setEnabled(!list->selectedItems().isEmpty());
     });
     connect(closeBtn, &QPushButton::clicked, &dialog, &QDialog::accept);
+    // mod45: same live queue inside the manager.
+    auto *liveTimer = new QTimer(&dialog);
+    quint64 seenSeq = mw->appModeLiveResultSeq;
+    connect(liveTimer, &QTimer::timeout, &dialog, [this, &dialog, hint, closeBtn, fill, &seenSeq] {
+        const bool applying = mw->appModeLiveApplying;
+        for (auto *w : dialog.findChildren<QWidget *>()) {
+            if (w == closeBtn) continue;
+            if (qobject_cast<QCheckBox *>(w) || qobject_cast<QPushButton *>(w) ||
+                qobject_cast<QLineEdit *>(w) || qobject_cast<QListWidget *>(w))
+                w->setEnabled(!applying);
+        }
+        if (applying) hint->setText(tr("Applying…"));
+        if (mw->appModeLiveResultSeq != seenSeq) {
+            seenSeq = mw->appModeLiveResultSeq;
+            if (mw->appModeLiveLastOk) hint->setText(tr("Rule changed!"));
+            else { hint->setText(tr("Live change failed: %1 Previous rule restored.").arg(mw->appModeLiveLastError)); fill(); }
+        }
+    });
+    liveTimer->start(250);
     dialog.resize(600, 440);
     input->setFocus();
     dialog.exec();
@@ -1188,6 +1205,33 @@ void DialogAppMode::saveSettings() {
     NekoRay::dataStore->Save();
 }
 
+// mod45 live-edit queue lock: edit controls disabled while one
+// change applies; Stop/Close/ping stay usable.
+void DialogAppMode::setLiveLock(bool locked) {
+    liveLocked = locked;
+    for (auto *w : findChildren<QWidget *>()) {
+        if (w == startStopBtn || w == pingBtn) continue;
+        if (qobject_cast<QCheckBox *>(w) || qobject_cast<QPushButton *>(w) ||
+            qobject_cast<QComboBox *>(w) || qobject_cast<QPlainTextEdit *>(w) ||
+            qobject_cast<QListWidget *>(w)) {
+            if (w->objectName() == QStringLiteral("closeBtn")) continue;
+            w->setEnabled(!locked);
+        }
+    }
+    if (!locked) {
+        removeBtn->setEnabled(!appList->selectedItems().isEmpty());
+        refreshDriverStatus();
+    }
+}
+bool DialogAppMode::splitSettingsDirty() const {
+    auto *ds = NekoRay::dataStore;
+    return ds->appmode_apps != mw->appModeAppliedApps ||
+           ds->appmode_domain_rules != mw->appModeAppliedRules ||
+           ds->appmode_domain_groups != mw->appModeAppliedGroups ||
+           ds->appmode_profile_id != mw->appModeAppliedProfileSetting ||
+           ds->appmode_include_children != mw->appModeAppliedChildren ||
+           ds->appmode_bypass_lan != mw->appModeAppliedBypassLan;
+}
 void DialogAppMode::refreshStatus() {
     refreshDriverStatus();
     // mod15: reflect the authoritative MainWindow state machine.
@@ -1221,29 +1265,35 @@ void DialogAppMode::refreshStatus() {
                             .arg(domainGroups.size());
     }
     if (state == MainWindow::AppModeState::Running) {
-        if (NekoRay::dataStore->split_no_refresh_effective) {
-            status += " " + tr("Changes to apps/config apply automatically; "
-                               "the main connection is not reloaded.");
-            // mod22: the top button is Stop while Running, so apply
-            // saved edits here (1 s timer = debounce). Once per
-            // distinct settings key, so a validation failure does
-            // not spam the log every second; startAppMode() while
-            // Running no-ops when nothing actually changed and
-            // otherwise calls restartAppModeForConfigChange().
-            const QString key = QStringLiteral("%1|%2|%3%4")
-                                    .arg(NekoRay::dataStore->appmode_profile_id)
-                                    .arg(NekoRay::dataStore->appmode_apps +
-                                         NekoRay::dataStore->appmode_domain_rules +
-                                         NekoRay::dataStore->appmode_domain_groups)
-                                    .arg(NekoRay::dataStore->appmode_include_children ? 1 : 0)
-                                    .arg(NekoRay::dataStore->appmode_bypass_lan ? 1 : 0);
-            if (key != lastAutoApplyKey) {
-                lastAutoApplyKey = key;
-                QString err;
-                mw->startAppMode(&err);
+        // mod45: live editing in both modes, one change at a time.
+        if (mw->appModeLiveResultSeq != lastSeenLiveSeq) {
+            lastSeenLiveSeq = mw->appModeLiveResultSeq;
+            setLiveLock(false);
+            if (mw->appModeLiveLastOk) {
+                hintLabel->setText(tr("Rule changed!"));
+            } else {
+                hintLabel->setText(tr("Live change failed: %1 Previous rule restored.")
+                                       .arg(mw->appModeLiveLastError));
+                fillProfiles(); fillApps();
+            }
+        }
+        if (mw->appModeLiveApplying) {
+            if (!liveLocked) setLiveLock(true);
+            status += " " + tr("Applying live change… edit controls locked.");
+        } else if (splitSettingsDirty()) {
+            QString err;
+            setLiveLock(true);
+            hintLabel->setText(tr("Applying…"));
+            if (!mw->applyLiveSplitEdit(&err)) {
+                setLiveLock(false);
+                mw->restoreAppliedSplitSettings();
+                fillProfiles(); fillApps();
+                hintLabel->setText(tr("Live change failed: %1 Previous rule restored.").arg(err));
+            } else {
+                status += " " + tr("Applying live change…");
             }
         } else {
-            status += " " + tr("Changes to apps/config apply on next Start (Stop, then Start).");
+            status += " " + tr("Live edit on: changes apply without stopping Split.");
         }
     } else {
         lastAutoApplyKey.clear();

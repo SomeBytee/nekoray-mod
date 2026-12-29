@@ -8,6 +8,7 @@
 #include "main/ProxiFyreWin.hpp"
 #include "main/SplitExclusion.hpp"
 #include "main/SplitStats.hpp"
+#include "main/SplitRelay.hpp"
 #include "sys/ExternalProcess.hpp"
 
 #ifndef NKR_NO_GRPC
@@ -211,6 +212,11 @@ namespace {
         int fixedSocksPort = 0;  // noRefresh: allocated at startup
         int fixedDaemonPort = 0; // noRefresh: private daemon gRPC
         QList<int> avoidPorts;   // mod24: main core/SOCKS/HTTP ports
+        // mod45 live edit: stable slot per entry key, relay span.
+        QMap<QString,int> slotMap;
+        int span = 0;
+        int relayBase = 0;
+        QList<NekoRay::AppRoutingEntry> captureApps; // superset at engine launch
     };
 
     // The private instance itself: daemon process, gRPC client,
@@ -263,6 +269,13 @@ namespace {
         // Default mode: the session's own private instance.
         // No-refresh: unused (the permanent instance is shared).
         InstancePtr instance = std::make_shared<PrivateInstance>();
+        // mod45: relay fronting current generation; draining old
+        // generation kept for existing connections after a live
+        // switch (torn down on next switch/stop).
+        std::shared_ptr<NekoRay::splitrelay::SplitRelay> relay;
+        InstancePtr draining;
+        InstancePtr finalInstance;
+        StartParams appliedParams;
         // mod22 stats, worker-owned.
         NekoRay::splitstats::Aggregator stats;
         QList<NekoRay::AppRoutingEntry> statsApps;
@@ -798,7 +811,7 @@ namespace {
             if (errorOut != nullptr) *errorOut = msg;
             return StepResult::Failed;
         };
-        auto cfgJson = NekoRay::appmode::BuildProxiFyreConfigJson(s->socksPort, params.apps,
+        auto cfgJson = NekoRay::appmode::BuildProxiFyreConfigJson(params.relayBase > 0 ? params.relayBase : s->socksPort, params.captureApps.isEmpty() ? params.apps : params.captureApps,
                                                                    params.options, params.appDir);
         QString writeError;
         if (!NekoRay::appmode::win::WriteFileAtomically(
@@ -918,6 +931,91 @@ namespace {
         return Cancelled(cycle) ? StepResult::Cancelled : StepResult::Ok;
     }
 
+
+    // mod45 live-edit helpers.
+    QList<NekoRay::AppRoutingEntry> PaddedApps(const StartParams &params) {
+        return NekoRay::splitstats::SplitPaddedSnapshotApps(params.apps, params.slotMap, params.span);
+    }
+    bool AssignSlots(StartParams &params) {
+        int next = 0;
+        for (const auto &e : params.apps) {
+            const auto key = NekoRay::AppRoutingEntryKey(e.text);
+            if (params.slotMap.contains(key)) continue;
+            while (params.slotMap.values().contains(next)) next++;
+            if (next >= params.span - 1) return false;
+            params.slotMap[key] = next++;
+        }
+        return true;
+    }
+    void MoveEngine(InstancePtr &from, InstancePtr &to) {
+        to->pfProc = from->pfProc; from->pfProc = nullptr;
+        to->pfElevated = from->pfElevated; from->pfElevated = {};
+        to->engineLaunched = from->engineLaunched; from->engineLaunched = false;
+        to->configWritten = from->configWritten; from->configWritten = false;
+        to->engineStopped = from->engineStopped;
+        to->appDir = from->appDir;
+    }
+    void TeardownCoreOnly(const InstancePtr &s, const UiCallbacks &ui) {
+        if (s == nullptr) return;
+        StopExts(s, ui);
+        StopLoadedConfig(s);
+        DropDaemon(s, ui, true);
+        FlushLogs(s, ui, true);
+    }
+    // Start a fresh private-core generation (daemon+exts) on new
+    // ports; relay/engine untouched. Caller switches relay after.
+    StepResult StartGeneration(InstancePtr &gen, const SessionPtr &cycle,
+                               const StartParams &params, const UiCallbacks &ui,
+                               bool direct, QString *errorOut) {
+        gen = std::make_shared<PrivateInstance>();
+        gen->flushTimer.start();
+        gen->appDir = params.appDir;
+        const int coreSpan = params.span + 8;
+        QString detail;
+        QList<int> avoid = params.avoidPorts;
+        for (int i = 0; i < params.span; i++) avoid << params.relayBase + i;
+        gen->socksPort = AllocSplitBasePort(coreSpan, avoid, &detail);
+        if (gen->socksPort > 0) {
+            QList<int> da = avoid;
+            for (int i = 0; i < coreSpan; i++) da << gen->socksPort + i;
+            gen->daemonPort = AllocSinglePort(da);
+        }
+        if (gen->socksPort <= 0 || gen->daemonPort <= 0) {
+            if (errorOut) *errorOut = QObject::tr("could not allocate local ports.");
+            return StepResult::Failed;
+        }
+        StartParams gp = params;
+        gp.fixedSocksPort = gen->socksPort;
+        gp.fixedDaemonPort = gen->daemonPort;
+        QString err;
+        if (!EnsureDaemon(gen, cycle, gp, ui, &err)) {
+            if (errorOut) *errorOut = err;
+            return Cancelled(cycle) ? StepResult::Cancelled : StepResult::Failed;
+        }
+        if (direct) {
+            auto cfg = NekoRay::appmode::MakeSplitDirectCoreConfig(params.isNekoBox, gen->socksPort, PaddedApps(params));
+            if (!LoadPrivateConfig(gen, cfg, {QStringLiteral("bypass")}, &err)) {
+                if (errorOut) *errorOut = err;
+                return StepResult::Failed;
+            }
+            gen->directLoaded = true;
+            if (!WaitPort(gen, cycle, ui, gen->socksPort, 8000)) {
+                if (errorOut) *errorOut = QObject::tr("private SOCKS inbound did not come up.");
+                return StepResult::Failed;
+            }
+            return StepResult::Ok;
+        }
+        QSharedPointer<NekoRay::BuildConfigResult> result;
+        QJsonObject coreConfig;
+        StartParams cp = params;
+        cp.apps = PaddedApps(params);
+        if (!BuildPrivateProfileConfig(cp, gen->socksPort, &result, &coreConfig, &err)) {
+            if (errorOut) *errorOut = err;
+            return StepResult::Failed;
+        }
+        return LoadProfileAndExts(gen, cycle, cp, ui, result, coreConfig, errorOut);
+    }
+
     // mod22: one QueryStats round. Deltas since the previous
     // query per tag/direction (both cores); totals accumulate,
     // rates use the measured interval. Publishes the snapshot.
@@ -949,69 +1047,84 @@ namespace {
 
     enum class ReloadResult { Ok, KeptOld, Cancelled, Failed };
 
-    // mod22 config change while Running (no-refresh): restart
-    // only the private profile part. Failures before anything is
-    // torn down (precheck/build) keep the old session running
-    // (KeptOld); failures after teardown began report Failed and
-    // the caller rolls back to direct + Split stopped.
+    // mod45 live apply: build+start new generation beside old,
+    // switch relay targets atomically; existing connections keep
+    // old generation (draining), new use new rule. Engine only
+    // restarts when capture set grows (new app/folder) or
+    // includeChildren changes — ProxiFyre has no hot reload.
     ReloadResult ReloadPrivateForConfigChange(const InstancePtr &s,
                                               const SessionPtr &cycle,
                                               StartParams &params,
-                                              const StartParams &newParams,
+                                              const StartParams &newParamsIn,
                                               const UiCallbacks &ui,
                                               QString *errorOut) {
         auto failKept = [&](const QString &msg) {
             if (errorOut != nullptr) *errorOut = msg;
             return ReloadResult::KeptOld;
         };
-        // mod31: only apps/includeChildren change the engine
-        // config. The LAN checkbox now lives in the private
-        // core config (reloaded below either way), and the old
-        // DNS option is gone, so neither restarts the engine
-        // (no second UAC for a LAN toggle).
-        const bool engineRestart =
-            NekoRay::SerializeAppRoutingEntries(params.apps) !=
-                NekoRay::SerializeAppRoutingEntries(newParams.apps) ||
-            params.options.includeChildren != newParams.options.includeChildren ||
-            NekoRay::SerializeSplitDomainRules(params.options.domainRules) !=
-                NekoRay::SerializeSplitDomainRules(newParams.options.domainRules);
+        StartParams newParams = newParamsIn;
+        newParams.slotMap = params.slotMap;
+        newParams.span = params.span;
+        newParams.relayBase = params.relayBase;
+        newParams.captureApps = params.captureApps;
+        bool captureGrows = params.options.includeChildren != newParams.options.includeChildren;
+        for (const auto &e : newParams.apps) {
+            bool known = false;
+            for (const auto &o : params.captureApps)
+                if (NekoRay::AppRoutingEntryKey(o.text) == NekoRay::AppRoutingEntryKey(e.text)) known = true;
+            if (!known) captureGrows = true;
+        }
+        if (!AssignSlots(newParams))
+            return failKept(QObject::tr("too many Split entries for live edit; Stop/Start Split once."));
         QString err;
-        if (engineRestart && !PrecheckEngine(newParams, &err)) return failKept(err);
-        QSharedPointer<NekoRay::BuildConfigResult> result;
-        QJsonObject coreConfig;
-        if (!BuildPrivateProfileConfig(newParams, s->socksPort, &result, &coreConfig, &err)) {
-            return failKept(err);
+        if (captureGrows && !PrecheckEngine(newParams, &err)) return failKept(err);
+        // Validate profile config builds before touching anything.
+        {
+            QSharedPointer<NekoRay::BuildConfigResult> r; QJsonObject c;
+            StartParams cp = newParams; cp.apps = PaddedApps(newParams);
+            if (!BuildPrivateProfileConfig(cp, 25000, &r, &c, &err)) return failKept(err);
         }
-        if (Cancelled(cycle)) return ReloadResult::Cancelled;
-
-        // Point of no return: private part restarts. The engine
-        // keeps redirecting to the same SOCKS port when only the
-        // profile changed (brief connection failures during the
-        // swap, no second UAC); apps/options changes restart it.
-        if (engineRestart && (s->engineLaunched || s->configWritten)) {
-            StopEngine(s, ui);
+        InstancePtr gen;
+        auto step = StartGeneration(gen, cycle, newParams, ui, false, &err);
+        if (step != StepResult::Ok) {
+            if (gen) TeardownCoreOnly(gen, ui);
+            return step == StepResult::Cancelled ? ReloadResult::Cancelled : failKept(err);
         }
-        StopExts(s, ui);
-        StopLoadedConfig(s);
-        auto step = LoadProfileAndExts(s, cycle, newParams, ui, result, coreConfig, &err);
-        if (step == StepResult::Cancelled) return ReloadResult::Cancelled;
-        if (step == StepResult::Failed) {
-            if (errorOut != nullptr) *errorOut = err;
-            return ReloadResult::Failed;
-        }
-        if (engineRestart) {
-            step = LaunchEngine(s, cycle, newParams, ui, &err);
-            if (step == StepResult::Cancelled) return ReloadResult::Cancelled;
-            if (step == StepResult::Failed) {
-                if (errorOut != nullptr) *errorOut = err;
-                return ReloadResult::Failed;
+        if (captureGrows) {
+            // Restart engine with expanded superset; on failure
+            // relaunch old capture and keep old generation.
+            StartParams ep = newParams;
+            ep.captureApps = newParams.apps;
+            InstancePtr holder = std::make_shared<PrivateInstance>();
+            holder->appDir = s->appDir;
+            MoveEngine(const_cast<InstancePtr&>(s), holder);
+            StopEngine(holder, ui);
+            step = LaunchEngine(holder, cycle, ep, ui, &err);
+            if (step != StepResult::Ok) {
+                TeardownCoreOnly(gen, ui);
+                QString err2;
+                StartParams op = params;
+                LaunchEngine(holder, cycle, op, ui, &err2);
+                MoveEngine(holder, const_cast<InstancePtr&>(s));
+                return failKept(err);
             }
+            MoveEngine(holder, gen);
+            newParams.captureApps = newParams.apps;
+        } else {
+            MoveEngine(const_cast<InstancePtr&>(s), gen);
         }
+        // Atomic switch for new connections.
+        if (cycle->relay) cycle->relay->SetAllTargets(gen->socksPort);
+        if (cycle->draining) TeardownCoreOnly(cycle->draining, ui);
+        cycle->draining = s;
+        const_cast<InstancePtr&>(s) = gen;
         params = newParams;
-        cycle->statsApps = newParams.apps;
-        cycle->stats.Reconfigure(newParams.apps);
+        cycle->appliedParams = newParams;
+        cycle->statsApps = PaddedApps(newParams);
+        cycle->stats.Reconfigure(cycle->statsApps);
         cycle->statsTimer.restart();
         if (ui.stats) ui.stats(ToUiSnapshot(cycle->stats.snapshot()));
+        ui.log(QObject::tr("[Split] Rule changed live; existing connections keep the previous rule until they finish."));
         return ReloadResult::Ok;
     }
 
@@ -1028,26 +1141,41 @@ namespace {
     // exactly one final report. Default mode tears the instance
     // down; no-refresh rolls it back to the direct config and
     // the permanent worker keeps it for the next cycle.
-    void RunSplitCycle(const InstancePtr &s, SessionPtr cycle, StartParams params,
+    void RunSplitCycle(InstancePtr s, SessionPtr cycle, StartParams params,
                        UiCallbacks ui) {
         s->flushTimer.start();
         s->appDir = params.appDir;
-        if (params.noRefresh) {
-            s->socksPort = params.fixedSocksPort;
-            if (s->daemonPort <= 0) s->daemonPort = params.fixedDaemonPort;
-        }
+        if (params.span <= 0) params.span = NekoRay::splitstats::SplitPortSpan(params.apps);
+        AssignSlots(params);
+        if (params.captureApps.isEmpty()) params.captureApps = params.apps;
+        cycle->appliedParams = params;
         auto finish = [&](FinalKind kind, const QString &msg = QString(), int code = -1) {
-            // Final stats poll (deltas up to now), then freeze.
             PollStats(s, cycle, ui);
             cycle->stats.Freeze();
             if (ui.stats) ui.stats(ToUiSnapshot(cycle->stats.snapshot()));
             if (params.noRefresh) {
-                cycle->directRestored = RollbackToDirect(s, params, ui);
+                // Engine off, relay switches to a direct generation;
+                // profile generation drains for existing connections.
+                if (s->engineLaunched || s->configWritten) StopEngine(s, ui);
                 cycle->engineStopped = s->engineStopped;
+                InstancePtr directGen; QString derr;
+                if (StartGeneration(directGen, cycle, params, ui, true, &derr) == StepResult::Ok) {
+                    if (cycle->relay) cycle->relay->SetAllTargets(directGen->socksPort);
+                    if (cycle->draining) TeardownCoreOnly(cycle->draining, ui);
+                    cycle->draining = s;
+                    s = directGen;
+                    cycle->directRestored = true;
+                } else {
+                    cycle->directRestored = false;
+                    ui.log(QObject::tr("[Split] WARNING: direct generation failed (%1)").arg(derr));
+                }
             } else {
                 TeardownInstance(s, ui);
                 cycle->engineStopped = s->engineStopped;
+                if (cycle->draining) TeardownCoreOnly(cycle->draining, ui);
+                if (cycle->relay) cycle->relay->Stop();
             }
+            cycle->finalInstance = s;
             cycle->finalKind = kind;
             cycle->finalMsg = msg;
             cycle->finalCode = code;
@@ -1055,91 +1183,51 @@ namespace {
             ui.final();
         };
         auto fail = [&](const QString &msg) { finish(FinalKind::StartFailed, msg); };
-
-        cycle->statsApps = params.apps;
-        cycle->stats.Reset(params.apps); // published on Running/polls/freeze
-
+        cycle->statsApps = PaddedApps(params);
+        cycle->stats.Reset(cycle->statsApps);
         QString err;
-        if (!PrecheckEngine(params, &err)) {
-            fail(err);
-            return;
-        }
-        if (Cancelled(cycle)) {
-            finish(FinalKind::CleanStop);
-            return;
-        }
-
-        // Private profile instance. Default mode: fresh ports.
-        // No-refresh: the fixed startup port, daemon reused.
+        if (!PrecheckEngine(params, &err)) { fail(err); return; }
+        if (Cancelled(cycle)) { finish(FinalKind::CleanStop); return; }
         if (!params.noRefresh) {
-            const int span = NekoRay::splitstats::SplitPortSpan(params.apps);
-            QString allocDetail;
-            s->socksPort = AllocSplitBasePort(span, params.avoidPorts, &allocDetail);
-            if (s->socksPort > 0) {
-                QList<int> daemonAvoid = params.avoidPorts;
-                for (int port = s->socksPort; port < s->socksPort + span; port++)
-                    daemonAvoid << port;
-                s->daemonPort = AllocSinglePort(daemonAvoid);
-            }
-            if (s->socksPort <= 0 || s->daemonPort <= 0 ||
-                s->socksPort == s->daemonPort) {
-                ui.log("[AppMode] port allocation failed: " +
-                       (allocDetail.isEmpty() ? QStringLiteral("daemon port")
-                                              : allocDetail));
-                fail(QObject::tr("could not allocate local ports."));
+            QString detail;
+            params.relayBase = AllocSplitBasePort(params.span, params.avoidPorts, &detail);
+            if (params.relayBase <= 0) { fail(QObject::tr("could not allocate local ports.")); return; }
+            InstancePtr gen;
+            auto step0 = StartGeneration(gen, cycle, params, ui, false, &err);
+            if (step0 != StepResult::Ok) {
+                if (gen) TeardownCoreOnly(gen, ui);
+                if (step0 == StepResult::Cancelled) finish(FinalKind::CleanStop); else fail(err);
                 return;
             }
-            ui.log(QStringLiteral("[AppMode] Split ports: base %1, span %2, "
-                                  "daemon %3")
-                       .arg(s->socksPort).arg(span).arg(s->daemonPort));
-        }
-        QSharedPointer<NekoRay::BuildConfigResult> result;
-        QJsonObject coreConfig;
-        if (!BuildPrivateProfileConfig(params, s->socksPort, &result, &coreConfig, &err)) {
-            fail(err);
-            return;
-        }
-        if (Cancelled(cycle)) {
-            finish(FinalKind::CleanStop);
-            return;
-        }
-        if (!EnsureDaemon(s, cycle, params, ui, &err)) {
-            if (Cancelled(cycle)) {
-                finish(FinalKind::CleanStop);
-            } else {
-                fail(err);
+            s = gen;
+            cycle->relay = std::make_shared<NekoRay::splitrelay::SplitRelay>();
+            std::string rerr;
+            if (!cycle->relay->Start(params.relayBase, params.span, s->socksPort, &rerr)) {
+                fail(QObject::tr("live-edit relay failed: %1").arg(QString::fromStdString(rerr)));
+                return;
             }
-            return;
+        } else {
+            // Permanent relay already fronting direct generation;
+            // switch it to a fresh profile generation.
+            InstancePtr gen;
+            auto step0 = StartGeneration(gen, cycle, params, ui, false, &err);
+            if (step0 != StepResult::Ok) {
+                if (gen) TeardownCoreOnly(gen, ui);
+                if (step0 == StepResult::Cancelled) finish(FinalKind::CleanStop); else fail(err);
+                return;
+            }
+            if (cycle->draining) TeardownCoreOnly(cycle->draining, ui);
+            cycle->draining = s;
+            s = gen;
+            if (cycle->relay) cycle->relay->SetAllTargets(s->socksPort);
         }
-        // No-refresh: unload the direct config before loading
-        // the profile config on the same daemon/port. A failure
-        // from here rolls back to direct (finish), main untouched.
-        StopLoadedConfig(s);
-        auto step = LoadProfileAndExts(s, cycle, params, ui, result, coreConfig, &err);
-        if (step == StepResult::Cancelled) {
-            finish(FinalKind::CleanStop);
-            return;
-        }
-        if (step == StepResult::Failed) {
-            fail(err);
-            return;
-        }
-
-        step = LaunchEngine(s, cycle, params, ui, &err);
-        if (step == StepResult::Cancelled) {
-            finish(FinalKind::CleanStop);
-            return;
-        }
-        if (step == StepResult::Failed) {
-            fail(err);
-            return;
-        }
-
+        auto step = LaunchEngine(s, cycle, params, ui, &err);
+        if (step == StepResult::Cancelled) { finish(FinalKind::CleanStop); return; }
+        if (step == StepResult::Failed) { fail(err); return; }
         cycle->reachedRunning.store(true);
         cycle->statsTimer.restart();
         if (ui.stats) ui.stats(ToUiSnapshot(cycle->stats.snapshot()));
-        ui.running(s->socksPort, RunningStatusText(params));
-
+        ui.running(params.relayBase, RunningStatusText(params));
         // Monitor until stop is requested or a piece dies.
         QElapsedTimer enginePoll;
         enginePoll.start();
@@ -1180,8 +1268,8 @@ namespace {
             if (cycle->statsTimer.isValid() && cycle->statsTimer.elapsed() >= 1000) {
                 PollStats(s, cycle, ui);
             }
-            // mod22 config-change reload (no-refresh only).
-            if (params.noRefresh) {
+            // mod45 live edit reload (both modes).
+            {
                 StartParams reloadParams;
                 bool haveReload = false;
                 {
@@ -1221,6 +1309,8 @@ namespace {
 
     struct PermanentPrivate {
         InstancePtr instance = std::make_shared<PrivateInstance>();
+        std::shared_ptr<NekoRay::splitrelay::SplitRelay> relay;
+        InstancePtr draining;
         StartParams baseParams; // appDir/token/isNekoBox/fixed ports
         UiCallbacks baseUi;
         std::mutex mutex;
@@ -1245,10 +1335,18 @@ namespace {
         auto s = p->instance;
         s->flushTimer.start();
         s->appDir = p->baseParams.appDir;
-        s->socksPort = p->baseParams.fixedSocksPort;
-        s->daemonPort = p->baseParams.fixedDaemonPort;
         QString err;
-        const bool ok = EnsureDirectPrivate(s, p->baseParams, p->baseUi, &err);
+        bool ok = false;
+        {
+            InstancePtr gen;
+            if (StartGeneration(gen, nullptr, p->baseParams, p->baseUi, true, &err) == StepResult::Ok) {
+                s = gen; p->instance = s;
+                p->relay = std::make_shared<NekoRay::splitrelay::SplitRelay>();
+                std::string rerr;
+                ok = p->relay->Start(p->baseParams.relayBase, p->baseParams.span, s->socksPort, &rerr);
+                if (!ok) err = QString::fromStdString(rerr);
+            }
+        }
         p->initialOk.store(ok);
         p->initialDone.store(true, std::memory_order_release);
         if (ok) {
@@ -1257,7 +1355,7 @@ namespace {
                                       "to it in the main connection permanently; "
                                       "Split on/off will not reload the main "
                                       "connection.")
-                              .arg(s->socksPort));
+                              .arg(p->baseParams.relayBase));
         } else {
             p->baseUi.log(QObject::tr("[Split] WARNING: no-refresh private direct "
                                       "instance did not start (%1). It is retried "
@@ -1282,12 +1380,22 @@ namespace {
                 }
             }
             if (have && cmd.type == PermanentPrivate::Command::Type::Shutdown) {
+                if (p->relay) p->relay->Stop();
                 TeardownInstance(s, p->baseUi);
+                if (p->draining) TeardownCoreOnly(p->draining, p->baseUi);
                 p->shutdownDone.store(true, std::memory_order_release);
                 return;
             }
             if (have && cmd.type == PermanentPrivate::Command::Type::Start) {
+                cmd.session->relay = p->relay;
+                cmd.session->draining = p->draining;
+                cmd.params.relayBase = p->baseParams.relayBase;
+                cmd.params.span = p->baseParams.span;
+                cmd.params.slotMap = p->baseParams.slotMap;
                 RunSplitCycle(s, cmd.session, cmd.params, cmd.ui);
+                if (cmd.session->finalInstance) s = cmd.session->finalInstance;
+                p->instance = s;
+                p->draining = cmd.session->draining;
                 retryTimer.restart();
                 retryIntervalMs = 5000;
                 continue;
@@ -1301,11 +1409,18 @@ namespace {
                 retryTimer.elapsed() >= retryIntervalMs) {
                 retryTimer.restart();
                 QString retryErr;
-                if (EnsureDirectPrivate(s, p->baseParams, p->baseUi, &retryErr)) {
+                InstancePtr gen;
+                const bool retryOk = StartGeneration(gen, nullptr, p->baseParams, p->baseUi, true, &retryErr) == StepResult::Ok;
+                if (retryOk) {
+                    if (p->relay) p->relay->SetAllTargets(gen->socksPort);
+                    if (p->draining) TeardownCoreOnly(p->draining, p->baseUi);
+                    p->draining = s; s = gen; p->instance = s;
+                }
+                if (retryOk) {
                     retryIntervalMs = 5000;
                     p->baseUi.log(QObject::tr("[Split] Private direct instance is "
                                               "back on 127.0.0.1:%1.")
-                                      .arg(s->socksPort));
+                                      .arg(p->baseParams.relayBase));
                 } else {
                     retryIntervalMs = qMin<qint64>(retryIntervalMs * 2, 60000);
                     p->baseUi.log(QObject::tr("[Split] WARNING: private direct "
@@ -1358,11 +1473,9 @@ void MainWindow::startPermanentSplitPrivate() {
         NekoRay::ParseAppRoutingEntries(NekoRay::dataStore->appmode_apps);
     const int span = NekoRay::splitstats::SplitPortSpan(startupApps);
     QString allocDetail;
-    const int socksPort = AllocSplitBasePort(span, avoid, &allocDetail);
-    QList<int> daemonAvoid = avoid;
-    for (int port = socksPort; port < socksPort + span; port++) daemonAvoid << port;
-    const int daemonPort = socksPort > 0 ? AllocSinglePort(daemonAvoid) : 0;
-    if (socksPort <= 0 || daemonPort <= 0) {
+    const int socksPort = AllocSplitBasePort(span, avoid, &allocDetail); // relay base
+    const int daemonPort = socksPort; // generations alloc own daemon ports
+    if (socksPort <= 0) {
         // Fail open to default behavior rather than chaining to
         // a port nothing can listen on.
         NekoRay::dataStore->split_no_refresh_effective = false;
@@ -1374,9 +1487,9 @@ void MainWindow::startPermanentSplitPrivate() {
     }
 
     int exclusionCount = 0;
-    const QString exclusionSnapshot = NekoRay::SplitExclusionSnapshot(
-        NekoRay::ParseAppRoutingEntries(NekoRay::dataStore->appmode_apps),
-        &exclusionCount);
+    const QString exclusionSnapshot = NekoRay::SerializeAppRoutingEntries(
+        NekoRay::splitstats::SplitCaptureSupersetApps(startupApps));
+    exclusionCount = startupApps.size();
     NekoRay::dataStore->split_socks_port = socksPort;
     NekoRay::dataStore->split_exclusion_entries = exclusionSnapshot;
     NekoRay::dataStore->split_exclusion_count = exclusionCount;
@@ -1392,6 +1505,10 @@ void MainWindow::startPermanentSplitPrivate() {
     p->baseParams.fixedDaemonPort = daemonPort;
     p->baseParams.apps = startupApps;
     p->baseParams.avoidPorts = avoid;
+    p->baseParams.span = span;
+    p->baseParams.relayBase = socksPort;
+    p->baseParams.captureApps = startupApps;
+    AssignSlots(p->baseParams);
     p->baseUi.log = [this](const QString &block) {
         runOnUiThread([this, block] { show_log_impl(block); });
     };
@@ -1474,7 +1591,7 @@ void MainWindow::openAppModeDialog() {
 namespace {
     // Shared Split start/reload validation + params from the
     // saved panel settings. UI thread only.
-    bool BuildSplitStartParams(StartParams *params, QString *errorOut) {
+    bool BuildSplitStartParams(StartParams *params, QString *errorOut, bool allowNoEnabled = false) {
         auto ent = NekoRay::profileManager->GetProfile(NekoRay::dataStore->appmode_profile_id);
         if (ent == nullptr) {
             if (errorOut != nullptr)
@@ -1488,7 +1605,7 @@ namespace {
             return false;
         }
         auto apps = NekoRay::ParseAppRoutingEntries(NekoRay::dataStore->appmode_apps);
-        if (NekoRay::appmode::EnabledAppCount(apps) == 0) {
+        if (!allowNoEnabled && NekoRay::appmode::EnabledAppCount(apps) == 0) {
             if (errorOut != nullptr)
                 *errorOut = QObject::tr("no enabled apps; add at least one app or folder first.");
             return false;
@@ -1554,19 +1671,7 @@ bool MainWindow::startAppMode(QString *errorOut) {
         return false;
     };
     if (appModeState == AppModeState::Running) {
-        // mod22 no-refresh: Start while Running applies a changed
-        // Split config to the private instance only. Default
-        // mode keeps the mod15-21 no-op (edits apply next Start).
-        if (NekoRay::dataStore->split_no_refresh_effective) {
-            StartParams params;
-            QString validationError;
-            if (BuildSplitStartParams(&params, &validationError) &&
-                SplitConfigKey(params) == appModeAppliedConfigKey) {
-                return true; // nothing changed: keep running as-is
-            }
-            return restartAppModeForConfigChange(errorOut);
-        }
-        return true;
+        return applyLiveSplitEdit(errorOut); // mod45 both modes
     }
     if (appModeState == AppModeState::Starting) return true;
     if (appModeState == AppModeState::Stopping) {
@@ -1591,6 +1696,7 @@ bool MainWindow::startAppMode(QString *errorOut) {
     currentSession = session;
     appModeProfileId = params.ent->id;
     appModeAppliedConfigKey = SplitConfigKey(params);
+    snapshotAppliedSplitSettings();
     publishSplitStats(ResetStatsSnapshot(params.apps));
     setAppModeState(AppModeState::Starting, tr("Split connection starting…"));
     show_log_impl(tr("[AppMode] Starting: %1 app entr%2 through %3 (ProxiFyre engine, "
@@ -1607,9 +1713,9 @@ bool MainWindow::startAppMode(QString *errorOut) {
                      "through the Split config."));
 
     int exclusionCount = 0;
-    const QString exclusionSnapshot = NekoRay::SplitExclusionSnapshot(
-        NekoRay::SplitEntriesWithEffectiveModes(params.apps, params.options.domainRules),
-        &exclusionCount);
+    const QString exclusionSnapshot = NekoRay::SerializeAppRoutingEntries(
+        NekoRay::splitstats::SplitCaptureSupersetApps(params.apps));
+    exclusionCount = params.apps.size();
     const bool noRefresh = params.noRefresh;
     const quint64 gen = session->generation;
     UiCallbacks ui;
@@ -1669,6 +1775,9 @@ bool MainWindow::startAppMode(QString *errorOut) {
             if (currentSession == nullptr || currentSession->generation != gen) return;
             if (appModeState != AppModeState::Running) return;
             appModeProfileId = profileId;
+            appModeLiveApplying = false; appModeLiveLastOk = true;
+            appModeLiveLastError.clear(); appModeLiveResultSeq++;
+            snapshotAppliedSplitSettings();
             setAppModeState(AppModeState::Running, statusText);
             show_log_impl(tr("[Split] Changed Split config applied: %1 Main "
                              "connection was not reloaded.")
@@ -1678,6 +1787,10 @@ bool MainWindow::startAppMode(QString *errorOut) {
     ui.reloadFailed = [this, gen](const QString &error) {
         runOnUiThread([this, gen, error] {
             if (currentSession == nullptr || currentSession->generation != gen) return;
+            appModeLiveApplying = false; appModeLiveLastOk = false;
+            appModeLiveLastError = error; appModeLiveResultSeq++;
+            restoreAppliedSplitSettings();
+            appModeAppliedConfigKey.clear();
             show_log_impl(tr("[Split] Changed Split config was not applied (%1); "
                              "the previous Split config keeps running.")
                               .arg(error));
@@ -1709,44 +1822,57 @@ bool MainWindow::startAppMode(QString *errorOut) {
 #endif
 }
 
+void MainWindow::snapshotAppliedSplitSettings() {
+    auto *ds = NekoRay::dataStore;
+    appModeAppliedApps = ds->appmode_apps;
+    appModeAppliedRules = ds->appmode_domain_rules;
+    appModeAppliedGroups = ds->appmode_domain_groups;
+    appModeAppliedProfileSetting = ds->appmode_profile_id;
+    appModeAppliedChildren = ds->appmode_include_children;
+    appModeAppliedBypassLan = ds->appmode_bypass_lan;
+}
+void MainWindow::restoreAppliedSplitSettings() {
+    auto *ds = NekoRay::dataStore;
+    ds->appmode_apps = appModeAppliedApps;
+    ds->appmode_domain_rules = appModeAppliedRules;
+    ds->appmode_domain_groups = appModeAppliedGroups;
+    ds->appmode_profile_id = appModeAppliedProfileSetting;
+    ds->appmode_include_children = appModeAppliedChildren;
+    ds->appmode_bypass_lan = appModeAppliedBypassLan;
+    ds->Save();
+}
 bool MainWindow::restartAppModeForConfigChange(QString *errorOut) {
+    return applyLiveSplitEdit(errorOut);
+}
+bool MainWindow::applyLiveSplitEdit(QString *errorOut) {
     auto failNow = [&](const QString &msg) {
         if (errorOut != nullptr) *errorOut = msg;
         show_log_impl("[Split] " + msg);
         return false;
     };
-    if (!NekoRay::dataStore->split_no_refresh_effective) {
-        return failNow(tr("Split config changes apply on the next Start "
-                          "(no-refresh mode is off)."));
-    }
-    if (appModeState != AppModeState::Running || currentSession == nullptr) {
-        return failNow(tr("Split connection is not running; the saved config "
-                          "applies on the next Start."));
-    }
+    if (appModeLiveApplying)
+        return failNow(tr("a live Split change is already applying; wait for Rule changed!"));
+    if (appModeState != AppModeState::Running || currentSession == nullptr)
+        return failNow(tr("Split connection is not running."));
 #ifndef Q_OS_WIN
     return failNow(tr("Split connection is Windows-only (ProxiFyre / Windows Packet Filter)."));
 #else
     StartParams params;
     QString validationError;
-    if (!BuildSplitStartParams(&params, &validationError)) {
+    if (!BuildSplitStartParams(&params, &validationError, true))
         return failNow(validationError);
-    }
+    if (SplitConfigKey(params) == appModeAppliedConfigKey) return true;
     auto session = currentSession;
     {
         std::lock_guard<std::mutex> lock(session->reloadMutex);
-        if (session->reloadPending) {
-            return failNow(tr("a Split config change is already being applied."));
-        }
+        if (session->reloadPending)
+            return failNow(tr("a live Split change is already applying."));
         session->reloadParams = params;
         session->reloadPending = true;
     }
+    appModeLiveApplying = true;
     appModeAppliedConfigKey = SplitConfigKey(params);
-    // The worker picks this up in its monitor loop and restarts
-    // only the private profile part (engine too if apps/options
-    // changed). State stays Running; completion/failure lands
-    // in the status text and log, failure after teardown rolls
-    // back to direct with Split stopped.
-    show_log_impl(tr("[Split] Applying changed Split config…"));
+    show_log_impl(tr("[Split] Applying live change…"));
     return true;
 #endif
 }
