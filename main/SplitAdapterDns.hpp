@@ -205,14 +205,24 @@ namespace NekoRay::splitdns {
     inline bool SnapshotPointsAtLocal(const QList<AdapterDns> &snapshot,
                                       bool checkV6) {
         if (snapshot.isEmpty()) return false;
+        // mod58: netsh cannot set a family that is unbound on an
+        // adapter (IPv6 unticked, virtual NICs). Such an adapter
+        // reports no servers for it, so it cannot leak there and
+        // must not roll back the whole switch.
+        bool anyLocal = false;
         for (const auto &a : snapshot) {
-            if (!a.v4Static || a.v4Servers != QStringList{QStringLiteral("127.0.0.1")})
-                return false;
-            if (checkV6 &&
-                (!a.v6Static || a.v6Servers != QStringList{QStringLiteral("::1")}))
-                return false;
+            if (!a.v4Servers.isEmpty()) {
+                if (!a.v4Static || a.v4Servers != QStringList{QStringLiteral("127.0.0.1")})
+                    return false;
+                anyLocal = true;
+            }
+            if (checkV6 && !a.v6Servers.isEmpty()) {
+                if (!a.v6Static || a.v6Servers != QStringList{QStringLiteral("::1")})
+                    return false;
+                anyLocal = true;
+            }
         }
-        return true;
+        return anyLocal;
     }
 
     inline QString BatQuote(const QString &s) {
@@ -228,9 +238,10 @@ namespace NekoRay::splitdns {
         lines << QStringLiteral("set LOG=") + BatQuote(logPath);
         lines << QStringLiteral("echo === Nekoray Split adapter DNS apply === > %LOG%");
         for (const auto &a : snapshot) {
+            if (!a.v4Servers.isEmpty())
             lines << QStringLiteral("netsh interface ipv4 set dnsservers name=%1 source=static address=127.0.0.1 register=primary validate=no >> %LOG% 2>&1")
                          .arg(BatQuote(a.alias));
-            if (setV6)
+            if (setV6 && !a.v6Servers.isEmpty())
                 lines << QStringLiteral("netsh interface ipv6 set dnsservers name=%1 source=static address=::1 register=primary validate=no >> %LOG% 2>&1")
                              .arg(BatQuote(a.alias));
         }
@@ -253,7 +264,7 @@ namespace NekoRay::splitdns {
                     lines << QStringLiteral("netsh interface ipv4 add dnsservers name=%1 address=%2 index=%3 validate=no >> %LOG% 2>&1")
                                  .arg(BatQuote(a.alias), a.v4Servers[i],
                                       QString::number(i + 1));
-            } else {
+            } else if (!a.v4Servers.isEmpty()) {
                 lines << QStringLiteral("netsh interface ipv4 set dnsservers name=%1 source=dhcp >> %LOG% 2>&1")
                              .arg(BatQuote(a.alias));
             }
@@ -264,7 +275,7 @@ namespace NekoRay::splitdns {
                     lines << QStringLiteral("netsh interface ipv6 add dnsservers name=%1 address=%2 index=%3 validate=no >> %LOG% 2>&1")
                                  .arg(BatQuote(a.alias), a.v6Servers[i],
                                       QString::number(i + 1));
-            } else {
+            } else if (!a.v6Servers.isEmpty()) {
                 lines << QStringLiteral("netsh interface ipv6 set dnsservers name=%1 source=dhcp >> %LOG% 2>&1")
                              .arg(BatQuote(a.alias));
             }
@@ -391,6 +402,9 @@ namespace NekoRay::splitdns {
     };
 
     struct FakeIpPolicy {
+        // mod58: Chrome Local Network Access treats 198.18.0.0/15
+        // as loopback and blocks it for public pages.
+        bool allowFake = true;
         QList<AppRoutingEntry> apps;       // incl. @catchall
         QList<SplitDomainRule> domainRules; // effective rules
         QStringList bootstrapHosts;         // never faked
@@ -521,9 +535,9 @@ namespace NekoRay::splitdns {
     }
 
     // The mod56 decision. hostname = query name.
-    inline DnsDecision DecideDns(const FakeIpPolicy &policy,
-                                 const DnsAttribution &who,
-                                 const QString &hostname) {
+    inline DnsDecision DecideDnsUngated(const FakeIpPolicy &policy,
+                                        const DnsAttribution &who,
+                                        const QString &hostname) {
         const QString host = hostname.trimmed().toLower();
         // Bootstrap/pin hostname and non-fakeable names
         // (localhost, LAN suffixes, IP literals) always
@@ -571,6 +585,17 @@ namespace NekoRay::splitdns {
             !DirectOnlyDomainRule(host, policy.domainRules))
             return DnsDecision::Fake;
         return DnsDecision::RealTunnel;
+    }
+
+    // mod58: with fake-IP off, a would-be fake becomes a real
+    // answer through the tunnel; SNI sniffing still dials by name.
+    inline DnsDecision DecideDns(const FakeIpPolicy &policy,
+                                 const DnsAttribution &who,
+                                 const QString &hostname) {
+        const DnsDecision d = DecideDnsUngated(policy, who, hostname);
+        return d == DnsDecision::Fake && !policy.allowFake
+                   ? DnsDecision::RealTunnel
+                   : d;
     }
 
     // ---- fake / NODATA response synthesis (pure) ----

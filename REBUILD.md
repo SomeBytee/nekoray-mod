@@ -1903,3 +1903,7 @@ until then. Latest/stable/perfect remains mod53.
 ## mod57
 
 SNI/Host sniff-override routed TCP (existing private-core destOverride verified), QUIC UDP/443 block for TCP-routed entries in SplitStats, block outbound ensured in AppMode, sni-rescue connection logging, Domains checkbox label width 92. Harness test/mod57_harness.cpp.
+
+## mod58
+
+User patch mod57-split-dns-fix: SnapshotPointsAtLocal ignores empty family, anyLocal required; FakeIpPolicy.allowFake gate, policy.allowFake=false in ui/app_mode.cpp, routed RealTunnel real answers. Harness test/mod58_harness.cpp.

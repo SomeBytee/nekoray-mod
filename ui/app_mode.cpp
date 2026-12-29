@@ -1779,6 +1779,7 @@ namespace {
         policy.originalServers = cycle->originalDnsServers;
         policy.map = cycle->fakeIpMap;
         policy.includeChildren = params.options.includeChildren;
+        policy.allowFake = false; // mod58: Chrome blocks 198.18/15
         return policy;
     }
     void EnsureAdapterDns(const InstancePtr &s, const SessionPtr &cycle,
@@ -1875,19 +1876,9 @@ namespace {
         cycle->adapterDnsApplied = true;
         ApplyTiming(QStringLiteral("adapter-dns ensure TOTAL"),
                     adapterTimer.elapsed());
-        ui.log(QObject::tr("[Split] DNS fake-IP ON: attributable "
-                           "routed apps get fake A 198.18.0.0/15 / "
-                           "AAAA 2001:db8::/32 (TTL 60, HTTPS/SVCB "
-                           "NODATA), the relay rewrites the fake "
-                           "dest to the hostname and the private "
-                           "core dials by name through the pinned "
-                           "Split config. Direct/unlisted keep the "
-                           "original adapter resolver; Dnscache "
-                           "tunnels real answers (Everything off) "
-                           "or fakes (Everything routed on). "
-                           "Browser Secure DNS/DoH bypasses "
-                           "fake-IP: turn it off in the browser "
-                           "if icons stay broken."));
+        ui.log(QObject::tr("[Split] DNS adapter switched: routed "
+                           "lookups get real answers through the "
+                           "Split config (fake-IP off)."));
         // No extra flush: the elevated apply script already
         // flushed after the switch.
     }
