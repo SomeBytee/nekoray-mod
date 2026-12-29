@@ -1423,49 +1423,29 @@ index 75bd037..b7a10c0 100644
  include(cmake/windows/generate_product_version.cmake)
  generate_product_version(
 diff --git a/db/ConfigBuilder.cpp b/db/ConfigBuilder.cpp
-new file mode 100644
---- /dev/null
+--- a/db/ConfigBuilder.cpp
 +++ b/db/ConfigBuilder.cpp
-@@ -0,0 +1,1546 @@
-+#include "db/ConfigBuilder.hpp"
-+#include "db/Database.hpp"
-+#include "fmt/includes.h"
-+#include "fmt/Preset.hpp"
-+#include "main/QJS.hpp"
+@@ -3,10 +3,16 @@
+ #include "fmt/includes.h"
+ #include "fmt/Preset.hpp"
+ #include "main/QJS.hpp"
 +#include "main/GamesCompat.hpp"
 +#include "main/SplitExclusion.hpp"
 +#include "main/SplitStats.hpp"
 +#include "main/VpnToggle.hpp"
-+
-+#include <QApplication>
-+#include <QFile>
-+#include <QFileInfo>
+ 
+ #include <QApplication>
+ #include <QFile>
+ #include <QFileInfo>
 +#include <QJsonDocument>
 +#include <algorithm>
-+
-+#define BOX_UNDERLYING_DNS NekoRay::dataStore->core_box_underlying_dns.isEmpty() ? "underlying://0.0.0.0" : NekoRay::dataStore->core_box_underlying_dns
-+#define BOX_UNDERLYING_DNS_EXPORT NekoRay::dataStore->core_box_underlying_dns.isEmpty() ? (status->forExport ? "local" : "underlying://0.0.0.0") : NekoRay::dataStore->core_box_underlying_dns
-+
-+namespace NekoRay {
-+
-+    QStringList getAutoBypassExternalProcessPaths(const QSharedPointer<BuildConfigResult> &result) {
-+        QStringList paths;
-+        for (const auto &ext: result->exts) {
-+            auto path = ext.first.program;
-+            if (path.trimmed().isEmpty()) continue;
-+            paths << path.replace("\\", "/");
-+        }
-+        return paths;
-+    }
-+
-+    QString genTunName() {
-+        auto tun_name = "nekoray-tun";
-+#ifdef Q_OS_MACOS
-+        tun_name = "utun9";
-+#endif
-+        return tun_name;
-+    }
-+
+ 
+ #define BOX_UNDERLYING_DNS NekoRay::dataStore->core_box_underlying_dns.isEmpty() ? "underlying://0.0.0.0" : NekoRay::dataStore->core_box_underlying_dns
+ #define BOX_UNDERLYING_DNS_EXPORT NekoRay::dataStore->core_box_underlying_dns.isEmpty() ? (status->forExport ? "local" : "underlying://0.0.0.0") : NekoRay::dataStore->core_box_underlying_dns
+@@ -31,6 +37,185 @@ namespace NekoRay {
+         return tun_name;
+     }
+ 
 +    // mod4: Proxifier compatibility forces sniffing with destination
 +    // override on every inbound, for every profile type (incl. external
 +    // cores reached through the SOCKS mapping outbound).
@@ -1645,36 +1625,21 @@ new file mode 100644
 +               !status->forExport && status->excludeSplit;
 +    }
 +
-+    void MergeJson(const QJsonObject &custom, QJsonObject &outbound) {
-+        // 合并
-+        if (custom.isEmpty()) return;
-+        for (const auto &key: custom.keys()) {
-+            if (outbound.contains(key)) {
-+                auto v = custom[key];
-+                auto v_orig = outbound[key];
-+                if (v.isObject() && v_orig.isObject()) { // isObject 则合并？
-+                    auto vo = v.toObject();
-+                    QJsonObject vo_orig = v_orig.toObject();
-+                    MergeJson(vo, vo_orig);
-+                    outbound[key] = vo_orig;
-+                } else {
-+                    outbound[key] = v;
-+                }
-+            } else {
-+                outbound[key] = custom[key];
-+            }
-+        }
-+    }
-+
-+    // Common
-+
+     void MergeJson(const QJsonObject &custom, QJsonObject &outbound) {
+         // 合并
+         if (custom.isEmpty()) return;
+@@ -54,13 +239,21 @@ namespace NekoRay {
+ 
+     // Common
+ 
+-    QSharedPointer<BuildConfigResult> BuildConfig(const QSharedPointer<ProxyEntity> &ent, bool forTest, bool forExport) {
 +    QSharedPointer<BuildConfigResult> BuildConfig(const QSharedPointer<ProxyEntity> &ent, bool forTest, bool forExport, bool excludeSplit) {
-+        auto result = QSharedPointer<BuildConfigResult>(new BuildConfigResult);
-+        auto status = QSharedPointer<BuildConfigStatus>(new BuildConfigStatus);
-+        status->ent = ent;
-+        status->result = result;
-+        status->forTest = forTest;
-+        status->forExport = forExport;
+         auto result = QSharedPointer<BuildConfigResult>(new BuildConfigResult);
+         auto status = QSharedPointer<BuildConfigStatus>(new BuildConfigStatus);
+         status->ent = ent;
+         status->result = result;
+         status->forTest = forTest;
+         status->forExport = forExport;
 +        status->excludeSplit = excludeSplit;
 +
 +        if (!forTest && EffectiveSniffingMode() == SniffingMode::DISABLE) {
@@ -1683,179 +1648,49 @@ new file mode 100644
 +                        "especially external-core profiles (AmneziaWG/WireGuard/etc). "
 +                        "Enable Routing Settings -> Proxifier compatibility (force sniffing).");
 +        }
-+
-+        auto customBean = dynamic_cast<fmt::CustomBean *>(ent->bean.get());
-+        if (customBean != nullptr && customBean->core == "internal-full") {
-+            result->coreConfig = QString2QJsonObject(customBean->config_simple);
-+        } else {
-+            if (IS_NEKO_BOX) {
-+                BuildConfigSingBox(status);
-+            } else {
-+                BuildConfigV2Ray(status);
-+            }
-+        }
-+
-+        // apply custom config
-+        MergeJson(QString2QJsonObject(ent->bean->custom_config), result->coreConfig);
-+
-+        // hook.js
-+        if (result->error.isEmpty() && !forTest) {
-+            auto source = qjs::ReadHookJS();
-+            if (!source.isEmpty()) {
-+                qjs::QJS js(source);
-+                auto js_result = js.EvalFunction("hook.hook_core_config", QJsonObject2QString(result->coreConfig, true));
-+                auto js_result_json = QString2QJsonObject(js_result);
-+                if (!js_result_json.isEmpty() && result->coreConfig != js_result_json) {
-+                    MW_show_log("hook.js modified your " + software_core_name + " json config.");
-+                    result->coreConfig = js_result_json;
-+                }
-+            }
-+        }
-+        return result;
-+    }
-+
-+    QString BuildChain(int chainId, const QSharedPointer<BuildConfigStatus> &status) {
-+        // Make list
-+        QList<QSharedPointer<ProxyEntity>> ents;
-+        auto ent = status->ent;
-+        auto result = status->result;
-+
-+        if (ent->type == "chain") {
-+            auto list = ent->ChainBean()->list;
-+            std::reverse(std::begin(list), std::end(list));
-+            for (auto id: list) {
-+                ents += profileManager->GetProfile(id);
-+                if (ents.last() == nullptr) {
-+                    status->result->error = QString("chain missing ent: %1").arg(id);
-+                    return {};
-+                }
-+                if (ents.last()->type == "chain") {
-+                    status->result->error = QString("chain in chain is not allowed: %1").arg(id);
-+                    return {};
-+                }
-+            }
-+        } else {
-+            ents += ent;
-+        }
-+
-+        // BuildChain
-+        QString chainTagOut = BuildChainInternal(0, ents, status);
-+
-+        // Chain ent traffic stat
-+        if (ents.length() > 1) {
-+            status->ent->traffic_data->id = status->ent->id;
-+            status->ent->traffic_data->tag = chainTagOut.toStdString();
-+            status->result->outboundStats += status->ent->traffic_data;
-+        }
-+
-+        return chainTagOut;
-+    }
-+
-+#define DOMAIN_USER_RULE                                                             \
-+    for (const auto &line: SplitLinesSkipSharp(dataStore->routing->proxy_domain)) {  \
-+        if (dataStore->dns_routing) status->domainListDNSRemote += line;             \
-+        status->domainListRemote += line;                                            \
-+    }                                                                                \
-+    for (const auto &line: SplitLinesSkipSharp(dataStore->routing->direct_domain)) { \
-+        if (dataStore->dns_routing) status->domainListDNSDirect += line;             \
-+        status->domainListDirect += line;                                            \
-+    }                                                                                \
-+    for (const auto &line: SplitLinesSkipSharp(dataStore->routing->block_domain)) {  \
-+        status->domainListBlock += line;                                             \
-+    }
-+
-+#define IP_USER_RULE                                                             \
-+    for (const auto &line: SplitLinesSkipSharp(dataStore->routing->block_ip)) {  \
-+        status->ipListBlock += line;                                             \
-+    }                                                                            \
-+    for (const auto &line: SplitLinesSkipSharp(dataStore->routing->proxy_ip)) {  \
-+        status->ipListRemote += line;                                            \
-+    }                                                                            \
-+    for (const auto &line: SplitLinesSkipSharp(dataStore->routing->direct_ip)) { \
-+        status->ipListDirect += line;                                            \
-+    }
-+
-+    // V2Ray
-+
-+    void BuildConfigV2Ray(const QSharedPointer<BuildConfigStatus> &status) {
-+        // Log
-+        auto logObj = QJsonObject{{"loglevel", dataStore->log_level}};
-+        status->result->coreConfig.insert("log", logObj);
-+
-+        // Inbounds
+ 
+         auto customBean = dynamic_cast<fmt::CustomBean *>(ent->bean.get());
+         if (customBean != nullptr && customBean->core == "internal-full") {
+@@ -161,12 +354,14 @@ namespace NekoRay {
+         status->result->coreConfig.insert("log", logObj);
+ 
+         // Inbounds
 +        auto sniffMode = EffectiveSniffingMode();
-+        QJsonObject sniffing{
+         QJsonObject sniffing{
+-            {"destOverride", dataStore->fake_dns ? QJsonArray{"fakedns", "http", "tls", "quic"}
+-                                                 : QJsonArray{"http", "tls", "quic"}},
 +            {"destOverride", (dataStore->fake_dns || dataStore->proxifier_compat)
 +                                 ? QJsonArray{"fakedns", "http", "tls", "quic"}
 +                                 : QJsonArray{"http", "tls", "quic"}},
-+            {"enabled", true},
-+            {"metadataOnly", false},
+             {"enabled", true},
+             {"metadataOnly", false},
+-            {"routeOnly", dataStore->sniffing_mode == SniffingMode::FOR_ROUTING},
 +            {"routeOnly", sniffMode == SniffingMode::FOR_ROUTING},
-+        };
-+
-+        // socks-in
-+        if (IsValidPort(dataStore->inbound_socks_port) && !status->forTest) {
-+            QJsonObject inboundObj;
-+            inboundObj["tag"] = "socks-in";
-+            inboundObj["protocol"] = "socks";
-+            inboundObj["listen"] = dataStore->inbound_address;
-+            inboundObj["port"] = dataStore->inbound_socks_port;
-+            QJsonObject socksSettings = {{"udp", true}};
+         };
+ 
+         // socks-in
+@@ -177,7 +372,7 @@ namespace NekoRay {
+             inboundObj["listen"] = dataStore->inbound_address;
+             inboundObj["port"] = dataStore->inbound_socks_port;
+             QJsonObject socksSettings = {{"udp", true}};
+-            if (dataStore->fake_dns || dataStore->sniffing_mode != SniffingMode::DISABLE) {
 +            if (dataStore->fake_dns || sniffMode != SniffingMode::DISABLE) {
-+                inboundObj["sniffing"] = sniffing;
-+            }
-+            if (dataStore->inbound_auth->NeedAuth()) {
-+                socksSettings["auth"] = "password";
-+                socksSettings["accounts"] = QJsonArray{
-+                    QJsonObject{
-+                        {"user", dataStore->inbound_auth->username},
-+                        {"pass", dataStore->inbound_auth->password},
-+                    },
-+                };
-+            }
-+            inboundObj["settings"] = socksSettings;
-+            status->inbounds += inboundObj;
-+        }
-+        // http-in
-+        if (IsValidPort(dataStore->inbound_http_port) && !status->forTest) {
-+            QJsonObject inboundObj;
-+            inboundObj["tag"] = "http-in";
-+            inboundObj["protocol"] = "http";
-+            inboundObj["listen"] = dataStore->inbound_address;
-+            inboundObj["port"] = dataStore->inbound_http_port;
+                 inboundObj["sniffing"] = sniffing;
+             }
+             if (dataStore->inbound_auth->NeedAuth()) {
+@@ -199,7 +394,7 @@ namespace NekoRay {
+             inboundObj["protocol"] = "http";
+             inboundObj["listen"] = dataStore->inbound_address;
+             inboundObj["port"] = dataStore->inbound_http_port;
+-            if (dataStore->sniffing_mode != SniffingMode::DISABLE) {
 +            if (dataStore->fake_dns || sniffMode != SniffingMode::DISABLE) {
-+                inboundObj["sniffing"] = sniffing;
-+            }
-+            if (dataStore->inbound_auth->NeedAuth()) {
-+                inboundObj["settings"] = QJsonObject{
-+                    {"accounts", QJsonArray{
-+                                     QJsonObject{
-+                                         {"user", dataStore->inbound_auth->username},
-+                                         {"pass", dataStore->inbound_auth->password},
-+                                     },
-+                                 }},
-+                };
-+            }
-+            status->inbounds += inboundObj;
-+        }
-+
-+        // Outbounds
-+        auto tagProxy = BuildChain(0, status);
-+        if (!status->result->error.isEmpty()) return;
-+
-+        // direct & bypass & block
-+        status->outbounds += QJsonObject{
-+            {"protocol", "freedom"},
-+            {"tag", "direct"},
-+        };
-+        status->outbounds += QJsonObject{
-+            {"protocol", "freedom"},
-+            {"tag", "bypass"},
-+        };
-+        status->outbounds += QJsonObject{
-+            {"protocol", "blackhole"},
-+            {"tag", "block"},
-+        };
+                 inboundObj["sniffing"] = sniffing;
+             }
+             if (dataStore->inbound_auth->NeedAuth()) {
+@@ -232,6 +427,15 @@ namespace NekoRay {
+             {"protocol", "blackhole"},
+             {"tag", "block"},
+         };
 +        // mod18: chain outbound to the private Split instance.
 +        // Split apps that reach this core via System Proxy/VPN are
 +        // routed here (rules prepended at final assembly), so they
@@ -1865,40 +1700,13 @@ new file mode 100644
 +                                                         SplitEntries(status)))
 +                status->outbounds += o;
 +        }
-+
-+        // DNS out
-+        if (!status->forTest) {
-+            QJsonObject dnsOut;
-+            dnsOut["protocol"] = "dns";
-+            dnsOut["tag"] = "dns-out";
-+            QJsonObject dnsOut_settings;
-+            dnsOut_settings["network"] = "tcp";
-+            dnsOut_settings["port"] = 53;
-+            dnsOut_settings["address"] = "8.8.8.8";
-+            dnsOut_settings["userLevel"] = 1;
-+            dnsOut["settings"] = dnsOut_settings;
-+            dnsOut["proxySettings"] = QJsonObject{{"tag", tagProxy},
-+                                                  {"transportLayer", true}};
-+
-+            status->outbounds += dnsOut;
-+            status->routingRules += QJsonObject{
-+                {"type", "field"},
-+                {"port", "53"},
-+                {"inboundTag", QJsonArray{"socks-in", "http-in"}},
-+                {"outboundTag", "dns-out"},
-+            };
-+        }
-+
-+        // custom inbound
-+        if (!status->forTest) QJSONARRAY_ADD(status->inbounds, QString2QJsonObject(dataStore->custom_inbound)["inbounds"].toArray())
-+
-+        status->result->coreConfig.insert("inbounds", status->inbounds);
-+        status->result->coreConfig.insert("outbounds", status->outbounds);
-+
-+        // user rule
-+        if (!status->forTest) {
-+            DOMAIN_USER_RULE
-+            IP_USER_RULE
+ 
+         // DNS out
+         if (!status->forTest) {
+@@ -266,6 +470,14 @@ namespace NekoRay {
+         if (!status->forTest) {
+             DOMAIN_USER_RULE
+             IP_USER_RULE
 +            // mod5: Microsoft domains resolve via remote/FakeDNS too
 +            if (MicrosoftRulesActive() && dataStore->dns_routing) {
 +                status->domainListDNSRemote += MicrosoftServiceDomains();
@@ -1907,61 +1715,13 @@ new file mode 100644
 +            if (GamesRulesActive(status)) {
 +                status->domainListDNSDirect += games::RiotDirectDomains();
 +            }
-+        }
-+
-+        // final add DNS
-+        QJsonObject dns;
-+        QJsonArray dnsServers;
-+
-+        // Remote or FakeDNS
-+        QJsonObject dnsServerRemote;
-+        dnsServerRemote["address"] = dataStore->fake_dns ? "fakedns" : dataStore->remote_dns;
-+        dnsServerRemote["domains"] = QList2QJsonArray<QString>(status->domainListDNSRemote);
-+        dnsServerRemote["queryStrategy"] = dataStore->remote_dns_strategy;
-+        if (!status->forTest) dnsServers += dnsServerRemote;
-+
-+        // Direct
-+        auto directDnsAddress = dataStore->direct_dns;
-+        if (directDnsAddress.contains("://")) {
-+            auto directDnsIp = SubStrBefore(SubStrAfter(directDnsAddress, "://"), "/");
-+            if (IsIpAddress(directDnsIp)) {
-+                status->routingRules.push_front(QJsonObject{
-+                    {"type", "field"},
-+                    {"ip", QJsonArray{directDnsIp}},
-+                    {"outboundTag", "direct"},
-+                });
-+            } else {
-+                status->routingRules.push_front(QJsonObject{
-+                    {"type", "field"},
-+                    {"domain", QJsonArray{directDnsIp}},
-+                    {"outboundTag", "direct"},
-+                });
-+            }
-+        } else if (directDnsAddress != "localhost") {
-+            status->routingRules.push_front(QJsonObject{
-+                {"type", "field"},
-+                {"ip", QJsonArray{directDnsAddress}},
-+                {"outboundTag", "direct"},
-+            });
-+        }
-+        dnsServers += QJsonObject{
-+            {"address", directDnsAddress.replace("https://", "https+local://")},
-+            {"fallbackStrategy", "disabled"},
-+            {"queryStrategy", dataStore->direct_dns_strategy},
-+            {"domains", QList2QJsonArray<QString>(status->domainListDNSDirect)},
-+        };
-+
-+        dns["fallbackStrategy"] = "disabled_if_any_match";
-+        dns["servers"] = dnsServers;
-+        dns["tag"] = "dns";
-+        status->result->coreConfig.insert("dns", dns);
-+
-+        // Routing
-+        QJsonObject routing;
-+        routing["domainStrategy"] = dataStore->domain_strategy;
-+        routing["domainMatcher"] = "mph";
-+        if (status->forTest) routing["domainStrategy"] = "AsIs";
-+
+         }
+ 
+         // final add DNS
+@@ -321,6 +533,84 @@ namespace NekoRay {
+         routing["domainMatcher"] = "mph";
+         if (status->forTest) routing["domainStrategy"] = "AsIs";
+ 
 +        // mod5: app/process rules + Microsoft domain rules come after
 +        // chain-mapping/DNS rules already in routingRules and before
 +        // user domain/IP rules (explicit app choice wins). Process
@@ -2040,249 +1800,40 @@ new file mode 100644
 +            }
 +        }
 +
-+        // final add user rule (block)
-+        QJsonObject routingRule_tmp;
-+        routingRule_tmp["type"] = "field";
-+        routingRule_tmp["outboundTag"] = "block";
-+        if (!status->ipListBlock.isEmpty()) {
-+            auto tmp = routingRule_tmp;
-+            tmp["ip"] = QList2QJsonArray<QString>(status->ipListBlock);
-+            status->routingRules += tmp;
-+        }
-+        if (!status->domainListBlock.isEmpty()) {
-+            auto tmp = routingRule_tmp;
-+            tmp["domain"] = QList2QJsonArray<QString>(status->domainListBlock);
-+            status->routingRules += tmp;
-+        }
-+
-+        // final add user rule (proxy)
-+        routingRule_tmp["outboundTag"] = "proxy";
-+        if (!status->ipListRemote.isEmpty()) {
-+            auto tmp = routingRule_tmp;
-+            tmp["ip"] = QList2QJsonArray<QString>(status->ipListRemote);
-+            status->routingRules += tmp;
-+        }
-+        if (!status->domainListRemote.isEmpty()) {
-+            auto tmp = routingRule_tmp;
-+            tmp["domain"] = QList2QJsonArray<QString>(status->domainListRemote);
-+            status->routingRules += tmp;
-+        }
-+
-+        // final add user rule (bypass)
-+        routingRule_tmp["outboundTag"] = "bypass";
-+        if (!status->ipListDirect.isEmpty()) {
-+            auto tmp = routingRule_tmp;
-+            tmp["ip"] = QList2QJsonArray<QString>(status->ipListDirect);
-+            status->routingRules += tmp;
-+        }
-+        if (!status->domainListDirect.isEmpty()) {
-+            auto tmp = routingRule_tmp;
-+            tmp["domain"] = QList2QJsonArray<QString>(status->domainListDirect);
-+            status->routingRules += tmp;
-+        }
-+
-+        // def_outbound
-+        if (!status->forTest) status->routingRules += QJsonObject{
-+                                  {"type", "field"},
-+                                  {"port", "0-65535"},
-+                                  {"outboundTag", dataStore->routing->def_outbound},
-+                              };
-+
+         // final add user rule (block)
+         QJsonObject routingRule_tmp;
+         routingRule_tmp["type"] = "field";
+@@ -369,9 +659,12 @@ namespace NekoRay {
+                                   {"outboundTag", dataStore->routing->def_outbound},
+                               };
+ 
+-        // final add routing rule
+-        auto routingRules = QString2QJsonObject(dataStore->routing->custom)["rules"].toArray();
+-        if (status->forTest) routingRules = {};
 +        // final add routing rule (Split exclusion first: highest
 +        // precedence, before custom/global and generated rules)
 +        QJsonArray routingRules = status->splitExclusionRules;
 +        auto customRules = QString2QJsonObject(dataStore->routing->custom)["rules"].toArray();
 +        if (status->forTest) customRules = {};
 +        QJSONARRAY_ADD(routingRules, customRules)
-+        if (!status->forTest) QJSONARRAY_ADD(routingRules, QString2QJsonObject(dataStore->custom_route_global)["rules"].toArray())
-+        QJSONARRAY_ADD(routingRules, status->routingRules)
-+        routing["rules"] = routingRules;
-+        status->result->coreConfig.insert("routing", routing);
-+
-+        // Policy & stats
-+        QJsonObject policy;
-+        QJsonObject levels;
-+        QJsonObject level1;
-+        level1["connIdle"] = 30;
-+        levels["1"] = level1;
-+        policy["levels"] = levels;
-+
-+        QJsonObject policySystem;
-+        policySystem["statsOutboundDownlink"] = true;
-+        policySystem["statsOutboundUplink"] = true;
-+        policy["system"] = policySystem;
-+        status->result->coreConfig.insert("policy", policy);
-+        status->result->coreConfig.insert("stats", QJsonObject());
-+    }
-+
-+    QString BuildChainInternal(int chainId, const QList<QSharedPointer<ProxyEntity>> &ents,
-+                               const QSharedPointer<BuildConfigStatus> &status) {
-+        QString chainTag = "c-" + Int2String(chainId);
-+        QString chainTagOut;
-+        bool muxApplied = false;
-+
-+        QString pastTag;
-+        int pastExternalStat = 0;
-+        int index = 0;
-+
-+        for (const auto &ent: ents) {
-+            // tagOut: v2ray outbound tag for a profile
-+            // profile2 (in) (global)   tag g-(id)
-+            // profile1                 tag (chainTag)-(id)
-+            // profile0 (out)           tag (chainTag)-(id) / single: chainTag=g-(id)
-+            auto tagOut = chainTag + "-" + Int2String(ent->id);
-+
-+            // needGlobal: can only contain one?
-+            bool needGlobal = false;
-+
-+            // first profile set as global
-+            auto isFirstProfile = index == ents.length() - 1;
-+            if (isFirstProfile) {
-+                needGlobal = true;
-+                tagOut = "g-" + Int2String(ent->id);
-+            }
-+
-+            // last profile set as "proxy"
-+            if (chainId == 0 && index == 0) {
-+                needGlobal = false;
-+                tagOut = "proxy";
-+            }
-+
-+            // ignoreConnTag
-+            if (index != 0) {
-+                status->result->ignoreConnTag << tagOut;
-+            }
-+
-+            if (needGlobal) {
-+                if (status->globalProfiles.contains(ent->id)) {
-+                    continue;
-+                }
-+                status->globalProfiles += ent->id;
-+            }
-+
-+            if (index > 0) {
-+                // chain rules: past
-+                if (pastExternalStat == 0) {
-+                    auto replaced = status->outbounds.last().toObject();
-+                    if (IS_NEKO_BOX) {
-+                        replaced["detour"] = tagOut;
-+                    } else {
-+                        replaced["proxySettings"] = QJsonObject{
-+                            {"tag", tagOut},
-+                            {"transportLayer", true},
-+                        };
-+                    }
-+                    status->outbounds.removeLast();
-+                    status->outbounds += replaced;
-+                } else {
-+                    if (IS_NEKO_BOX) {
-+                        status->routingRules += QJsonObject{
-+                            {"inbound", QJsonArray{pastTag + "-mapping"}},
-+                            {"outbound", tagOut},
-+                        };
-+                    } else {
-+                        status->routingRules += QJsonObject{
-+                            {"type", "field"},
-+                            {"inboundTag", QJsonArray{pastTag + "-mapping"}},
-+                            {"outboundTag", tagOut},
-+                        };
-+                    }
-+                }
-+            } else {
-+                // index == 0 means last profile in chain / not chain
-+                chainTagOut = tagOut;
-+                status->result->outboundStat = ent->traffic_data;
-+            }
-+
-+            // chain rules: this
-+            auto ext_mapping_port = 0;
-+            auto ext_socks_port = 0;
-+            auto thisExternalStat = ent->bean->NeedExternal(isFirstProfile);
-+            if (thisExternalStat < 0) {
-+                status->result->error = "This configuration cannot be set automatically, please try another.";
-+                return {};
-+            }
-+
-+            // determine port
-+            if (thisExternalStat > 0) {
-+                if (ent->type == "custom") {
-+                    auto bean = ent->CustomBean();
-+                    if (IsValidPort(bean->mapping_port)) {
-+                        ext_mapping_port = bean->mapping_port;
-+                    } else {
-+                        ext_mapping_port = MkPort();
-+                    }
-+                    if (IsValidPort(bean->socks_port)) {
-+                        ext_socks_port = bean->socks_port;
-+                    } else {
-+                        ext_socks_port = MkPort();
-+                    }
-+                } else {
-+                    ext_mapping_port = MkPort();
-+                    ext_socks_port = MkPort();
-+                }
-+            }
-+            if (thisExternalStat == 2) dataStore->need_keep_vpn_off = true;
-+            if (thisExternalStat == 1) {
-+                // mapping
-+                if (IS_NEKO_BOX) {
-+                    status->inbounds += QJsonObject{
-+                        {"type", "direct"},
-+                        {"tag", tagOut + "-mapping"},
-+                        {"listen", "127.0.0.1"},
-+                        {"listen_port", ext_mapping_port},
-+                        {"override_address", ent->bean->serverAddress},
-+                        {"override_port", ent->bean->serverPort},
-+                    };
-+                } else {
-+                    status->inbounds += QJsonObject{
-+                        {"protocol", "dokodemo-door"},
-+                        {"tag", tagOut + "-mapping"},
-+                        {"listen", "127.0.0.1"},
-+                        {"port", ext_mapping_port},
-+                        {"settings", QJsonObject{
-+                                         // to
-+                                         {"address", ent->bean->serverAddress},
-+                                         {"port", ent->bean->serverPort},
-+                                         {"network", "tcp,udp"},
-+                                     }},
-+                    };
-+                }
-+                // no chain rule and not outbound, so need to set to direct
-+                if (isFirstProfile) {
-+                    if (IS_NEKO_BOX) {
-+                        status->routingRules += QJsonObject{
-+                            {"inbound", QJsonArray{tagOut + "-mapping"}},
-+                            {"outbound", "direct"},
-+                        };
-+                    } else {
-+                        status->routingRules += QJsonObject{
-+                            {"type", "field"},
-+                            {"inboundTag", QJsonArray{tagOut + "-mapping"}},
-+                            {"outboundTag", "direct"},
-+                        };
-+                    }
-+                }
-+            }
-+
-+            // Outbound
-+
-+            QJsonObject outbound;
-+
-+            if (thisExternalStat > 0) {
+         if (!status->forTest) QJSONARRAY_ADD(routingRules, QString2QJsonObject(dataStore->custom_route_global)["rules"].toArray())
+         QJSONARRAY_ADD(routingRules, status->routingRules)
+         routing["rules"] = routingRules;
+@@ -548,7 +841,9 @@ namespace NekoRay {
+             QJsonObject outbound;
+ 
+             if (thisExternalStat > 0) {
+-                const auto extR = ent->bean->BuildExternal(ext_mapping_port, ext_socks_port, thisExternalStat);
 +                auto extR = ent->bean->BuildExternal(ext_mapping_port, ext_socks_port, thisExternalStat);
 +                extR.mapping_port = ext_mapping_port; // mod8
 +                extR.socks_port = ext_socks_port;     // mod8
-+                if (extR.program.isEmpty()) {
-+                    status->result->error = QObject::tr("Core not found: %1").arg(ent->bean->DisplayType());
-+                    return {};
-+                }
-+                if (!extR.error.isEmpty()) { // rejected
-+                    status->result->error = extR.error;
-+                    return {};
-+                }
-+
-+                // SOCKS OUTBOUND
+                 if (extR.program.isEmpty()) {
+                     status->result->error = QObject::tr("Core not found: %1").arg(ent->bean->DisplayType());
+                     return {};
+@@ -559,10 +854,23 @@ namespace NekoRay {
+                 }
+ 
+                 // SOCKS OUTBOUND
 +                // DNSTT/Slipstream may need auth for the server-side SOCKS
 +                QString extSocksUser, extSocksPass;
 +                if (ent->type == "dnstt") {
@@ -2292,126 +1843,50 @@ new file mode 100644
 +                    extSocksUser = ent->SlipstreamBean()->socksUsername;
 +                    extSocksPass = ent->SlipstreamBean()->socksPassword;
 +                }
-+                if (IS_NEKO_BOX) {
-+                    outbound["type"] = "socks";
-+                    outbound["server"] = "127.0.0.1";
-+                    outbound["server_port"] = ext_socks_port;
+                 if (IS_NEKO_BOX) {
+                     outbound["type"] = "socks";
+                     outbound["server"] = "127.0.0.1";
+                     outbound["server_port"] = ext_socks_port;
 +                    if (!extSocksUser.isEmpty()) {
 +                        outbound["username"] = extSocksUser;
 +                        outbound["password"] = extSocksPass;
 +                    }
-+                } else {
-+                    outbound["protocol"] = "socks";
-+                    QJsonObject settings;
-+                    QJsonArray servers;
-+                    QJsonObject server;
-+                    server["address"] = "127.0.0.1";
-+                    server["port"] = ext_socks_port;
+                 } else {
+                     outbound["protocol"] = "socks";
+                     QJsonObject settings;
+@@ -570,6 +878,12 @@ namespace NekoRay {
+                     QJsonObject server;
+                     server["address"] = "127.0.0.1";
+                     server["port"] = ext_socks_port;
 +                    if (!extSocksUser.isEmpty()) {
 +                        server["users"] = QJsonArray{QJsonObject{
 +                            {"user", extSocksUser},
 +                            {"pass", extSocksPass},
 +                        }};
 +                    }
-+                    servers.push_back(server);
-+                    settings["servers"] = servers;
-+                    outbound["settings"] = settings;
-+                }
-+
-+                // EXTERNAL PROCESS
-+                QSharedPointer<sys::ExternalProcess> extC(new sys::ExternalProcess());
-+                extC->tag = ent->bean->DisplayType();
-+                extC->program = extR.program;
-+                extC->arguments = extR.arguments;
-+                extC->env = extR.env;
-+                status->result->exts.emplace_back(extR, extC);
-+            } else {
-+                const auto coreR = IS_NEKO_BOX ? ent->bean->BuildCoreObjSingBox() : ent->bean->BuildCoreObjV2Ray();
-+                if (coreR.outbound.isEmpty()) {
-+                    status->result->error = "unsupported outbound";
-+                    return {};
-+                }
-+                if (!coreR.error.isEmpty()) { // rejected
-+                    status->result->error = coreR.error;
-+                    return {};
-+                }
-+                outbound = coreR.outbound;
-+            }
-+
-+            // outbound misc
-+            outbound["tag"] = tagOut;
-+            ent->traffic_data->id = ent->id;
-+            ent->traffic_data->tag = tagOut.toStdString();
-+            status->result->outboundStats += ent->traffic_data;
-+
-+            if (IS_NEKO_BOX) {
-+                // apply domain_strategy
+                     servers.push_back(server);
+                     settings["servers"] = servers;
+                     outbound["settings"] = settings;
+@@ -603,12 +917,12 @@ namespace NekoRay {
+ 
+             if (IS_NEKO_BOX) {
+                 // apply domain_strategy
+-                outbound["domain_strategy"] = dataStore->outbound_domain_strategy;
 +                outbound["domain_strategy"] = SingBoxDomainStrategy(dataStore->outbound_domain_strategy);
-+                // TODO apply mux
-+            } else {
-+                if (!status->forTest) outbound["domainStrategy"] = dataStore->outbound_domain_strategy;
-+                // apply mux
+                 // TODO apply mux
+             } else {
+                 if (!status->forTest) outbound["domainStrategy"] = dataStore->outbound_domain_strategy;
+                 // apply mux
+-                if (dataStore->mux_cool > 0 && !muxApplied) {
 +                if (dataStore->mux_cool > 0 && !muxApplied && thisExternalStat == 0) {
-+                    // TODO refactor mux settings
-+                    if (ent->type == "vmess" || ent->type == "trojan" || ent->type == "vless") {
-+                        auto muxObj = QJsonObject{
-+                            {"enabled", true},
-+                            {"concurrency", dataStore->mux_cool},
-+                        };
-+                        auto stream = GetStreamSettings(ent->bean.data());
-+                        if (stream != nullptr && !stream->packet_encoding.isEmpty()) {
-+                            muxObj["packetEncoding"] = stream->packet_encoding;
-+                        }
-+                        if (stream != nullptr && stream->network == "grpc") {
-+                            // ignore mux.cool for gRPC
-+                        } else {
-+                            outbound["mux"] = muxObj;
-+                            muxApplied = true;
-+                        }
-+                    }
-+                }
-+            }
-+
-+            // apply custom outbound settings
-+            MergeJson(QString2QJsonObject(ent->bean->custom_outbound), outbound);
-+
-+            // Bypass Lookup for the first profile
-+            auto serverAddress = ent->bean->serverAddress;
-+
-+            auto customBean = dynamic_cast<fmt::CustomBean *>(ent->bean.get());
-+            if (customBean != nullptr && customBean->core == "internal") {
-+                auto server = QString2QJsonObject(customBean->config_simple)["server"].toString();
-+                if (!server.isEmpty()) serverAddress = server;
-+            }
-+
-+            if (isFirstProfile && !IsIpAddress(serverAddress)) {
-+                status->domainListDNSDirect += "full:" + serverAddress;
-+            }
-+
-+            status->outbounds += outbound;
-+            pastTag = tagOut;
-+            pastExternalStat = thisExternalStat;
-+            index++;
-+        }
-+
-+        return chainTagOut;
-+    }
-+
-+    // SingBox
-+
-+    void BuildConfigSingBox(const QSharedPointer<BuildConfigStatus> &status) {
-+        // Log
-+        status->result->coreConfig["log"] = QJsonObject{{"level", dataStore->log_level}};
-+
-+        // Inbounds
-+
-+        // mixed-in
-+        if (IsValidPort(dataStore->inbound_socks_port) && !status->forTest) {
-+            QJsonObject inboundObj;
-+            inboundObj["tag"] = "mixed-in";
-+            inboundObj["type"] = "mixed";
-+            inboundObj["listen"] = dataStore->inbound_address;
-+            inboundObj["listen_port"] = dataStore->inbound_socks_port;
+                     // TODO refactor mux settings
+                     if (ent->type == "vmess" || ent->type == "trojan" || ent->type == "vless") {
+                         auto muxObj = QJsonObject{
+@@ -669,9 +983,34 @@ namespace NekoRay {
+             inboundObj["type"] = "mixed";
+             inboundObj["listen"] = dataStore->inbound_address;
+             inboundObj["listen_port"] = dataStore->inbound_socks_port;
+-            if (dataStore->sniffing_mode != SniffingMode::DISABLE) {
 +            if (EffectiveSniffingMode() != SniffingMode::DISABLE) {
 +                inboundObj["sniff"] = true;
 +                inboundObj["sniff_override_destination"] = EffectiveSniffingMode() == SniffingMode::FOR_DESTINATION;
@@ -2438,59 +1913,40 @@ new file mode 100644
 +            inboundObj["listen"] = dataStore->inbound_address;
 +            inboundObj["listen_port"] = dataStore->inbound_http_port;
 +            if (EffectiveSniffingMode() != SniffingMode::DISABLE) {
-+                inboundObj["sniff"] = true;
+                 inboundObj["sniff"] = true;
+-                inboundObj["sniff_override_destination"] = dataStore->sniffing_mode == SniffingMode::FOR_DESTINATION;
 +                inboundObj["sniff_override_destination"] = EffectiveSniffingMode() == SniffingMode::FOR_DESTINATION;
-+            }
-+            if (dataStore->inbound_auth->NeedAuth()) {
-+                inboundObj["users"] = QJsonArray{
-+                    QJsonObject{
-+                        {"username", dataStore->inbound_auth->username},
-+                        {"password", dataStore->inbound_auth->password},
-+                    },
-+                };
-+            }
+             }
+             if (dataStore->inbound_auth->NeedAuth()) {
+                 inboundObj["users"] = QJsonArray{
+@@ -681,7 +1020,7 @@ namespace NekoRay {
+                     },
+                 };
+             }
+-            inboundObj["domain_strategy"] = dataStore->domain_strategy;
 +            inboundObj["domain_strategy"] = SingBoxDomainStrategy(dataStore->domain_strategy);
-+            status->inbounds += inboundObj;
-+        }
-+
-+        // tun-in
-+        if (IS_NEKO_BOX_INTERNAL_TUN && dataStore->spmode_vpn) {
-+            QJsonObject inboundObj;
-+            inboundObj["tag"] = "tun-in";
-+            inboundObj["type"] = "tun";
-+            inboundObj["interface_name"] = genTunName();
-+            inboundObj["auto_route"] = true;
-+            inboundObj["endpoint_independent_nat"] = true;
-+            inboundObj["mtu"] = dataStore->vpn_mtu;
-+            inboundObj["stack"] = Preset::SingBox::VpnImplementation.value(dataStore->vpn_implementation);
-+            inboundObj["strict_route"] = dataStore->vpn_strict_route;
-+            inboundObj["inet4_address"] = "172.19.0.1/28";
-+            if (dataStore->vpn_ipv6) inboundObj["inet4_address"] = "fdfe:dcba:9876::1/126";
+             status->inbounds += inboundObj;
+         }
+ 
+@@ -698,11 +1037,11 @@ namespace NekoRay {
+             inboundObj["strict_route"] = dataStore->vpn_strict_route;
+             inboundObj["inet4_address"] = "172.19.0.1/28";
+             if (dataStore->vpn_ipv6) inboundObj["inet4_address"] = "fdfe:dcba:9876::1/126";
+-            if (dataStore->sniffing_mode != SniffingMode::DISABLE) {
 +            if (EffectiveSniffingMode() != SniffingMode::DISABLE) {
-+                inboundObj["sniff"] = true;
+                 inboundObj["sniff"] = true;
+-                inboundObj["sniff_override_destination"] = dataStore->sniffing_mode == SniffingMode::FOR_DESTINATION;
 +                inboundObj["sniff_override_destination"] = EffectiveSniffingMode() == SniffingMode::FOR_DESTINATION;
-+            }
+             }
+-            inboundObj["domain_strategy"] = dataStore->domain_strategy;
 +            inboundObj["domain_strategy"] = SingBoxDomainStrategy(dataStore->domain_strategy);
-+            status->inbounds += inboundObj;
-+        }
-+
-+        // Outbounds
-+        auto tagProxy = BuildChain(0, status);
-+        if (!status->result->error.isEmpty()) return;
-+
-+        // direct & bypass & block
-+        status->outbounds += QJsonObject{
-+            {"type", "direct"},
-+            {"tag", "direct"},
-+        };
-+        status->outbounds += QJsonObject{
-+            {"type", "direct"},
-+            {"tag", "bypass"},
-+        };
-+        status->outbounds += QJsonObject{
-+            {"type", "block"},
-+            {"tag", "block"},
-+        };
+             status->inbounds += inboundObj;
+         }
+ 
+@@ -723,6 +1062,13 @@ namespace NekoRay {
+             {"type", "block"},
+             {"tag", "block"},
+         };
 +        // mod18: chain outbound to the private Split instance
 +        // (see the V2Ray builder).
 +        if (SplitExclusionApplies(status) && SplitChainAny(SplitEntries(status))) {
@@ -2498,23 +1954,13 @@ new file mode 100644
 +                                                           SplitEntries(status)))
 +                status->outbounds += o;
 +        }
-+        if (!status->forTest) {
-+            status->outbounds += QJsonObject{
-+                {"type", "dns"},
-+                {"tag", "dns-out"},
-+            };
-+        }
-+
-+        // custom inbound
-+        if (!status->forTest) QJSONARRAY_ADD(status->inbounds, QString2QJsonObject(dataStore->custom_inbound)["inbounds"].toArray())
-+
-+        status->result->coreConfig.insert("inbounds", status->inbounds);
-+        status->result->coreConfig.insert("outbounds", status->outbounds);
-+
-+        // user rule
-+        if (!status->forTest) {
-+            DOMAIN_USER_RULE
-+            IP_USER_RULE
+         if (!status->forTest) {
+             status->outbounds += QJsonObject{
+                 {"type", "dns"},
+@@ -740,6 +1086,13 @@ namespace NekoRay {
+         if (!status->forTest) {
+             DOMAIN_USER_RULE
+             IP_USER_RULE
 +            if (MicrosoftRulesActive() && dataStore->dns_routing) {
 +                status->domainListDNSRemote += MicrosoftServiceDomains();
 +            }
@@ -2522,128 +1968,13 @@ new file mode 100644
 +            if (GamesRulesActive(status)) {
 +                status->domainListDNSDirect += games::RiotDirectDomains();
 +            }
-+        }
-+
-+        // sing-box common rule object
-+        auto make_rule = [&](const QStringList &list, bool isIP = false) {
-+            QJsonObject rule;
-+            //
-+            QJsonArray ip_cidr;
-+            QJsonArray geoip;
-+            //
-+            QJsonArray domain_keyword;
-+            QJsonArray domain_subdomain;
-+            QJsonArray domain_regexp;
-+            QJsonArray domain_full;
-+            QJsonArray geosite;
-+            for (auto item: list) {
-+                if (isIP) {
-+                    if (item.startsWith("geoip:")) {
-+                        geoip += item.replace("geoip:", "");
-+                    } else {
-+                        ip_cidr += item;
-+                    }
-+                } else {
-+                    // https://www.v2fly.org/config/dns.html#dnsobject
-+                    if (item.startsWith("geosite:")) {
-+                        geosite += item.replace("geosite:", "");
-+                    } else if (item.startsWith("full:")) {
-+                        domain_full += item.replace("full:", "").toLower();
-+                    } else if (item.startsWith("domain:")) {
-+                        domain_subdomain += item.replace("domain:", "").toLower();
-+                    } else if (item.startsWith("regexp:")) {
-+                        domain_regexp += item.replace("regexp:", "").toLower();
-+                    } else if (item.startsWith("keyword:")) {
-+                        domain_keyword += item.replace("keyword:", "").toLower();
-+                    } else {
-+                        domain_full += item.toLower();
-+                    }
-+                }
-+            }
-+            if (isIP) {
-+                if (ip_cidr.isEmpty() && geoip.isEmpty()) return rule;
-+                rule["ip_cidr"] = ip_cidr;
-+                rule["geoip"] = geoip;
-+            } else {
-+                if (domain_keyword.isEmpty() && domain_subdomain.isEmpty() && domain_regexp.isEmpty() && domain_full.isEmpty() && geosite.isEmpty()) {
-+                    return rule;
-+                }
-+                rule["domain"] = domain_full;
-+                rule["domain_suffix"] = domain_subdomain; // v2ray Subdomain => sing-box suffix
-+                rule["domain_keyword"] = domain_keyword;
-+                rule["domain_regex"] = domain_regexp;
-+                rule["geosite"] = geosite;
-+            }
-+            return rule;
-+        };
-+
-+        // final add DNS
-+        QJsonObject dns;
-+        QJsonArray dnsServers;
-+        QJsonArray dnsRules;
-+
-+        // Remote
-+        if (!status->forTest)
-+            dnsServers += QJsonObject{
-+                {"tag", "dns-remote"},
-+                {"address_resolver", "dns-local"},
-+                {"strategy", dataStore->remote_dns_strategy},
-+                {"address", dataStore->remote_dns},
-+                {"detour", tagProxy},
-+            };
-+
-+        // Direct
-+        auto directDNSAddress = dataStore->direct_dns;
-+        if (directDNSAddress == "localhost") directDNSAddress = BOX_UNDERLYING_DNS_EXPORT;
-+        if (!status->forTest)
-+            dnsServers += QJsonObject{
-+                {"tag", "dns-direct"},
-+                {"address_resolver", "dns-local"},
-+                {"strategy", dataStore->direct_dns_strategy},
-+                {"address", directDNSAddress.replace("+local://", "://")},
-+                {"detour", "direct"},
-+            };
-+
-+        // Underlying 100% Working DNS
-+        dnsServers += QJsonObject{
-+            {"tag", "dns-local"},
-+            {"address", BOX_UNDERLYING_DNS_EXPORT},
-+            {"detour", "direct"},
-+        };
-+
-+        // sing-box dns rule object
-+        auto add_rule_dns = [&](const QStringList &list, const QString &server) {
-+            auto rule = make_rule(list, false);
-+            if (rule.isEmpty()) return;
-+            rule["server"] = server;
-+            dnsRules += rule;
-+        };
-+
-+        add_rule_dns(status->domainListDNSRemote, "dns-remote");
-+        add_rule_dns(status->domainListDNSDirect, "dns-direct");
-+
-+        dns["servers"] = dnsServers;
-+        dns["rules"] = dnsRules;
-+        status->result->coreConfig.insert("dns", dns);
-+
-+        // Routing
-+
-+        // dns hijack
-+        if (!status->forTest) {
-+            status->routingRules += QJsonObject{
-+                {"protocol", "dns"},
-+                {"outbound", "dns-out"},
-+            };
-+        }
-+
-+        // sing-box routing rule object
-+        auto add_rule_route = [&](const QStringList &list, bool isIP, const QString &out) {
-+            auto rule = make_rule(list, isIP);
-+            if (rule.isEmpty()) return;
-+            rule["outbound"] = out;
-+            status->routingRules += rule;
-+        };
-+
+         }
+ 
+         // sing-box common rule object
+@@ -862,6 +1215,59 @@ namespace NekoRay {
+             status->routingRules += rule;
+         };
+ 
 +        // mod5: app/process rules (native sing-box process_name/path,
 +        // case-insensitive in the mod5-patched core) + Microsoft
 +        // domain rules, before user domain/IP rules.
@@ -2697,128 +2028,45 @@ new file mode 100644
 +            }
 +        }
 +
-+        // final add user rule
-+        add_rule_route(status->ipListBlock, true, "block");
-+        add_rule_route(status->ipListRemote, true, tagProxy);
-+        add_rule_route(status->ipListDirect, true, "bypass");
-+        add_rule_route(status->domainListBlock, false, "block");
-+        add_rule_route(status->domainListRemote, false, tagProxy);
-+        add_rule_route(status->domainListDirect, false, "bypass");
-+
-+        // built-in rules
-+        status->routingRules += QJsonObject{
-+            {"network", "udp"},
-+            {"port", QJsonArray{135, 137, 138, 139, 5353}},
-+            {"outbound", "block"},
-+        };
-+        status->routingRules += QJsonObject{
-+            {"ip_cidr", QJsonArray{"224.0.0.0/3", "ff00::/8"}},
-+            {"outbound", "block"},
-+        };
-+        status->routingRules += QJsonObject{
-+            {"source_ip_cidr", QJsonArray{"224.0.0.0/3", "ff00::/8"}},
-+            {"outbound", "block"},
-+        };
-+
-+        // tun user rule
-+        if (IS_NEKO_BOX_INTERNAL_TUN && dataStore->spmode_vpn) {
-+            auto match_out = NekoRay::dataStore->vpn_rule_white ? "proxy" : "bypass";
-+
-+            QString process_name_rule = dataStore->vpn_rule_process.trimmed();
-+            if (!process_name_rule.isEmpty()) {
-+                auto arr = SplitLinesSkipSharp(process_name_rule);
-+                QJsonObject rule{{"outbound", match_out},
-+                                 {"process_name", QList2QJsonArray(arr)}};
-+                status->routingRules += rule;
-+            }
-+
-+            QString cidr_rule = dataStore->vpn_rule_cidr.trimmed();
-+            if (!cidr_rule.isEmpty()) {
-+                auto arr = SplitLinesSkipSharp(cidr_rule);
-+                QJsonObject rule{{"outbound", match_out},
-+                                 {"ip_cidr", QList2QJsonArray(arr)}};
-+                status->routingRules += rule;
-+            }
-+
-+            auto autoBypassExternalProcessPaths = getAutoBypassExternalProcessPaths(status->result);
-+            if (!autoBypassExternalProcessPaths.isEmpty()) {
+         // final add user rule
+         add_rule_route(status->ipListBlock, true, "block");
+         add_rule_route(status->ipListRemote, true, tagProxy);
+@@ -907,8 +1313,14 @@ namespace NekoRay {
+ 
+             auto autoBypassExternalProcessPaths = getAutoBypassExternalProcessPaths(status->result);
+             if (!autoBypassExternalProcessPaths.isEmpty()) {
 +                // mod5 fix: these are full paths; process_name compares
 +                // basenames and never matched. Use process_path.
 +                QStringList nativePaths;
 +                for (auto path: autoBypassExternalProcessPaths) {
 +                    nativePaths << path.replace('/', '\\');
 +                }
-+                QJsonObject rule{{"outbound", "bypass"},
+                 QJsonObject rule{{"outbound", "bypass"},
+-                                 {"process_name", QList2QJsonArray(autoBypassExternalProcessPaths)}};
 +                                 {"process_path", QList2QJsonArray(nativePaths)}};
-+                status->routingRules += rule;
-+            }
-+        }
-+
-+        // geopath
-+        auto geoip = FindCoreAsset("geoip.db");
-+        auto geosite = FindCoreAsset("geosite.db");
-+        if (geoip.isEmpty()) status->result->error = +"geoip.db not found";
-+        if (geosite.isEmpty()) status->result->error = +"geosite.db not found";
-+
+                 status->routingRules += rule;
+             }
+         }
+@@ -919,9 +1331,12 @@ namespace NekoRay {
+         if (geoip.isEmpty()) status->result->error = +"geoip.db not found";
+         if (geosite.isEmpty()) status->result->error = +"geosite.db not found";
+ 
+-        // final add routing rule
+-        auto routingRules = QString2QJsonObject(dataStore->routing->custom)["rules"].toArray();
+-        if (status->forTest) routingRules = {};
 +        // final add routing rule (Split exclusion first: highest
 +        // precedence, before custom/global and generated rules)
 +        QJsonArray routingRules = status->splitExclusionRules;
 +        auto customRules = QString2QJsonObject(dataStore->routing->custom)["rules"].toArray();
 +        if (status->forTest) customRules = {};
 +        QJSONARRAY_ADD(routingRules, customRules)
-+        if (!status->forTest) QJSONARRAY_ADD(routingRules, QString2QJsonObject(dataStore->custom_route_global)["rules"].toArray())
-+        QJSONARRAY_ADD(routingRules, status->routingRules)
-+        auto routeObj = QJsonObject{
-+            {"rules", routingRules},
-+            {"auto_detect_interface", dataStore->spmode_vpn},
-+            {
-+                "geoip",
-+                QJsonObject{
-+                    {"path", geoip},
-+                },
-+            },
-+            {
-+                "geosite",
-+                QJsonObject{
-+                    {"path", geosite},
-+                },
-+            }};
-+        if (!status->forTest) routeObj["final"] = dataStore->routing->def_outbound;
-+        if (status->forExport) {
-+            routeObj.remove("geoip");
-+            routeObj.remove("geosite");
-+            routeObj.remove("auto_detect_interface");
-+        }
-+        status->result->coreConfig.insert("route", routeObj);
-+
-+        // experimental
-+        QJsonObject experimentalObj;
-+
-+        if (!status->forTest && NekoRay::dataStore->core_box_clash_api > 0) {
-+            QJsonObject clash_api = {
-+                {"external_controller", "127.0.0.1:" + Int2String(NekoRay::dataStore->core_box_clash_api)},
-+                {"secret", NekoRay::dataStore->core_box_clash_api_secret},
-+                {"external_ui", "dashboard"},
-+            };
-+            experimentalObj["clash_api"] = clash_api;
-+        }
-+
-+        if (!experimentalObj.isEmpty()) status->result->coreConfig.insert("experimental", experimentalObj);
-+    }
-+
-+    QString WriteVPNSingBoxConfig() {
-+        // tun user rule
-+        auto match_out = NekoRay::dataStore->vpn_rule_white ? "nekoray-socks" : "direct";
-+        auto no_match_out = NekoRay::dataStore->vpn_rule_white ? "direct" : "nekoray-socks";
-+
-+        QString process_name_rule = dataStore->vpn_rule_process.trimmed();
-+        if (!process_name_rule.isEmpty()) {
-+            auto arr = SplitLinesSkipSharp(process_name_rule);
-+            QJsonObject rule{{"outbound", match_out},
-+                             {"process_name", QList2QJsonArray(arr)}};
-+            process_name_rule = "," + QJsonObject2QString(rule, false);
-+        }
-+
+         if (!status->forTest) QJSONARRAY_ADD(routingRules, QString2QJsonObject(dataStore->custom_route_global)["rules"].toArray())
+         QJSONARRAY_ADD(routingRules, status->routingRules)
+         auto routeObj = QJsonObject{
+@@ -975,6 +1390,41 @@ namespace NekoRay {
+             process_name_rule = "," + QJsonObject2QString(rule, false);
+         }
+ 
 +        // Split conflict-avoidance in the external TUN sidecar
 +        // (mod18 chain): split apps captured by the TUN are chained
 +        // straight to the private Split instance (split-socks),
@@ -2854,14 +2102,14 @@ new file mode 100644
 +            process_name_rule = exclusion_rules + process_name_rule;
 +        }
 +
-+        QString cidr_rule = dataStore->vpn_rule_cidr.trimmed();
-+        if (!cidr_rule.isEmpty()) {
-+            auto arr = SplitLinesSkipSharp(cidr_rule);
-+            QJsonObject rule{{"outbound", match_out},
-+                             {"ip_cidr", QList2QJsonArray(arr)}};
-+            cidr_rule = "," + QJsonObject2QString(rule, false);
-+        }
-+
+         QString cidr_rule = dataStore->vpn_rule_cidr.trimmed();
+         if (!cidr_rule.isEmpty()) {
+             auto arr = SplitLinesSkipSharp(cidr_rule);
+@@ -983,7 +1433,22 @@ namespace NekoRay {
+             cidr_rule = "," + QJsonObject2QString(rule, false);
+         }
+ 
+-        // TODO bypass ext core process path?
 +        // mod21: bypass external-core processes in the TUN
 +        // sidecar, same as the main cores in the template.
 +        // Direct-external profiles that stay direct in VPN
@@ -2878,30 +2126,16 @@ new file mode 100644
 +            QJsonObject rule{{"outbound", "direct"}, {"process_name", names}};
 +            process_name_rule += "," + QJsonObject2QString(rule, false);
 +        }
-+
-+        // auth
-+        QString socks_user_pass;
-+        if (dataStore->inbound_auth->NeedAuth()) {
-+            socks_user_pass = R"( "username": "%1", "password": "%2", )";
-+            socks_user_pass = socks_user_pass.arg(dataStore->inbound_auth->username, dataStore->inbound_auth->password);
-+        }
-+        // gen config
-+        auto configFn = ":/neko/vpn/sing-box-vpn.json";
-+        if (QFile::exists("vpn/sing-box-vpn.json")) configFn = "vpn/sing-box-vpn.json";
-+        auto config = ReadFileText(configFn)
-+                          .replace("%IPV6_ADDRESS%", dataStore->vpn_ipv6 ? R"("inet6_address": "fdfe:dcba:9876::1/126",)" : "")
-+                          .replace("%MTU%", Int2String(dataStore->vpn_mtu))
-+                          .replace("%STACK%", Preset::SingBox::VpnImplementation.value(dataStore->vpn_implementation))
-+                          .replace("%PROCESS_NAME_RULE%", process_name_rule)
-+                          .replace("%CIDR_RULE%", cidr_rule)
-+                          .replace("%TUN_NAME%", genTunName())
-+                          .replace("%STRICT_ROUTE%", dataStore->vpn_strict_route ? "true" : "false")
-+                          .replace("%SOCKS_USER_PASS%", socks_user_pass)
-+                          .replace("%FINAL_OUT%", no_match_out)
-+                          .replace("%DNS_ADDRESS%", BOX_UNDERLYING_DNS)
+ 
+         // auth
+         QString socks_user_pass;
+@@ -1005,7 +1470,29 @@ namespace NekoRay {
+                           .replace("%SOCKS_USER_PASS%", socks_user_pass)
+                           .replace("%FINAL_OUT%", no_match_out)
+                           .replace("%DNS_ADDRESS%", BOX_UNDERLYING_DNS)
 +                          .replace("%SNIFF%", EffectiveSniffingMode() != SniffingMode::DISABLE ? "true" : "false")
 +                          .replace("%SNIFF_OVERRIDE%", EffectiveSniffingMode() == SniffingMode::FOR_DESTINATION ? "true" : "false")
-+                          .replace("%PORT%", Int2String(dataStore->inbound_socks_port));
+                           .replace("%PORT%", Int2String(dataStore->inbound_socks_port));
 +        // mod18: split-socks outbound for the chain rules above.
 +        // The bundled template carries %SPLIT_SOCKS_OUTBOUND%; a
 +        // user override without it gets the outbound injected as
@@ -2922,58 +2156,9 @@ new file mode 100644
 +            auto bracket = at >= 0 ? config.indexOf('[', at) : -1;
 +            if (bracket >= 0) config.insert(bracket + 1, outboundJson);
 +        }
-+        // hook.js
-+        auto source = qjs::ReadHookJS();
-+        if (!source.isEmpty()) {
-+            qjs::QJS js(source);
-+            auto js_result = js.EvalFunction("hook.hook_vpn_config", config);
-+            if (config != js_result) {
-+                MW_show_log("hook.js modified your VPN config.");
-+                config = js_result;
-+            }
-+        }
-+        // write config
-+        QFile file;
-+        file.setFileName(QFileInfo(configFn).fileName());
-+        file.open(QIODevice::ReadWrite | QIODevice::Truncate);
-+        file.write(config.toUtf8());
-+        file.close();
-+        return QFileInfo(file).absoluteFilePath();
-+    }
-+
-+    QString WriteVPNLinuxScript(const QString &protectPath, const QString &configPath) {
-+#ifdef Q_OS_WIN
-+        return {};
-+#endif
-+        // gen script
-+        auto scriptFn = ":/neko/vpn/vpn-run-root.sh";
-+        if (QFile::exists("vpn/vpn-run-root.sh")) scriptFn = "vpn/vpn-run-root.sh";
-+        auto script = ReadFileText(scriptFn)
-+                          .replace("./nekobox_core", QApplication::applicationDirPath() + "/nekobox_core")
-+                          .replace("$PROTECT_LISTEN_PATH", protectPath)
-+                          .replace("$CONFIG_PATH", configPath)
-+                          .replace("$TABLE_FWMARK", "514");
-+        // hook.js
-+        auto source = qjs::ReadHookJS();
-+        if (!source.isEmpty()) {
-+            qjs::QJS js(source);
-+            auto js_result = js.EvalFunction("hook.hook_vpn_script", script);
-+            if (script != js_result) {
-+                MW_show_log("hook.js modified your VPN script.");
-+                script = js_result;
-+            }
-+        }
-+        // write script
-+        QFile file2;
-+        file2.setFileName(QFileInfo(scriptFn).fileName());
-+        file2.open(QIODevice::ReadWrite | QIODevice::Truncate);
-+        file2.write(script.toUtf8());
-+        file2.close();
-+        return QFileInfo(file2).absoluteFilePath();
-+    }
-+
-+} // namespace NekoRay
-\ No newline at end of file
+         // hook.js
+         auto source = qjs::ReadHookJS();
+         if (!source.isEmpty()) {
 diff --git a/db/ConfigBuilder.hpp b/db/ConfigBuilder.hpp
 index 1fa35dc..0f416d7 100644
 --- a/db/ConfigBuilder.hpp
@@ -16496,52 +15681,20 @@ index 0000000..117ffda
 +
 +} // namespace NekoRay::ms
 diff --git a/main/NekoRay.cpp b/main/NekoRay.cpp
-new file mode 100644
---- /dev/null
+--- a/main/NekoRay.cpp
 +++ b/main/NekoRay.cpp
-@@ -0,0 +1,440 @@
-+#include "NekoRay.hpp"
-+
-+#include <QFile>
-+#include <QDir>
-+#include <QApplication>
-+#include <QFileInfo>
-+#include <QSharedPointer>
-+#include <QJsonObject>
-+#include <QJsonArray>
-+#include <QJsonDocument>
+@@ -8,6 +8,7 @@
+ #include <QJsonObject>
+ #include <QJsonArray>
+ #include <QJsonDocument>
 +#include <QMap>
-+
-+#ifdef Q_OS_WIN
-+#include "sys/windows/guihelper.h"
-+#else
-+#include <unistd.h>
-+#endif
-+
-+namespace NekoRay {
-+
-+    DataStore *dataStore = new DataStore();
-+
-+    // datastore
-+
-+    DataStore::DataStore() : JsonStore() {
-+        _add(new configItem("extraCore", dynamic_cast<JsonStore *>(extraCore), itemType::jsonStore));
-+        _add(new configItem("inbound_auth", dynamic_cast<JsonStore *>(inbound_auth), itemType::jsonStore));
-+
-+        _add(new configItem("user_agent", &user_agent, itemType::string));
-+        _add(new configItem("test_url", &test_url, itemType::string));
-+        _add(new configItem("current_group", &current_group, itemType::integer));
-+        _add(new configItem("inbound_address", &inbound_address, itemType::string));
-+        _add(new configItem("inbound_socks_port", &inbound_socks_port, itemType::integer));
-+        _add(new configItem("inbound_http_port", &inbound_http_port, itemType::integer));
-+        _add(new configItem("log_level", &log_level, itemType::string));
-+        _add(new configItem("remote_dns", &remote_dns, itemType::string));
-+        _add(new configItem("remote_dns_strategy", &remote_dns_strategy, itemType::string));
-+        _add(new configItem("direct_dns", &direct_dns, itemType::string));
-+        _add(new configItem("direct_dns_strategy", &direct_dns_strategy, itemType::string));
-+        _add(new configItem("domain_strategy", &domain_strategy, itemType::string));
-+        _add(new configItem("outbound_domain_strategy", &outbound_domain_strategy, itemType::string));
-+        _add(new configItem("sniffing_mode", &sniffing_mode, itemType::integer));
+ 
+ #ifdef Q_OS_WIN
+ #include "sys/windows/guihelper.h"
+@@ -39,6 +40,34 @@ namespace NekoRay {
+         _add(new configItem("domain_strategy", &domain_strategy, itemType::string));
+         _add(new configItem("outbound_domain_strategy", &outbound_domain_strategy, itemType::string));
+         _add(new configItem("sniffing_mode", &sniffing_mode, itemType::integer));
 +        _add(new configItem("proxifier_compat", &proxifier_compat, itemType::boolean));
 +        _add(new configItem("app_proxy_process", &app_proxy_process, itemType::string));
 +        _add(new configItem("app_direct_process", &app_direct_process, itemType::string));
@@ -16570,133 +15723,16 @@ new file mode 100644
 +        _add(new configItem("games_prev_winhttp_bypass", &games_prev_winhttp_bypass, itemType::string));
 +        _add(new configItem("vpn_tun_dns_applied", &vpn_tun_dns_applied, itemType::boolean));
 +        _add(new configItem("vpn_tun_dns_prev", &vpn_tun_dns_prev, itemType::string));
-+        _add(new configItem("mux_cool", &mux_cool, itemType::integer));
-+        _add(new configItem("traffic_loop_interval", &traffic_loop_interval, itemType::integer));
-+        _add(new configItem("dns_routing", &dns_routing, itemType::boolean));
-+        _add(new configItem("test_concurrent", &test_concurrent, itemType::integer));
-+        _add(new configItem("theme", &theme, itemType::string));
-+        _add(new configItem("custom_inbound", &custom_inbound, itemType::string));
-+        _add(new configItem("custom_route", &custom_route_global, itemType::string));
-+        _add(new configItem("v2ray_asset_dir", &v2ray_asset_dir, itemType::string));
-+        _add(new configItem("sub_use_proxy", &sub_use_proxy, itemType::boolean));
-+        _add(new configItem("remember_id", &remember_id, itemType::integer));
-+        _add(new configItem("remember_enable", &remember_enable, itemType::boolean));
-+        _add(new configItem("language", &language, itemType::integer));
-+        _add(new configItem("spmode2", &remember_spmode, itemType::stringList));
-+        _add(new configItem("skip_cert", &skip_cert, itemType::boolean));
-+        _add(new configItem("hk_mw", &hotkey_mainwindow, itemType::string));
-+        _add(new configItem("hk_group", &hotkey_group, itemType::string));
-+        _add(new configItem("hk_route", &hotkey_route, itemType::string));
-+        _add(new configItem("hk_spmenu", &hotkey_system_proxy_menu, itemType::string));
-+        _add(new configItem("fakedns", &fake_dns, itemType::boolean));
-+        _add(new configItem("active_routing", &active_routing, itemType::string));
-+        _add(new configItem("mw_size", &mw_size, itemType::string));
-+        _add(new configItem("conn_stat", &connection_statistics, itemType::boolean));
-+        _add(new configItem("vpn_impl", &vpn_implementation, itemType::integer));
-+        _add(new configItem("vpn_mtu", &vpn_mtu, itemType::integer));
-+        _add(new configItem("vpn_ipv6", &vpn_ipv6, itemType::boolean));
-+        _add(new configItem("vpn_hide_console", &vpn_hide_console, itemType::boolean));
-+        _add(new configItem("vpn_strict_route", &vpn_strict_route, itemType::boolean));
-+        _add(new configItem("vpn_bypass_process", &vpn_rule_process, itemType::string));
-+        _add(new configItem("vpn_bypass_cidr", &vpn_rule_cidr, itemType::string));
-+        _add(new configItem("vpn_rule_white", &vpn_rule_white, itemType::boolean));
-+        _add(new configItem("check_include_pre", &check_include_pre, itemType::boolean));
-+        _add(new configItem("sp_format", &system_proxy_format, itemType::string));
-+        _add(new configItem("sub_clear", &sub_clear, itemType::boolean));
-+        _add(new configItem("sub_insecure", &sub_insecure, itemType::boolean));
-+        _add(new configItem("enable_js_hook", &enable_js_hook, itemType::integer));
-+        _add(new configItem("log_ignore", &log_ignore, itemType::stringList));
-+        _add(new configItem("start_minimal", &start_minimal, itemType::boolean));
-+        _add(new configItem("max_log_line", &max_log_line, itemType::integer));
-+        _add(new configItem("splitter_state", &splitter_state, itemType::string));
-+        _add(new configItem("utlsFingerprint", &utlsFingerprint, itemType::string));
-+        _add(new configItem("core_box_clash_api", &core_box_clash_api, itemType::integer));
-+        _add(new configItem("core_box_clash_api_secret", &core_box_clash_api_secret, itemType::string));
-+        _add(new configItem("core_box_underlying_dns", &core_box_underlying_dns, itemType::string));
-+        _add(new configItem("core_ray_direct_dns", &core_ray_direct_dns, itemType::boolean));
-+        _add(new configItem("vpn_internal_tun", &vpn_internal_tun, itemType::boolean));
-+#ifdef Q_OS_WIN
-+        _add(new configItem("core_ray_windows_disable_auto_interface", &core_ray_windows_disable_auto_interface, itemType::boolean));
-+#endif
-+    }
-+
-+    void DataStore::UpdateStartedId(int id) {
-+        started_id = id;
-+        if (remember_enable) {
-+            remember_id = id;
-+            Save();
-+        } else if (remember_id >= 0) {
-+            remember_id = -1919;
-+            Save();
-+        }
-+    }
-+
-+    // preset routing
-+    Routing::Routing(int preset) : JsonStore() {
-+        if (preset == 1) {
-+            direct_ip =
-+                "geoip:cn\n"
-+                "geoip:private";
-+            direct_domain = "geosite:cn";
-+            proxy_ip = "";
-+            proxy_domain = "";
-+            block_ip = "";
-+            block_domain =
-+                "geosite:category-ads-all\n"
-+                "domain:appcenter.ms\n"
-+                "domain:app-measurement.com\n"
-+                "domain:firebase.io\n"
-+                "domain:crashlytics.com\n"
-+                "domain:google-analytics.com";
-+        }
-+        _add(new configItem("direct_ip", &this->direct_ip, itemType::string));
-+        _add(new configItem("direct_domain", &this->direct_domain, itemType::string));
-+        _add(new configItem("proxy_ip", &this->proxy_ip, itemType::string));
-+        _add(new configItem("proxy_domain", &this->proxy_domain, itemType::string));
-+        _add(new configItem("block_ip", &this->block_ip, itemType::string));
-+        _add(new configItem("block_domain", &this->block_domain, itemType::string));
-+        _add(new configItem("def_outbound", &this->def_outbound, itemType::string));
-+        _add(new configItem("custom", &this->custom, itemType::string));
-+    }
-+
-+    QString Routing::DisplayRouting() const {
-+        return QString("[Proxy] %1\n[Proxy] %2\n[Direct] %3\n[Direct] %4\n[Block] %5\n[Block] %6")
-+            .arg(SplitLinesSkipSharp(proxy_domain).join(","))
-+            .arg(SplitLinesSkipSharp(proxy_ip).join(","))
-+            .arg(SplitLinesSkipSharp(direct_domain).join(","))
-+            .arg(SplitLinesSkipSharp(direct_ip).join(","))
-+            .arg(SplitLinesSkipSharp(block_domain).join(","))
-+            .arg(SplitLinesSkipSharp(block_ip).join(","));
-+    }
-+
-+    QStringList Routing::List() {
-+        QStringList l;
-+        QDir d;
-+        if (d.exists(ROUTES_PREFIX)) {
-+            QDir dr(ROUTES_PREFIX);
-+            return dr.entryList(QDir::Files);
-+        }
-+        return l;
-+    }
-+
-+    void Routing::SetToActive(const QString &name) {
-+        dataStore->routing->fn = ROUTES_PREFIX + name;
-+        dataStore->routing->Load();
-+        dataStore->active_routing = name;
-+        dataStore->Save();
-+    }
-+
-+    // NO default extra core
-+
-+    ExtraCore::ExtraCore() : JsonStore() {
-+        _add(new configItem("core_map", &this->core_map, itemType::string));
-+    }
-+
-+    QString ExtraCore::Get(const QString &id) const {
-+        auto obj = QString2QJsonObject(core_map);
-+        for (const auto &c: obj.keys()) {
+         _add(new configItem("mux_cool", &mux_cool, itemType::integer));
+         _add(new configItem("traffic_loop_interval", &traffic_loop_interval, itemType::integer));
+         _add(new configItem("dns_routing", &dns_routing, itemType::boolean));
+@@ -164,8 +193,23 @@ namespace NekoRay {
+     QString ExtraCore::Get(const QString &id) const {
+         auto obj = QString2QJsonObject(core_map);
+         for (const auto &c: obj.keys()) {
+-            if (c == id) return obj[id].toString();
 +            if (c == id && !obj[id].toString().trimmed().isEmpty()) return obj[id].toString();
-+        }
+         }
 +        // bundled extra cores next to nekoray.exe (hysteria2.exe / xray.exe / sshcore.exe ...)
 +        static const QMap<QString, QString> bundledNames = {
 +            {"ssh", "sshcore"},
@@ -16712,299 +15748,16 @@ new file mode 100644
 +#endif
 +        QFileInfo bundled(QApplication::applicationDirPath() + "/" + fileName);
 +        if (bundled.exists()) return bundled.absoluteFilePath();
-+        return "";
-+    }
-+
-+    void ExtraCore::Set(const QString &id, const QString &path) {
-+        auto obj = QString2QJsonObject(core_map);
-+        obj[id] = path;
-+        core_map = QJsonObject2QString(obj, true);
-+    }
-+
-+    void ExtraCore::Delete(const QString &id) {
-+        auto obj = QString2QJsonObject(core_map);
-+        obj.remove(id);
-+        core_map = QJsonObject2QString(obj, true);
-+    }
-+
-+    InboundAuthorization::InboundAuthorization() : JsonStore() {
-+        _add(new configItem("user", &this->username, itemType::string));
-+        _add(new configItem("pass", &this->password, itemType::string));
-+    }
-+
-+    bool InboundAuthorization::NeedAuth() const {
-+        return !username.trimmed().isEmpty() && !password.trimmed().isEmpty();
-+    }
-+
-+    // 添加关联
-+    void JsonStore::_add(configItem *item) {
-+        _map.insert(item->name, QSharedPointer<configItem>(item));
-+    }
-+
-+    QSharedPointer<configItem> JsonStore::_get(const QString &name) {
-+        // 直接 [] 会设置一个 nullptr ，所以先判断是否存在
-+        if (_map.contains(name)) {
-+            return _map[name];
-+        }
-+        return nullptr;
-+    }
-+
-+    QJsonObject JsonStore::ToJson() {
-+        QJsonObject object;
-+        for (const auto &_item: _map) {
-+            auto item = _item.get();
-+            switch (item->type) {
-+                case itemType::string:
-+                    // Allow Empty
-+                    if (!((QString *) item->ptr)->isEmpty()) {
-+                        object.insert(item->name, *(QString *) item->ptr);
-+                    }
-+                    break;
-+                case itemType::integer:
-+                    object.insert(item->name, *(int *) item->ptr);
-+                    break;
-+                case itemType::integer64:
-+                    object.insert(item->name, *(long long *) item->ptr);
-+                    break;
-+                case itemType::boolean:
-+                    object.insert(item->name, *(bool *) item->ptr);
-+                    break;
-+                case itemType::stringList:
-+                    object.insert(item->name, QList2QJsonArray<QString>(*(QList<QString> *) item->ptr));
-+                    break;
-+                case itemType::integerList:
-+                    object.insert(item->name, QList2QJsonArray<int>(*(QList<int> *) item->ptr));
-+                    break;
-+                case itemType::jsonStore:
-+                    // _add 时应关联对应 JsonStore 的指针
-+                    object.insert(item->name, ((JsonStore *) item->ptr)->ToJson());
-+                    break;
-+            }
-+        }
-+        return object;
-+    }
-+
-+    QByteArray JsonStore::ToJsonBytes() {
-+        QJsonDocument document;
-+        document.setObject(ToJson());
-+        return document.toJson(save_control_compact ? QJsonDocument::Compact : QJsonDocument::Indented);
-+    }
-+
-+    void JsonStore::FromJson(QJsonObject object) {
-+        for (const auto &key: object.keys()) {
-+            if (_map.count(key) == 0) {
-+                continue;
-+            }
-+
-+            auto value = object[key];
-+            auto item = _map[key].get();
-+
-+            if (item == nullptr)
-+                continue; // 故意忽略
-+
-+            // 根据类型修改ptr的内容
-+            switch (item->type) {
-+                case itemType::string:
-+                    if (value.type() != QJsonValue::String) {
-+                        continue;
-+                    }
-+                    *(QString *) item->ptr = value.toString();
-+                    break;
-+                case itemType::integer:
-+                    if (value.type() != QJsonValue::Double) {
-+                        continue;
-+                    }
-+                    *(int *) item->ptr = value.toInt();
-+                    break;
-+                case itemType::integer64:
-+                    if (value.type() != QJsonValue::Double) {
-+                        continue;
-+                    }
-+                    *(long long *) item->ptr = value.toDouble();
-+                    break;
-+                case itemType::boolean:
-+                    if (value.type() != QJsonValue::Bool) {
-+                        continue;
-+                    }
-+                    *(bool *) item->ptr = value.toBool();
-+                    break;
-+                case itemType::stringList:
-+                    if (value.type() != QJsonValue::Array) {
-+                        continue;
-+                    }
-+                    *(QList<QString> *) item->ptr = QJsonArray2QListString(value.toArray());
-+                    break;
-+                case itemType::integerList:
-+                    if (value.type() != QJsonValue::Array) {
-+                        continue;
-+                    }
-+                    *(QList<int> *) item->ptr = QJsonArray2QListInt(value.toArray());
-+                    break;
-+                case itemType::jsonStore:
-+                    if (value.type() != QJsonValue::Object) {
-+                        continue;
-+                    }
-+                    ((JsonStore *) item->ptr)->FromJson(value.toObject());
-+                    break;
-+            }
-+        }
-+
-+        if (callback_after_load != nullptr) callback_after_load();
-+    }
-+
-+    void JsonStore::FromJsonBytes(const QByteArray &data) {
-+        QJsonParseError error{};
-+        auto document = QJsonDocument::fromJson(data, &error);
-+
-+        if (error.error != error.NoError) {
-+            qDebug() << "QJsonParseError" << error.errorString();
-+            return;
-+        }
-+
-+        FromJson(document.object());
-+    }
-+
-+    bool JsonStore::Save() {
-+        if (callback_before_save != nullptr) callback_before_save();
-+
-+        auto save_content = ToJsonBytes();
-+        auto changed = last_save_content != save_content;
-+        last_save_content = save_content;
-+
-+        QFile file;
-+        file.setFileName(fn);
-+        file.open(QIODevice::ReadWrite | QIODevice::Truncate);
-+        file.write(save_content);
-+        file.close();
-+
-+        return changed;
-+    }
-+
-+    bool JsonStore::Load() {
-+        QFile file;
-+        file.setFileName(fn);
-+
-+        if (!file.exists() && !load_control_must) {
-+            return false;
-+        }
-+
-+        bool ok = file.open(QIODevice::ReadOnly);
-+        if (!ok) {
-+            MessageBoxWarning("error", "can not open config " + fn + "\n" + file.errorString());
-+        } else {
-+            last_save_content = file.readAll();
-+            FromJsonBytes(last_save_content);
-+        }
-+
-+        file.close();
-+        return ok;
-+    }
-+
-+    //
-+
-+    QString FindCoreAsset(const QString &name) {
-+        QStringList search{dataStore->v2ray_asset_dir};
-+        search << QApplication::applicationDirPath();
-+        search << "/usr/share/v2ray";
-+        search << "/usr/local/share/v2ray";
-+        search << "/opt/v2ray";
-+        search << "/usr/share/xray";
-+        search << "/usr/local/share/xray";
-+        search << "/opt/xray";
-+        search << "/usr/share/sing-geoip";
-+        search << "/usr/share/sing-geosite";
-+        for (const auto &dir: search) {
-+            if (dir.isEmpty()) continue;
-+            QFileInfo asset(dir + "/" + name);
-+            if (asset.exists()) {
-+                return asset.absoluteFilePath();
-+            }
-+        }
-+        return {};
-+    }
-+
-+    short isAdminCache = -1;
-+
-+    bool isAdmin() {
-+        if (isAdminCache >= 0) return isAdminCache;
-+
-+        auto admin = NekoRay::dataStore->flag_linux_run_core_as_admin;
-+#ifdef Q_OS_WIN
-+        admin = Windows_IsInAdmin();
-+#else
-+        admin |= geteuid() == 0;
-+#endif
-+
-+        isAdminCache = admin;
-+        return admin;
-+    };
-+
-+} // namespace NekoRay
+         return "";
+     }
+ 
 diff --git a/main/NekoRay_DataStore.hpp b/main/NekoRay_DataStore.hpp
-new file mode 100644
---- /dev/null
+--- a/main/NekoRay_DataStore.hpp
 +++ b/main/NekoRay_DataStore.hpp
-@@ -0,0 +1,254 @@
-+// DO NOT INCLUDE THIS
-+
-+namespace NekoRay {
-+
-+    class Routing : public JsonStore {
-+    public:
-+        QString direct_ip;
-+        QString direct_domain;
-+        QString proxy_ip;
-+        QString proxy_domain;
-+        QString block_ip;
-+        QString block_domain;
-+        QString def_outbound = "proxy";
-+        QString custom = "{\"rules\": []}";
-+
-+        explicit Routing(int preset = 0);
-+
-+        [[nodiscard]] QString DisplayRouting() const;
-+
-+        static QStringList List();
-+
-+        static void SetToActive(const QString &name);
-+    };
-+
-+    class ExtraCore : public JsonStore {
-+    public:
-+        QString core_map;
-+
-+        explicit ExtraCore();
-+
-+        [[nodiscard]] QString Get(const QString &id) const;
-+
-+        void Set(const QString &id, const QString &path);
-+
-+        void Delete(const QString &id);
-+    };
-+
-+    class InboundAuthorization : public JsonStore {
-+    public:
-+        QString username;
-+        QString password;
-+
-+        InboundAuthorization();
-+
-+        [[nodiscard]] bool NeedAuth() const;
-+    };
-+
-+    class DataStore : public JsonStore {
-+    public:
-+        // Running
-+
-+        QString core_token;
-+        int core_port = 19810;
-+        int started_id = -1919;
-+        bool core_running = false;
-+        bool core_prepare_exit = false;
-+        bool spmode_vpn = false;
-+        bool spmode_system_proxy = false;
-+        bool need_keep_vpn_off = false;
-+        QStringList ignoreConnTag = {};
+@@ -58,6 +58,33 @@ namespace NekoRay {
+         bool spmode_system_proxy = false;
+         bool need_keep_vpn_off = false;
+         QStringList ignoreConnTag = {};
 +        // Split conflict-avoidance (runtime only, never persisted:
 +        // deliberately not registered in DataStore's config items).
 +        // While a Split connection is Running, traffic from the
@@ -17032,76 +15785,59 @@ new file mode 100644
 +        // so Split start/stop never reloads the main core or the
 +        // VPN sidecar. See main/SplitStats.hpp.
 +        bool split_no_refresh_effective = false;
-+
-+        Routing *routing = new Routing;
-+        int imported_count = 0;
-+        bool refreshing_group_list = false;
-+        bool refreshing_group = false;
-+        int resolve_count = 0;
-+
-+        // Flags
-+        QStringList argv = {};
-+        bool flag_use_appdata = false;
-+        bool flag_many = false;
-+        bool flag_tray = false;
-+        bool flag_debug = false;
-+        bool flag_linux_run_core_as_admin = false;
-+
-+        // Saved
-+
-+        // Misc
-+        QString log_level = "warning";
-+        QString test_url = "http://cp.cloudflare.com/";
-+        int test_concurrent = 5;
-+        int traffic_loop_interval = 500;
-+        bool connection_statistics = false;
-+        int current_group = 0; // group id
-+        int mux_cool = -8;
+ 
+         Routing *routing = new Routing;
+         int imported_count = 0;
+@@ -83,7 +110,7 @@ namespace NekoRay {
+         bool connection_statistics = false;
+         int current_group = 0; // group id
+         int mux_cool = -8;
+-        QString theme = "0";
 +        QString theme = "3"; // mod4 default: blacksoft
-+        QString v2ray_asset_dir = "";
-+        int language = 0;
-+        QString mw_size = "";
-+        bool check_include_pre = false;
-+        QString system_proxy_format = "";
-+        QStringList log_ignore = {};
-+        bool start_minimal = false;
-+        int max_log_line = 200;
-+        QString splitter_state = "";
-+
-+        // Subscription
-+        QString user_agent = ""; // set at main.cpp
-+        bool sub_use_proxy = false;
-+        bool sub_clear = false;
+         QString v2ray_asset_dir = "";
+         int language = 0;
+         QString mw_size = "";
+@@ -98,44 +125,100 @@ namespace NekoRay {
+         QString user_agent = ""; // set at main.cpp
+         bool sub_use_proxy = false;
+         bool sub_clear = false;
+-        bool sub_insecure = false;
 +        bool sub_insecure = true; // mod4 default
-+
-+        // Security
+ 
+         // Security
+-        bool skip_cert = false;
 +        bool skip_cert = true; // mod4 default
-+        int enable_js_hook = 0;
-+        QString utlsFingerprint = "";
-+
-+        // Remember
-+        QStringList remember_spmode = {};
-+        int remember_id = -1919;
+         int enable_js_hook = 0;
+         QString utlsFingerprint = "";
+ 
+         // Remember
+         QStringList remember_spmode = {};
+         int remember_id = -1919;
+-        bool remember_enable = false;
 +        bool remember_enable = true; // mod4 default
-+
-+        // Socks & HTTP Inbound
-+        QString inbound_address = "127.0.0.1";
-+        int inbound_socks_port = 2080; // or Mixed
+ 
+         // Socks & HTTP Inbound
+         QString inbound_address = "127.0.0.1";
+         int inbound_socks_port = 2080; // or Mixed
+-        int inbound_http_port = -2081;
 +        int inbound_http_port = 2081; // mod4 default: HTTP inbound enabled
-+        InboundAuthorization *inbound_auth = new InboundAuthorization;
-+        QString custom_inbound = "{\"inbounds\": []}";
-+
-+        // DNS
+         InboundAuthorization *inbound_auth = new InboundAuthorization;
+         QString custom_inbound = "{\"inbounds\": []}";
+ 
+         // DNS
+-        QString remote_dns = "https://8.8.8.8/dns-query";
 +        QString remote_dns = "8.8.8.8"; // mod4 default
-+        QString remote_dns_strategy = "";
-+        QString direct_dns = "localhost";
-+        QString direct_dns_strategy = "";
-+        bool dns_routing = true;
-+
-+        // Routing
+         QString remote_dns_strategy = "";
+         QString direct_dns = "localhost";
+         QString direct_dns_strategy = "";
+         bool dns_routing = true;
+ 
+         // Routing
+-        bool fake_dns = false;
 +        bool fake_dns = true; // mod4 default
-+        QString domain_strategy = "AsIs";
-+        QString outbound_domain_strategy = "AsIs";
+         QString domain_strategy = "AsIs";
+         QString outbound_domain_strategy = "AsIs";
+-        int sniffing_mode = SniffingMode::FOR_ROUTING;
 +        int sniffing_mode = SniffingMode::FOR_DESTINATION; // mod4 default (Proxifier)
 +        bool proxifier_compat = true; // mod4: force sniffing+destination override on all inbounds
 +        // mod5: app/process routing (one exe name or full path per line)
@@ -17159,46 +15895,18 @@ new file mode 100644
 +        // (see main/VpnTunDns.hpp).
 +        bool vpn_tun_dns_applied = false;
 +        QString vpn_tun_dns_prev = "";
-+        QString custom_route_global = "{\"rules\": []}";
-+        QString active_routing = "Default";
-+
-+        // VPN
-+        bool vpn_internal_tun = true;
+         QString custom_route_global = "{\"rules\": []}";
+         QString active_routing = "Default";
+ 
+         // VPN
+         bool vpn_internal_tun = true;
+-        int vpn_implementation = 0;
+-        int vpn_mtu = 9000;
 +        int vpn_implementation = 1; // mod4 default: System
 +        int vpn_mtu = 1500; // mod4 default
-+        bool vpn_ipv6 = false;
-+        bool vpn_hide_console = false;
-+        bool vpn_strict_route = false;
-+        bool vpn_rule_white = false;
-+        QString vpn_rule_process = "";
-+        QString vpn_rule_cidr = "";
-+
-+        // Hotkey
-+        QString hotkey_mainwindow = "";
-+        QString hotkey_group = "";
-+        QString hotkey_route = "";
-+        QString hotkey_system_proxy_menu = "";
-+
-+        // Core
-+        int core_box_clash_api = -9090;
-+        QString core_box_clash_api_secret = "";
-+        QString core_box_underlying_dns = "";
-+        bool core_ray_direct_dns = false;
-+        bool core_ray_windows_disable_auto_interface = false;
-+
-+        // Other Core
-+        ExtraCore *extraCore = new ExtraCore;
-+
-+        // Methods
-+
-+        DataStore();
-+
-+        void UpdateStartedId(int id);
-+    };
-+
-+    extern DataStore *dataStore;
-+
-+} // namespace NekoRay
+         bool vpn_ipv6 = false;
+         bool vpn_hide_console = false;
+         bool vpn_strict_route = false;
 diff --git a/main/NekoRay_Utils.cpp b/main/NekoRay_Utils.cpp
 index cac07bc..fcf3e7c 100644
 --- a/main/NekoRay_Utils.cpp
@@ -20258,11 +18966,12 @@ index 0000000..38fc982
 +
 +} // namespace NekoRay::vpntundns
 diff --git a/nekoray_version.txt b/nekoray_version.txt
-new file mode 100644
---- /dev/null
+--- a/nekoray_version.txt
 +++ b/nekoray_version.txt
-@@ -0,0 +1 @@
+@@ -1 +1 @@
+-2.28-2023-05-03
 +2.28-mod44
+\ No newline at end of file
 diff --git a/patches/sing-box-process-case.patch b/patches/sing-box-process-case.patch
 new file mode 100644
 index 0000000..e8cf596
@@ -52327,99 +51036,74 @@ index 0000000..33502cb
 +    QWidget *awgBox;
 +};
 diff --git a/ui/mainwindow.cpp b/ui/mainwindow.cpp
-new file mode 100644
---- /dev/null
+--- a/ui/mainwindow.cpp
 +++ b/ui/mainwindow.cpp
-@@ -0,0 +1,2846 @@
-+#include "./ui_mainwindow.h"
-+#include "mainwindow.h"
-+
-+#include "fmt/Preset.hpp"
-+#include "db/ProfileFilter.hpp"
-+#include "db/ConfigBuilder.hpp"
-+#include "sub/GroupUpdater.hpp"
-+#include "sys/ExternalProcess.hpp"
-+#include "sys/AutoRun.hpp"
+@@ -7,15 +7,23 @@
+ #include "sub/GroupUpdater.hpp"
+ #include "sys/ExternalProcess.hpp"
+ #include "sys/AutoRun.hpp"
 +#include "main/ProfileTools.hpp"
 +#include "main/MsServices.hpp"
 +#include "main/GamesCompat.hpp"
 +#include "main/TabMenu.hpp"
 +#include "main/VpnToggle.hpp"
 +#include "main/VpnTunDns.hpp"
-+
-+#include "ui/ThemeManager.hpp"
-+#include "ui/Icon.hpp"
-+#include "ui/edit/dialog_edit_profile.h"
-+#include "ui/dialog_basic_settings.h"
-+#include "ui/dialog_manage_groups.h"
+ 
+ #include "ui/ThemeManager.hpp"
+ #include "ui/Icon.hpp"
+ #include "ui/edit/dialog_edit_profile.h"
+ #include "ui/dialog_basic_settings.h"
+ #include "ui/dialog_manage_groups.h"
 +#include "ui/edit/dialog_edit_group.h"
-+#include "ui/dialog_manage_routes.h"
-+#include "ui/dialog_vpn_settings.h"
-+#include "ui/dialog_hotkey.h"
+ #include "ui/dialog_manage_routes.h"
+ #include "ui/dialog_vpn_settings.h"
+ #include "ui/dialog_hotkey.h"
 +#include "ui/dialog_app_mode.h"
-+
-+#include "3rdparty/qrcodegen.hpp"
-+#include "3rdparty/VT100Parser.hpp"
-+#include "3rdparty/qv2ray/v2/components/proxy/QvProxyConfigurator.hpp"
-+#include "3rdparty/qv2ray/v2/ui/LogHighlighter.hpp"
-+
-+#ifndef NKR_NO_ZXING
-+#include "3rdparty/ZxingQtReader.hpp"
-+#endif
-+
-+#ifdef Q_OS_WIN
-+#include "3rdparty/WinCommander.hpp"
-+#else
-+#include <unistd.h>
-+#endif
-+
-+#include <QClipboard>
+ 
+ #include "3rdparty/qrcodegen.hpp"
+ #include "3rdparty/VT100Parser.hpp"
+@@ -33,7 +41,9 @@
+ #endif
+ 
+ #include <QClipboard>
 +#include <QHBoxLayout>
-+#include <QLabel>
+ #include <QLabel>
 +#include <QVBoxLayout>
-+#include <QTextBlock>
-+#include <QScrollBar>
-+#include <QMutex>
-+#include <QScreen>
-+#include <QDesktopServices>
-+#include <QInputDialog>
-+#include <QThread>
-+#include <QTimer>
-+#include <QMessageBox>
-+#include <QDir>
+ #include <QTextBlock>
+ #include <QScrollBar>
+ #include <QMutex>
+@@ -44,7 +54,10 @@
+ #include <QTimer>
+ #include <QMessageBox>
+ #include <QDir>
 +#include <QFile>
 +#include <QFileDialog>
-+#include <QFileInfo>
+ #include <QFileInfo>
 +#include <QDateTime>
-+
-+void UI_InitMainWindow() {
-+    mainwindow = new MainWindow;
-+}
-+
-+MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWindow) {
-+    mainwindow = this;
+ 
+ void UI_InitMainWindow() {
+     mainwindow = new MainWindow;
+@@ -52,9 +65,16 @@ void UI_InitMainWindow() {
+ 
+ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWindow) {
+     mainwindow = this;
 +    // mod22: capture the persisted no-refresh Split option once,
 +    // at startup, before anything can build a main/sidecar
 +    // config. Changing the option later requires a restart.
 +    captureSplitNoRefreshAtStartup();
-+    MW_dialog_message = [=](const QString &a, const QString &b) {
-+        runOnUiThread([=] { dialog_message_impl(a, b); });
-+    };
+     MW_dialog_message = [=](const QString &a, const QString &b) {
+         runOnUiThread([=] { dialog_message_impl(a, b); });
+     };
 +    MW_dialog_message_sync = [=](const QString &a, const QString &b) {
 +        dialog_message_impl(a, b);
 +    };
-+
-+    // Load Manager
-+    auto isLoaded = NekoRay::profileManager->Load();
-+    if (!isLoaded) {
-+        auto defaultGroup = NekoRay::ProfileManager::NewGroup();
-+        defaultGroup->name = tr("Default");
-+        NekoRay::profileManager->AddGroup(defaultGroup);
-+    }
-+
-+    // Setup misc UI
-+    themeManager->ApplyTheme(NekoRay::dataStore->theme);
-+    ui->setupUi(this);
+ 
+     // Load Manager
+     auto isLoaded = NekoRay::profileManager->Load();
+@@ -67,6 +87,16 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWi
+     // Setup misc UI
+     themeManager->ApplyTheme(NekoRay::dataStore->theme);
+     ui->setupUi(this);
 +    // mod22/mod24: the Split line in label_speed is ALWAYS
 +    // visible next to Proxy/Direct (0.00 B/s while Split is
 +    // off/failed), refreshed every second even when the main
@@ -52430,16 +51114,13 @@ new file mode 100644
 +        refresh_status();
 +    });
 +    splitSpeedTimer->start(1000);
-+    connect(ui->menu_start, &QAction::triggered, this, [=]() { neko_start(); });
-+    connect(ui->menu_stop, &QAction::triggered, this, [=]() { neko_stop(); });
-+    connect(ui->tabWidget->tabBar(), &QTabBar::tabMoved, this, [=](int from, int to) {
-+        // use tabData to track tab & gid
-+        NekoRay::profileManager->_groups.clear();
-+        for (int i = 0; i < ui->tabWidget->tabBar()->count(); i++) {
-+            NekoRay::profileManager->_groups += ui->tabWidget->tabBar()->tabData(i).toInt();
-+        }
-+        NekoRay::profileManager->Save();
-+    });
+     connect(ui->menu_start, &QAction::triggered, this, [=]() { neko_start(); });
+     connect(ui->menu_stop, &QAction::triggered, this, [=]() { neko_stop(); });
+     connect(ui->tabWidget->tabBar(), &QTabBar::tabMoved, this, [=](int from, int to) {
+@@ -77,6 +107,29 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWi
+         }
+         NekoRay::profileManager->Save();
+     });
 +    // mod7: "+" button immediately after the last group tab (overlay
 +    // on the tab widget, repositioned on resize/tab changes; clamped
 +    // to the right edge when tabs overflow so it never scrolls away),
@@ -52463,41 +51144,23 @@ new file mode 100644
 +    ui->tabWidget->installEventFilter(this);
 +    ui->tabWidget->tabBar()->installEventFilter(this);
 +    QTimer::singleShot(0, this, [this] { positionAddGroupButton(); });
-+    ui->label_running->installEventFilter(this);
-+    ui->label_inbound->installEventFilter(this);
-+    RegisterHotkey(false);
-+    auto last_size = NekoRay::dataStore->mw_size.split("x");
-+    if (last_size.length() == 2) {
-+        auto w = last_size[0].toInt();
-+        auto h = last_size[1].toInt();
-+        if (w > 0 && h > 0) {
-+            resize(w, h);
-+        }
-+    }
-+
-+    // software_name
-+    if (IS_NEKO_BOX) {
-+        software_name = "NekoBox";
-+        software_core_name = "sing-box";
-+        // replace default values
-+        if (NekoRay::dataStore->log_level == "warning") NekoRay::dataStore->log_level = "info";
-+        if (!Preset::SingBox::DomainStrategy.contains(NekoRay::dataStore->domain_strategy)) NekoRay::dataStore->domain_strategy = "";
-+        if (!Preset::SingBox::DomainStrategy.contains(NekoRay::dataStore->outbound_domain_strategy)) NekoRay::dataStore->outbound_domain_strategy = "";
-+        //
-+        if (QDir("dashboard").isEmpty()) {
-+            QDir().mkdir("dashboard");
-+            QFile::copy(":/neko/dashboard-notice.html", "dashboard/index.html");
-+        }
-+    }
-+
+     ui->label_running->installEventFilter(this);
+     ui->label_inbound->installEventFilter(this);
+     RegisterHotkey(false);
+@@ -104,14 +157,36 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWi
+         }
+     }
+ 
+-    // top bar
 +    // top bar (mod6: see fixTopBarButtonSizes + res/neko.css)
 +    fixTopBarButtonSizes();
-+    ui->toolButton_program->setMenu(ui->menu_program);
-+    ui->toolButton_preferences->setMenu(ui->menu_preferences);
-+    ui->toolButton_server->setMenu(ui->menu_server);
-+    ui->menubar->setVisible(false);
-+    connect(ui->toolButton_document, &QToolButton::clicked, this, [=] { QDesktopServices::openUrl(QUrl("https://matsuridayo.github.io/")); });
-+    connect(ui->toolButton_ads, &QToolButton::clicked, this, [=] { QDesktopServices::openUrl(QUrl("https://matsuricom.github.io/")); });
+     ui->toolButton_program->setMenu(ui->menu_program);
+     ui->toolButton_preferences->setMenu(ui->menu_preferences);
+     ui->toolButton_server->setMenu(ui->menu_server);
+     ui->menubar->setVisible(false);
+     connect(ui->toolButton_document, &QToolButton::clicked, this, [=] { QDesktopServices::openUrl(QUrl("https://matsuridayo.github.io/")); });
+     connect(ui->toolButton_ads, &QToolButton::clicked, this, [=] { QDesktopServices::openUrl(QUrl("https://matsuricom.github.io/")); });
+-    connect(ui->toolButton_update, &QToolButton::clicked, this, [=] { runOnNewThread([=] { CheckUpdate(); }); });
 +    // mod8: top "Update app" button checks the user's own GitHub
 +    // repo (SomeBytee/nekoray-mod) and self-updates; see
 +    // ui/app_update.cpp. (Previously this called the upstream
@@ -52520,123 +51183,13 @@ new file mode 100644
 +    // + silent background check/glow.
 +    ui->label_update_available->setText(QString());
 +    startBackgroundUpdateCheck();
-+
-+    // Setup log UI
-+    ui->splitter->restoreState(DecodeB64IfValid(NekoRay::dataStore->splitter_state));
-+    new SyntaxHighlighter(false, qvLogDocument);
-+    qvLogDocument->setUndoRedoEnabled(false);
-+    ui->masterLogBrowser->setUndoRedoEnabled(false);
-+    ui->masterLogBrowser->setDocument(qvLogDocument);
-+    ui->masterLogBrowser->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-+    {
-+        auto font = ui->masterLogBrowser->font();
-+        font.setPointSize(9);
-+        ui->masterLogBrowser->setFont(font);
-+        qvLogDocument->setDefaultFont(font);
-+    }
-+    connect(ui->masterLogBrowser->verticalScrollBar(), &QSlider::valueChanged, this, [=](int value) {
-+        if (ui->masterLogBrowser->verticalScrollBar()->maximum() == value)
-+            qvLogAutoScoll = true;
-+        else
-+            qvLogAutoScoll = false;
-+    });
-+    connect(ui->masterLogBrowser, &QTextBrowser::textChanged, this, [=]() {
-+        if (!qvLogAutoScoll)
-+            return;
-+        auto bar = ui->masterLogBrowser->verticalScrollBar();
-+        bar->setValue(bar->maximum());
-+    });
-+    MW_show_log = [=](const QString &log) {
-+        runOnUiThread([=] { show_log_impl(log); });
-+    };
-+    MW_show_log_ext = [=](const QString &tag, const QString &log) {
-+        runOnUiThread([=] { show_log_impl("[" + tag + "] " + log); });
-+    };
-+    MW_show_log_ext_vt100 = [=](const QString &log) {
-+        runOnUiThread([=] { show_log_impl(cleanVT100String(log)); });
-+    };
-+
-+    // table UI
-+    ui->proxyListTable->callback_save_order = [=] {
-+        auto group = NekoRay::profileManager->CurrentGroup();
-+        group->order = ui->proxyListTable->order;
-+        group->Save();
-+    };
-+    ui->proxyListTable->refresh_data = [=](int id) { refresh_proxy_list_impl_refresh_data(id); };
-+    if (auto button = ui->proxyListTable->findChild<QAbstractButton *>(QString(), Qt::FindDirectChildrenOnly)) {
-+        // Corner Button
-+        connect(button, &QAbstractButton::clicked, this, [=] { refresh_proxy_list_impl(-1, {NekoRay::GroupSortMethod::ById}); });
-+    }
-+    connect(ui->proxyListTable->horizontalHeader(), &QHeaderView::sectionClicked, this, [=](int logicalIndex) {
-+        NekoRay::GroupSortAction action;
-+        // 不正确的descending实现
-+        if (proxy_last_order == logicalIndex) {
-+            action.descending = true;
-+            proxy_last_order = -1;
-+        } else {
-+            proxy_last_order = logicalIndex;
-+        }
-+        action.save_sort = true;
-+        // 表头
-+        if (logicalIndex == 0) {
-+            action.method = NekoRay::GroupSortMethod::ByType;
-+        } else if (logicalIndex == 1) {
-+            action.method = NekoRay::GroupSortMethod::ByAddress;
-+        } else if (logicalIndex == 2) {
-+            action.method = NekoRay::GroupSortMethod::ByName;
-+        } else if (logicalIndex == 3) {
-+            action.method = NekoRay::GroupSortMethod::ByLatency;
-+        } else {
-+            return;
-+        }
-+        refresh_proxy_list_impl(-1, action);
-+    });
-+    connect(ui->proxyListTable->horizontalHeader(), &QHeaderView::sectionResized, this, [=](int logicalIndex, int oldSize, int newSize) {
-+        auto group = NekoRay::profileManager->CurrentGroup();
-+        if (NekoRay::dataStore->refreshing_group || group == nullptr || !group->manually_column_width) return;
-+        // save manually column width
-+        group->column_width.clear();
-+        for (int i = 0; i < ui->proxyListTable->horizontalHeader()->count(); i++) {
-+            group->column_width.push_back(ui->proxyListTable->horizontalHeader()->sectionSize(i));
-+        }
-+        group->column_width[logicalIndex] = newSize;
-+        group->Save();
-+    });
-+    ui->tableWidget_conn->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-+    ui->tableWidget_conn->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-+    ui->tableWidget_conn->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
-+
-+    // search box
-+    ui->search->setVisible(false);
-+    connect(shortcut_ctrl_f, &QShortcut::activated, this, [=] {
-+        ui->search->setVisible(true);
-+        ui->search->setFocus();
-+    });
-+    connect(shortcut_esc, &QShortcut::activated, this, [=] {
-+        if (ui->search->isVisible()) {
-+            ui->search->setText("");
-+            ui->search->textChanged("");
-+            ui->search->setVisible(false);
-+        }
-+        if (select_mode) {
-+            emit profile_selected(-1);
-+            select_mode = false;
-+            refresh_status();
-+        }
-+    });
-+    connect(ui->search, &QLineEdit::textChanged, this, [=](const QString &text) {
-+        if (text.isEmpty()) {
-+            for (int i = 0; i < ui->proxyListTable->rowCount(); i++) {
-+                ui->proxyListTable->setRowHidden(i, false);
-+            }
-+        } else {
-+            QList<QTableWidgetItem *> findItem = ui->proxyListTable->findItems(text, Qt::MatchContains);
-+            for (int i = 0; i < ui->proxyListTable->rowCount(); i++) {
-+                ui->proxyListTable->setRowHidden(i, true);
-+            }
-+            for (auto item: findItem) {
-+                if (item != nullptr) ui->proxyListTable->setRowHidden(item->row(), false);
-+            }
+ 
+     // Setup log UI
+     ui->splitter->restoreState(DecodeB64IfValid(NekoRay::dataStore->splitter_state));
+@@ -229,6 +304,14 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWi
+             for (auto item: findItem) {
+                 if (item != nullptr) ui->proxyListTable->setRowHidden(item->row(), false);
+             }
 +            // mod5: flag names keep real name in UserRole+1 (item text empty)
 +            for (int i = 0; i < ui->proxyListTable->rowCount(); i++) {
 +                auto *item = ui->proxyListTable->item(i, 2);
@@ -52645,36 +51198,13 @@ new file mode 100644
 +                    ui->proxyListTable->setRowHidden(i, false);
 +                }
 +            }
-+        }
-+    });
-+
-+    // refresh
-+    this->refresh_groups();
-+
-+    // Setup Tray
-+    tray = new QSystemTrayIcon(this); // 初始化托盘对象tray
-+    tray->setIcon(Icon::GetTrayIcon(Icon::NONE));
-+    tray->setContextMenu(ui->menu_program); // 创建托盘菜单
-+    tray->show();                           // 让托盘图标显示在系统托盘上
-+    connect(tray, &QSystemTrayIcon::activated, this, [=](QSystemTrayIcon::ActivationReason reason) {
-+        switch (reason) {
-+            case QSystemTrayIcon::Trigger:
-+                if (this->isVisible()) {
-+                    hide();
-+                } else {
-+                    ACTIVE_THIS_WINDOW
-+                }
-+                break;
-+            default:
-+                break;
-+        }
-+    });
-+
-+    // Misc menu
-+    connect(ui->menu_open_config_folder, &QAction::triggered, this, [=] { QDesktopServices::openUrl(QUrl::fromLocalFile(QDir::currentPath())); });
-+    ui->menu_program_preference->addActions(ui->menu_preferences->actions());
-+    connect(ui->menu_add_from_clipboard2, &QAction::triggered, ui->menu_add_from_clipboard, &QAction::trigger);
-+    connect(ui->actionRestart_Program, &QAction::triggered, this, [=] { MW_dialog_message("", "RestartProgram"); });
+         }
+     });
+ 
+@@ -259,6 +342,24 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWi
+     ui->menu_program_preference->addActions(ui->menu_preferences->actions());
+     connect(ui->menu_add_from_clipboard2, &QAction::triggered, ui->menu_add_from_clipboard, &QAction::trigger);
+     connect(ui->actionRestart_Program, &QAction::triggered, this, [=] { MW_dialog_message("", "RestartProgram"); });
 +    // mod15: Program menu "Install update from ZIP..." (also in tray menu)
 +    connect(ui->menu_install_update_zip, &QAction::triggered, this, [=] { installUpdateFromZip(); });
 +    // mod44: Program menu "Open program folder" (exe folder in
@@ -52693,80 +51223,13 @@ new file mode 100644
 +        else
 +            ui->menu_program->addAction(openProgramFolder);
 +    }
-+    connect(ui->actionShow_window, &QAction::triggered, this, [=] { tray->activated(QSystemTrayIcon::ActivationReason::Trigger); });
-+    //
-+    connect(ui->menu_program, &QMenu::aboutToShow, this, [=]() {
-+        ui->actionRemember_last_proxy->setChecked(NekoRay::dataStore->remember_enable);
-+        ui->actionStart_with_system->setChecked(AutoRun_IsEnabled());
-+        ui->actionAllow_LAN->setChecked(QStringList{"::", "0.0.0.0"}.contains(NekoRay::dataStore->inbound_address));
-+        // active server
-+        for (const auto &old: ui->menuActive_Server->actions()) {
-+            ui->menuActive_Server->removeAction(old);
-+            old->deleteLater();
-+        }
-+        int active_server_item_count = 0;
-+        for (const auto &pf: NekoRay::profileManager->CurrentGroup()->ProfilesWithOrder()) {
-+            auto a = new QAction(pf->bean->DisplayTypeAndName());
-+            a->setProperty("id", pf->id);
-+            a->setCheckable(true);
-+            if (NekoRay::dataStore->started_id == pf->id) a->setChecked(true);
-+            ui->menuActive_Server->addAction(a);
-+            if (++active_server_item_count == 50) break;
-+        }
-+        // active routing
-+        for (const auto &old: ui->menuActive_Routing->actions()) {
-+            ui->menuActive_Routing->removeAction(old);
-+            old->deleteLater();
-+        }
-+        for (const auto &name: NekoRay::Routing::List()) {
-+            auto a = new QAction(name);
-+            a->setCheckable(true);
-+            a->setChecked(name == NekoRay::dataStore->active_routing);
-+            ui->menuActive_Routing->addAction(a);
-+        }
-+    });
-+    connect(ui->menuActive_Server, &QMenu::triggered, this, [=](QAction *a) {
-+        bool ok;
-+        auto id = a->property("id").toInt(&ok);
-+        if (!ok) return;
-+        if (NekoRay::dataStore->started_id == id) {
-+            neko_stop();
-+        } else {
-+            neko_start(id);
-+        }
-+    });
-+    connect(ui->menuActive_Routing, &QMenu::triggered, this, [=](QAction *a) {
-+        auto fn = a->text();
-+        if (!fn.isEmpty()) {
-+            NekoRay::Routing r;
-+            r.load_control_must = true;
-+            r.fn = ROUTES_PREFIX + fn;
-+            if (r.Load()) {
-+                if (QMessageBox::question(GetMessageBoxParent(), software_name, tr("Load routing and apply: %1").arg(fn) + "\n" + r.DisplayRouting()) == QMessageBox::Yes) {
-+                    NekoRay::Routing::SetToActive(fn);
-+                    if (NekoRay::dataStore->started_id >= 0) {
-+                        neko_start(NekoRay::dataStore->started_id);
-+                    } else {
-+                        refresh_status();
-+                    }
-+                }
-+            }
-+        }
-+    });
-+    connect(ui->actionRemember_last_proxy, &QAction::triggered, this, [=](bool checked) {
-+        NekoRay::dataStore->remember_enable = checked;
-+        NekoRay::dataStore->Save();
-+    });
-+    connect(ui->actionStart_with_system, &QAction::triggered, this, [=](bool checked) {
-+        AutoRun_SetEnabled(checked);
-+    });
-+    connect(ui->actionAllow_LAN, &QAction::triggered, this, [=](bool checked) {
-+        NekoRay::dataStore->inbound_address = checked ? "::" : "127.0.0.1";
-+        MW_dialog_message("", "UpdateDataStore");
-+    });
-+    //
-+    connect(ui->checkBox_VPN, &QCheckBox::clicked, this, [=](bool checked) { neko_set_spmode_vpn(checked); });
-+    connect(ui->checkBox_SystemProxy, &QCheckBox::clicked, this, [=](bool checked) { neko_set_spmode_system_proxy(checked); });
+     connect(ui->actionShow_window, &QAction::triggered, this, [=] { tray->activated(QSystemTrayIcon::ActivationReason::Trigger); });
+     //
+     connect(ui->menu_program, &QMenu::aboutToShow, this, [=]() {
+@@ -333,6 +434,158 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWi
+     //
+     connect(ui->checkBox_VPN, &QCheckBox::clicked, this, [=](bool checked) { neko_set_spmode_vpn(checked); });
+     connect(ui->checkBox_SystemProxy, &QCheckBox::clicked, this, [=](bool checked) { neko_set_spmode_system_proxy(checked); });
 +    // mod4: update current subscription group button, next to VPN/System Proxy
 +    updateSubButton = new QPushButton(tr("Update subscription"), this);
 +    updateSubButton->setToolTip(tr("Update the current group's subscription"));
@@ -52919,84 +51382,13 @@ new file mode 100644
 +        connect(actBoth, &QAction::triggered, this, [=] { speedtest_profile_bandwidth(true, true); });
 +        connect(actDupIp, &QAction::triggered, this, [=] { on_menu_duplicate_with_ip_triggered(); });
 +    }
-+    connect(ui->menu_spmode, &QMenu::aboutToShow, this, [=]() {
-+        ui->menu_spmode_disabled->setChecked(!(NekoRay::dataStore->spmode_system_proxy || NekoRay::dataStore->spmode_vpn));
-+        ui->menu_spmode_system_proxy->setChecked(NekoRay::dataStore->spmode_system_proxy);
-+        ui->menu_spmode_vpn->setChecked(NekoRay::dataStore->spmode_vpn);
-+    });
-+    connect(ui->menu_spmode_system_proxy, &QAction::triggered, this, [=](bool checked) { neko_set_spmode_system_proxy(checked); });
-+    connect(ui->menu_spmode_vpn, &QAction::triggered, this, [=](bool checked) { neko_set_spmode_vpn(checked); });
-+    connect(ui->menu_spmode_disabled, &QAction::triggered, this, [=]() {
-+        neko_set_spmode_system_proxy(false);
-+        neko_set_spmode_vpn(false);
-+    });
-+    connect(ui->menu_qr, &QAction::triggered, this, [=]() { display_qr_link(false); });
-+    connect(ui->menu_tcp_ping, &QAction::triggered, this, [=]() { speedtest_current_group(0); });
-+    connect(ui->menu_url_test, &QAction::triggered, this, [=]() { speedtest_current_group(1); });
-+    connect(ui->menu_full_test, &QAction::triggered, this, [=]() { speedtest_current_group(2); });
-+    //
-+    auto set_selected_or_group = [=](int mode) {
-+        // 0=group 1=select 2=unknown(menu is hide)
-+        ui->menu_server->setProperty("selected_or_group", mode);
-+    };
-+    auto move_tests_to_menu = [=](bool menuCurrent_Select) {
-+        return [=] {
-+            if (menuCurrent_Select) {
-+                ui->menuCurrent_Select->insertAction(ui->actionfake_4, ui->menu_tcp_ping);
-+                ui->menuCurrent_Select->insertAction(ui->actionfake_4, ui->menu_url_test);
-+                ui->menuCurrent_Select->insertAction(ui->actionfake_4, ui->menu_full_test);
-+                ui->menuCurrent_Select->insertAction(ui->actionfake_4, ui->menu_clear_test_result);
-+                ui->menuCurrent_Select->insertAction(ui->actionfake_4, ui->menu_resolve_domain);
-+            } else {
-+                ui->menuCurrent_Group->insertAction(ui->actionfake_5, ui->menu_tcp_ping);
-+                ui->menuCurrent_Group->insertAction(ui->actionfake_5, ui->menu_url_test);
-+                ui->menuCurrent_Group->insertAction(ui->actionfake_5, ui->menu_full_test);
-+                ui->menuCurrent_Group->insertAction(ui->actionfake_5, ui->menu_clear_test_result);
-+                ui->menuCurrent_Group->insertAction(ui->actionfake_5, ui->menu_resolve_domain);
-+            }
-+            ui->menu_full_test->setVisible(!IS_NEKO_BOX);
-+            set_selected_or_group(menuCurrent_Select ? 1 : 0);
-+        };
-+    };
-+    connect(ui->menuCurrent_Select, &QMenu::aboutToShow, this, move_tests_to_menu(true));
-+    connect(ui->menuCurrent_Group, &QMenu::aboutToShow, this, move_tests_to_menu(false));
-+    connect(ui->menu_server, &QMenu::aboutToHide, this, [=] {
-+        setTimeout([=] { set_selected_or_group(2); }, this, 200);
-+    });
-+    set_selected_or_group(2);
-+    //
-+    connect(ui->menu_share_item, &QMenu::aboutToShow, this, [=] {
-+        QString name;
-+        auto selected = get_now_selected();
-+        if (!selected.isEmpty()) {
-+            auto ent = selected.first();
-+            name = ent->bean->DisplayCoreType();
-+        }
-+        ui->menu_export_config->setVisible(name == software_core_name);
-+        ui->menu_export_config->setText(tr("Export %1 config").arg(name));
-+    });
-+    refresh_status();
-+
-+    // Prepare core
-+    NekoRay::dataStore->core_token = GetRandomString(32);
-+    NekoRay::dataStore->core_port = MkPort();
-+    if (NekoRay::dataStore->core_port <= 0) NekoRay::dataStore->core_port = 19810;
-+
-+    auto core_path = QApplication::applicationDirPath() + "/";
-+    core_path += IS_NEKO_BOX ? "nekobox_core" : "nekoray_core";
-+
-+    QStringList args;
-+    args.push_back(IS_NEKO_BOX ? "nekobox" : "nekoray");
-+    args.push_back("-port");
-+    args.push_back(Int2String(NekoRay::dataStore->core_port));
-+    if (NekoRay::dataStore->flag_debug) args.push_back("-debug");
-+
-+    // Start core
-+    core_process = new NekoRay::sys::CoreProcess(core_path, args);
-+    core_process->Start();
-+
-+    setup_grpc();
-+
+     connect(ui->menu_spmode, &QMenu::aboutToShow, this, [=]() {
+         ui->menu_spmode_disabled->setChecked(!(NekoRay::dataStore->spmode_system_proxy || NekoRay::dataStore->spmode_vpn));
+         ui->menu_spmode_system_proxy->setChecked(NekoRay::dataStore->spmode_system_proxy);
+@@ -411,6 +664,41 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWi
+ 
+     setup_grpc();
+ 
 +    // mod22 no-refresh: allocate the fixed private port, arm
 +    // the permanent chain and start the always-on private
 +    // instance (direct config) BEFORE the remembered profile/
@@ -53032,50 +51424,15 @@ new file mode 100644
 +        }
 +    }
 +
-+    // Start last
-+    if (NekoRay::dataStore->remember_enable) {
-+        if (NekoRay::dataStore->remember_spmode.contains("system_proxy")) {
-+            neko_set_spmode_system_proxy(true, false);
-+        }
-+        if (NekoRay::dataStore->remember_spmode.contains("vpn")) {
-+            neko_set_spmode_vpn(true, false);
-+        }
-+        if (NekoRay::dataStore->remember_id >= 0) {
-+            runOnUiThread([=] { neko_start(NekoRay::dataStore->remember_id); });
-+        }
-+    }
-+
-+    connect(qApp, &QGuiApplication::commitDataRequest, this, &MainWindow::on_commitDataRequest);
-+
-+    if (!NekoRay::dataStore->flag_tray) show();
-+}
-+
-+void MainWindow::closeEvent(QCloseEvent *event) {
-+    if (tray->isVisible()) {
-+        hide();          // 隐藏窗口
-+        event->ignore(); // 忽略事件
-+    }
-+}
-+
-+MainWindow::~MainWindow() {
-+    delete ui;
-+}
-+
-+// Group tab manage
-+
-+inline int tabIndex2GroupId(int index) {
-+    if (NekoRay::profileManager->_groups.length() <= index) return -1;
-+    return NekoRay::profileManager->_groups[index];
-+}
-+
-+inline int groupId2TabIndex(int gid) {
-+    for (int key = 0; key < NekoRay::profileManager->_groups.count(); key++) {
-+        if (NekoRay::profileManager->_groups[key] == gid) return key;
-+    }
-+    return 0;
-+}
-+
-+void MainWindow::on_tabWidget_currentChanged(int index) {
+     // Start last
+     if (NekoRay::dataStore->remember_enable) {
+         if (NekoRay::dataStore->remember_spmode.contains("system_proxy")) {
+@@ -455,9 +743,16 @@ inline int groupId2TabIndex(int gid) {
+ }
+ 
+ void MainWindow::on_tabWidget_currentChanged(int index) {
+-    if (NekoRay::dataStore->refreshing_group_list) return;
+-    if (tabIndex2GroupId(index) == NekoRay::dataStore->current_group) return;
 +    if (NekoRay::dataStore->refreshing_group_list) {
 +        refreshUpdateSubButton();
 +        return;
@@ -53084,104 +51441,23 @@ new file mode 100644
 +        refreshUpdateSubButton();
 +        return;
 +    }
-+    show_group(tabIndex2GroupId(index));
+     show_group(tabIndex2GroupId(index));
 +    refreshUpdateSubButton();
-+}
-+
-+void MainWindow::show_group(int gid) {
-+    if (NekoRay::dataStore->refreshing_group) return;
-+    NekoRay::dataStore->refreshing_group = true;
-+
-+    auto group = NekoRay::profileManager->GetGroup(gid);
-+    if (group == nullptr) {
-+        MessageBoxWarning(tr("Error"), QString("No such group: %1").arg(gid));
-+        NekoRay::dataStore->refreshing_group = false;
-+        return;
-+    }
-+
-+    if (NekoRay::dataStore->current_group != gid) {
-+        NekoRay::dataStore->current_group = gid;
-+        NekoRay::dataStore->Save();
-+    }
-+    ui->tabWidget->widget(groupId2TabIndex(gid))->layout()->addWidget(ui->proxyListTable);
-+
-+    // 列宽是否可调
-+    if (group->manually_column_width) {
-+        for (int i = 0; i <= 4; i++) {
-+            ui->proxyListTable->horizontalHeader()->setSectionResizeMode(i, QHeaderView::Interactive);
-+            auto size = group->column_width.value(i);
-+            if (size <= 0) size = ui->proxyListTable->horizontalHeader()->defaultSectionSize();
-+            ui->proxyListTable->horizontalHeader()->resizeSection(i, size);
-+        }
-+    } else {
-+        ui->proxyListTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-+        ui->proxyListTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
-+        ui->proxyListTable->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
-+        ui->proxyListTable->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
-+        ui->proxyListTable->horizontalHeader()->setSectionResizeMode(4, QHeaderView::ResizeToContents);
-+    }
-+
-+    // show proxies
-+    NekoRay::GroupSortAction gsa;
-+    gsa.scroll_to_started = true;
-+    refresh_proxy_list_impl(-1, gsa);
-+
-+    NekoRay::dataStore->refreshing_group = false;
+ }
+ 
+ void MainWindow::show_group(int gid) {
+@@ -499,6 +794,7 @@ void MainWindow::show_group(int gid) {
+     refresh_proxy_list_impl(-1, gsa);
+ 
+     NekoRay::dataStore->refreshing_group = false;
 +    refreshUpdateSubButton();
-+}
-+
-+// callback
-+
-+void MainWindow::dialog_message_impl(const QString &sender, const QString &info) {
-+    // info
-+    if (info.contains("UpdateIcon")) {
-+        icon_status = -1;
-+        refresh_status();
-+    }
-+    if (info.contains("UpdateDataStore")) {
-+        auto changed = NekoRay::dataStore->Save();
-+        if (info.contains("RouteChanged")) changed = true;
-+        refresh_proxy_list();
-+        if (info.contains("VPNChanged") && NekoRay::dataStore->spmode_vpn) {
-+            MessageBoxWarning(tr("VPN settings changed"), tr("Restart VPN to take effect."));
-+        } else if (changed && NekoRay::dataStore->started_id >= 0 &&
-+                   QMessageBox::question(GetMessageBoxParent(), tr("Confirmation"), tr("Settings changed, restart proxy?")) == QMessageBox::StandardButton::Yes) {
-+            neko_start(NekoRay::dataStore->started_id);
-+        }
-+        refresh_status();
-+    }
-+    if (info.contains("NeedRestart")) {
-+        auto n = QMessageBox::warning(GetMessageBoxParent(), tr("Settings changed"), tr("Restart nekoray to take effect."), QMessageBox::Yes | QMessageBox::No);
-+        if (n == QMessageBox::Yes) {
-+            this->exit_reason = 2;
-+            on_menu_exit_triggered();
-+        }
-+    }
-+    //
-+    if (info == "RestartProgram") {
-+        this->exit_reason = 2;
-+        on_menu_exit_triggered();
-+    } else if (info == "Raise") {
-+        ACTIVE_THIS_WINDOW
-+    } else if (info == "ClearConnectionList") {
-+        refresh_connection_list({});
-+    }
-+    // sender
-+    if (sender == Dialog_DialogEditProfile) {
-+        auto msg = info.split(",");
-+        if (msg.contains("accept")) {
-+            refresh_proxy_list();
-+            if (msg.contains("restart")) {
-+                if (QMessageBox::question(GetMessageBoxParent(), tr("Confirmation"), tr("Settings changed, restart proxy?")) == QMessageBox::StandardButton::Yes) {
-+                    neko_start(NekoRay::dataStore->started_id);
-+                }
-+            }
-+        }
-+    } else if (sender == Dialog_DialogManageGroups) {
-+        if (info.startsWith("refresh")) {
-+            this->refresh_groups();
-+        }
-+    } else if (sender == "SubUpdater") {
+ }
+ 
+ // callback
+@@ -553,6 +849,17 @@ void MainWindow::dialog_message_impl(const QString &sender, const QString &info)
+             this->refresh_groups();
+         }
+     } else if (sender == "SubUpdater") {
 +        // mod5: full-replace subscription update stops/restarts the
 +        // running profile around the delete+re-add.
 +        if (info == "stop-running") {
@@ -53193,54 +51469,13 @@ new file mode 100644
 +            refresh_proxy_list();
 +            return;
 +        }
-+        // 订阅完毕
-+        refresh_proxy_list();
-+        if (!info.contains("dingyue")) {
-+            show_log_impl(tr("Imported %1 profile(s)").arg(NekoRay::dataStore->imported_count));
-+        }
-+    } else if (sender == "ExternalProcess") {
-+        if (info == "Crashed") {
-+            neko_stop();
-+        } else if (info.startsWith("CoreRestarted")) {
-+            neko_start(info.split(",")[1].toInt());
-+        }
-+    }
-+}
-+
-+// top bar & tray menu
-+
-+inline bool dialog_is_using = false;
-+
-+#define USE_DIALOG(a)            \
-+    if (dialog_is_using) return; \
-+    dialog_is_using = true;      \
-+    auto dialog = new a(this);   \
-+    dialog->exec();              \
-+    dialog->deleteLater();       \
-+    dialog_is_using = false;
-+
-+void MainWindow::on_menu_basic_settings_triggered() {
-+    USE_DIALOG(DialogBasicSettings)
-+}
-+
-+void MainWindow::on_menu_manage_groups_triggered() {
-+    USE_DIALOG(DialogManageGroups)
-+}
-+
-+void MainWindow::on_menu_routing_settings_triggered() {
-+    USE_DIALOG(DialogManageRoutes)
-+}
-+
-+void MainWindow::on_menu_vpn_settings_triggered() {
-+    USE_DIALOG(DialogVPNSettings)
-+}
-+
-+void MainWindow::on_menu_hotkey_settings_triggered() {
-+    USE_DIALOG(DialogHotkey)
-+}
-+
-+void MainWindow::on_commitDataRequest() {
-+    qDebug() << "Start of data save";
+         // 订阅完毕
+         refresh_proxy_list();
+         if (!info.contains("dingyue")) {
+@@ -601,6 +908,22 @@ void MainWindow::on_menu_hotkey_settings_triggered() {
+ 
+ void MainWindow::on_commitDataRequest() {
+     qDebug() << "Start of data save";
 +    // mod15: logoff/shutdown — signal Split connection to stop
 +    // (bounded; no-op when already stopped via on_menu_exit).
 +    stopAppModeSync(true, 8000);
@@ -53257,28 +51492,13 @@ new file mode 100644
 +        QString err;
 +        NekoRay::ms::Restore(&err);
 +    }
-+    //
-+    if (!isMaximized()) {
-+        auto olds = NekoRay::dataStore->mw_size;
-+        auto news = QString("%1x%2").arg(size().width()).arg(size().height());
-+        if (olds != news) {
-+            NekoRay::dataStore->mw_size = news;
-+        }
-+    }
-+    //
-+    NekoRay::dataStore->splitter_state = ui->splitter->saveState().toBase64();
-+    //
-+    auto last_id = NekoRay::dataStore->started_id;
-+    neko_stop();
-+    if (NekoRay::dataStore->remember_enable && last_id >= 0) {
-+        NekoRay::dataStore->remember_id = last_id;
-+    }
-+    //
-+    NekoRay::dataStore->Save();
-+    qDebug() << "End of data save";
-+}
-+
-+void MainWindow::on_menu_exit_triggered() {
+     //
+     if (!isMaximized()) {
+         auto olds = NekoRay::dataStore->mw_size;
+@@ -623,8 +946,23 @@ void MainWindow::on_commitDataRequest() {
+ }
+ 
+ void MainWindow::on_menu_exit_triggered() {
 +    // mod10/mod15: clean App Mode shutdown on any exit path.
 +    // Bounded synchronous stop (worker teardown, no event pumping)
 +    // so the engine/private cores are down before we quit; the
@@ -53294,67 +51514,16 @@ new file mode 100644
 +        NekoRay::games::Restore(&err, NekoRay::dataStore->ms_applied);
 +        NekoRay::ms::Restore(&err);
 +    }
-+    neko_set_spmode_system_proxy(false, false);
+     neko_set_spmode_system_proxy(false, false);
+-    neko_set_spmode_vpn(false, false);
 +    neko_set_spmode_vpn(false, false, false); // exiting: do not restart profile
-+    if (NekoRay::dataStore->spmode_vpn) return;
-+    RegisterHotkey(true);
-+    //
-+    on_commitDataRequest();
-+    //
-+    NekoRay::dataStore->core_prepare_exit = true;
-+    hide();
-+    stop_core_daemon();
-+    //
-+    MF_release_runguard();
-+    if (exit_reason == 1) {
-+        QDir::setCurrent(QApplication::applicationDirPath());
-+        QProcess::startDetached("./updater", QStringList{});
-+    } else if (exit_reason == 2 || exit_reason == 3) {
-+        QDir::setCurrent(QApplication::applicationDirPath());
-+
-+        auto arguments = NekoRay::dataStore->argv;
-+        if (arguments.length() > 0) arguments.removeFirst();
-+        auto isLauncher = qEnvironmentVariable("NKR_FROM_LAUNCHER") == "1";
-+        if (isLauncher) arguments.prepend("--");
-+        auto program = isLauncher ? "./launcher" : QApplication::applicationFilePath();
-+
-+        if (exit_reason == 3) { // restart as admin
-+#ifdef Q_OS_WIN
-+            WinCommander::runProcessElevated(program, arguments, "", WinCommander::SW_NORMAL, false);
-+#else
-+            arguments << "-flag_linux_run_core_as_admin";
-+            QProcess::startDetached(program, arguments);
-+#endif
-+        } else {
-+            QProcess::startDetached(program, arguments);
-+        }
-+    }
-+    tray->hide();
-+    QCoreApplication::quit();
-+}
-+
-+#define neko_set_spmode_FAILED \
-+    refresh_status();          \
-+    return;
-+
-+void MainWindow::neko_set_spmode_system_proxy(bool enable, bool save) {
-+    if (enable != NekoRay::dataStore->spmode_system_proxy) {
-+        if (enable) {
-+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
-+            if (!IS_NEKO_BOX && !IsValidPort(NekoRay::dataStore->inbound_http_port)) {
-+                auto btn = QMessageBox::warning(this, software_name,
-+                                                tr("Http inbound is not enabled, can't set system proxy."),
-+                                                "OK", tr("Settings"), "", 0, 0);
-+                if (btn == 1) {
-+                    on_menu_basic_settings_triggered();
-+                }
-+                return;
-+            }
-+#endif
-+            auto socks_port = NekoRay::dataStore->inbound_socks_port;
-+            auto http_port = NekoRay::dataStore->inbound_http_port;
-+            if (IS_NEKO_BOX) http_port = socks_port;
-+            SetSystemProxy(http_port, socks_port);
+     if (NekoRay::dataStore->spmode_vpn) return;
+     RegisterHotkey(true);
+     //
+@@ -684,7 +1022,33 @@ void MainWindow::neko_set_spmode_system_proxy(bool enable, bool save) {
+             auto http_port = NekoRay::dataStore->inbound_http_port;
+             if (IS_NEKO_BOX) http_port = socks_port;
+             SetSystemProxy(http_port, socks_port);
 +            // mod5: Microsoft Store/services sub-option (checked by
 +            // default). mod31: when Games compatibility is also on,
 +            // its Riot bypass entries ride in the Microsoft elevated
@@ -53374,7 +51543,7 @@ new file mode 100644
 +                QString err;
 +                NekoRay::games::Apply(http_port, &err);
 +            }
-+        } else {
+         } else {
 +            // mod31: restore Games bypass first (its WinHTTP snapshot
 +            // sits on top of the Microsoft one; subsumed when the
 +            // Microsoft restore rewrites WinHTTP whole), then
@@ -53382,22 +51551,18 @@ new file mode 100644
 +            QString err;
 +            NekoRay::games::Restore(&err, NekoRay::dataStore->ms_applied);
 +            NekoRay::ms::Restore(&err);
-+            ClearSystemProxy();
-+        }
-+    }
-+
-+    if (save) {
-+        NekoRay::dataStore->remember_spmode.removeAll("system_proxy");
-+        if (enable && NekoRay::dataStore->remember_enable) {
-+            NekoRay::dataStore->remember_spmode.append("system_proxy");
-+        }
-+        NekoRay::dataStore->Save();
-+    }
-+
-+    NekoRay::dataStore->spmode_system_proxy = enable;
-+    refresh_status();
-+}
-+
+             ClearSystemProxy();
+         }
+     }
+@@ -701,72 +1065,183 @@ void MainWindow::neko_set_spmode_system_proxy(bool enable, bool save) {
+     refresh_status();
+ }
+ 
+-void MainWindow::neko_set_spmode_vpn(bool enable, bool save) {
+-    if (enable != NekoRay::dataStore->spmode_vpn) {
+-        if (enable) {
+-            if (IS_NEKO_BOX_INTERNAL_TUN) {
+-                bool requestPermission = false;
 +void MainWindow::neko_set_spmode_vpn(bool enable, bool save, bool restartProfileAllowed) {
 +    // mod21: toggling VPN Mode while a profile is running
 +    // restarts that profile automatically in the new mode.
@@ -53426,19 +51591,45 @@ new file mode 100644
 +
 +    if (enable && IS_NEKO_BOX_INTERNAL_TUN) {
 +        bool requestPermission = false;
-+#ifdef Q_OS_WIN
+ #ifdef Q_OS_WIN
+-                if (!Windows_IsInAdmin()) {
+-                    requestPermission = true;
+-                }
 +        if (!Windows_IsInAdmin()) {
 +            requestPermission = true;
 +        }
-+#else
+ #else
+-                requestPermission = !NekoRay::isAdmin();
 +        requestPermission = !NekoRay::isAdmin();
-+#endif
+ #endif
+-                if (requestPermission) {
+-                    auto n = QMessageBox::warning(GetMessageBoxParent(), software_name, tr("Please run NekoBox as admin"), QMessageBox::Yes | QMessageBox::No);
+-                    if (n == QMessageBox::Yes) {
+-                        this->exit_reason = 3;
+-                        on_menu_exit_triggered();
+-                    }
+-                    neko_set_spmode_FAILED
+-                }
+-            } else {
+-                if (NekoRay::dataStore->need_keep_vpn_off) {
+-                    MessageBoxWarning(software_name, tr("Current server is incompatible with VPN. Please stop the server first, enable VPN mode, and then restart."));
+-                    neko_set_spmode_FAILED
+-                }
+-                if (!StartVPNProcess()) {
+-                    neko_set_spmode_FAILED
+-                }
 +        if (requestPermission) {
 +            auto n = QMessageBox::warning(GetMessageBoxParent(), software_name, tr("Please run NekoBox as admin"), QMessageBox::Yes | QMessageBox::No);
 +            if (n == QMessageBox::Yes) {
 +                this->exit_reason = 3;
 +                on_menu_exit_triggered();
-+            }
+             }
+-        } else {
+-            if (IS_NEKO_BOX_INTERNAL_TUN) {
+-                // current core is sing-box
+-            } else {
+-                if (!StopVPNProcess()) {
+-                    neko_set_spmode_FAILED
 +            neko_set_spmode_FAILED
 +        }
 +    }
@@ -53472,13 +51663,18 @@ new file mode 100644
 +                    (profileRestarted ||
 +                     NekoRay::dataStore->started_id != runningId)) {
 +                    neko_start(runningId);
-+                }
-+            }
-+        }
+                 }
+             }
+         }
+-    }
 +        if (wasEnabled) NekoRay::vpntundns::ApplyAsync();
 +        refresh_status();
 +    };
-+
+ 
+-    if (save) {
+-        NekoRay::dataStore->remember_spmode.removeAll("vpn");
+-        if (enable && NekoRay::dataStore->remember_enable) {
+-            NekoRay::dataStore->remember_spmode.append("vpn");
 +    // mod36: restore TUN adapter DNS while the adapter still
 +    // exists (before the sidecar/internal TUN goes away).
 +    if (!enable && wasEnabled) NekoRay::vpntundns::Restore();
@@ -53515,16 +51711,19 @@ new file mode 100644
 +                }
 +                NekoRay::dataStore->Save();
 +            }
-+        }
-+    }
-+
+         }
+-        NekoRay::dataStore->Save();
+     }
+ 
+-    NekoRay::dataStore->spmode_vpn = enable;
 +    show_log_impl(enable ? tr("[VPN] VPN mode on.") : tr("[VPN] VPN mode off."));
 +    // mod36: TUN adapter gets 8.8.8.8/8.8.4.4 DNS (async poll
 +    // for the adapter; decline only warns, VPN keeps running).
 +    if (enable) NekoRay::vpntundns::ApplyAsync();
-+    refresh_status();
+     refresh_status();
 +}
-+
+ 
+-    if (NekoRay::dataStore->started_id >= 0) neko_start(NekoRay::dataStore->started_id);
 +// mod6: the Update subscription button must always reflect the
 +// group of the CURRENTLY SELECTED TAB. Previously its state was
 +// only recomputed inside refresh_status(), which tab switching
@@ -53542,9 +51741,9 @@ new file mode 100644
 +    updateSubButton->setEnabled(hasSub);
 +    updateSubButton->setToolTip(hasSub ? tr("Update subscription of group \"%1\"").arg(group->name)
 +                                       : tr("Current group has no subscription URL"));
-+}
-+
-+void MainWindow::refresh_status(const QString &traffic_update) {
+ }
+ 
+ void MainWindow::refresh_status(const QString &traffic_update) {
 +    // mod22/mod24: label_speed always shows Proxy / Direct /
 +    // Split lines. Split rates come fresh from the stats
 +    // snapshot (zero while Split is off/failed — the line never
@@ -53564,37 +51763,33 @@ new file mode 100644
 +                     ReadableSize(static_cast<qint64>(snap.running ? snap.downRate : 0)) + "/s");
 +        ui->label_speed->setText(text + "\n" + splitLine);
 +    };
-+    // From TrafficLooper
-+    if (!traffic_update.isEmpty()) {
-+        traffic_update_cache = traffic_update;
-+        if (traffic_update == "STOP") {
-+            traffic_update_cache = "";
-+        } else {
+     // From TrafficLooper
+     if (!traffic_update.isEmpty()) {
+         traffic_update_cache = traffic_update;
+         if (traffic_update == "STOP") {
+             traffic_update_cache = "";
+         } else {
+-            ui->label_speed->setText(traffic_update);
 +            compose_speed_label();
-+            return;
-+        }
-+    }
+             return;
+         }
+     }
+-    ui->label_speed->setText(traffic_update_cache);
 +    compose_speed_label();
-+
-+    // From UI
-+    if (last_test_time.addSecs(2) < QTime::currentTime()) {
-+        auto txt = running == nullptr ? tr("Not Running")
-+                                      : tr("Running: %1").arg(running->bean->DisplayName().left(50));
-+        ui->label_running->setText(txt);
-+    }
-+    //
-+    auto display_http = tr("None");
-+    if (IsValidPort(NekoRay::dataStore->inbound_http_port)) {
-+        display_http = DisplayAddress(NekoRay::dataStore->inbound_address, NekoRay::dataStore->inbound_http_port);
-+    }
-+    auto display_socks = DisplayAddress(NekoRay::dataStore->inbound_address, NekoRay::dataStore->inbound_socks_port);
-+    auto inbound_txt = QString("Socks: %1\nHTTP: %2").arg(display_socks, display_http);
+ 
+     // From UI
+     if (last_test_time.addSecs(2) < QTime::currentTime()) {
+@@ -781,11 +1256,20 @@ void MainWindow::refresh_status(const QString &traffic_update) {
+     }
+     auto display_socks = DisplayAddress(NekoRay::dataStore->inbound_address, NekoRay::dataStore->inbound_socks_port);
+     auto inbound_txt = QString("Socks: %1\nHTTP: %2").arg(display_socks, display_http);
+-    if (IS_NEKO_BOX) inbound_txt = QString("Mixed: %1").arg(display_socks);
 +    if (IS_NEKO_BOX) inbound_txt = QString("Mixed: %1\nHTTP: %2").arg(display_socks, display_http);
-+    ui->label_inbound->setText(inbound_txt);
+     ui->label_inbound->setText(inbound_txt);
 +    refreshUpdateSubButton();
-+    //
-+    ui->checkBox_VPN->setChecked(NekoRay::dataStore->spmode_vpn);
-+    ui->checkBox_SystemProxy->setChecked(NekoRay::dataStore->spmode_system_proxy);
+     //
+     ui->checkBox_VPN->setChecked(NekoRay::dataStore->spmode_vpn);
+     ui->checkBox_SystemProxy->setChecked(NekoRay::dataStore->spmode_system_proxy);
 +    if (checkBox_MsServices != nullptr) {
 +        checkBox_MsServices->setChecked(NekoRay::dataStore->ms_services_proxy);
 +        checkBox_MsServices->setVisible(NekoRay::dataStore->spmode_system_proxy);
@@ -53603,63 +51798,13 @@ new file mode 100644
 +        checkBox_GamesCompat->setChecked(NekoRay::dataStore->games_compat_proxy);
 +        checkBox_GamesCompat->setVisible(NekoRay::dataStore->spmode_system_proxy);
 +    }
-+    if (select_mode) ui->label_running->setText("[" + tr("Select") + "]");
-+
-+    auto make_title = [=](bool isTray) {
-+        QStringList tt;
-+        if (!isTray && NekoRay::isAdmin()) tt << "[Admin]";
-+        if (select_mode) tt << "[" + tr("Select") + "]";
-+        if (!title_error.isEmpty()) tt << "[" + title_error + "]";
-+        if (NekoRay::dataStore->spmode_vpn) tt << "[VPN]";
-+        if (NekoRay::dataStore->spmode_system_proxy) tt << "[" + tr("System Proxy") + "]";
-+        tt << software_name;
-+        if (!isTray) tt << "(" + QString(NKR_VERSION) + ")";
-+        if (!NekoRay::dataStore->active_routing.isEmpty() && NekoRay::dataStore->active_routing != "Default") {
-+            tt << "[" + NekoRay::dataStore->active_routing + "]";
-+        }
-+        if (!running.isNull()) tt << running->bean->DisplayTypeAndName();
-+        return tt.join(isTray ? "\n" : " ");
-+    };
-+
-+    auto icon_status_new = Icon::NONE;
-+
-+    if (!running.isNull()) {
-+        if (NekoRay::dataStore->spmode_vpn) {
-+            icon_status_new = Icon::VPN;
-+        } else if (NekoRay::dataStore->spmode_system_proxy) {
-+            icon_status_new = Icon::SYSTEM_PROXY;
-+        } else {
-+            icon_status_new = Icon::RUNNING;
-+        }
-+    }
-+
-+    // refresh title & window icon
-+    setWindowTitle(make_title(false));
-+    if (icon_status_new != icon_status) QApplication::setWindowIcon(Icon::GetTrayIcon(Icon::NONE));
-+
-+    // refresh tray
-+    if (tray != nullptr) {
-+        tray->setToolTip(make_title(true));
-+        if (icon_status_new != icon_status) tray->setIcon(Icon::GetTrayIcon(icon_status_new));
-+    }
-+
-+    icon_status = icon_status_new;
-+}
-+
-+// table显示
-+
-+// refresh_groups -> show_group -> refresh_proxy_list
-+void MainWindow::refresh_groups() {
-+    NekoRay::dataStore->refreshing_group_list = true;
-+
-+    // refresh group?
-+    for (int i = ui->tabWidget->count() - 1; i > 0; i--) {
-+        ui->tabWidget->removeTab(i);
-+    }
-+
-+    int index = 0;
-+    for (const auto &gid: NekoRay::profileManager->_groups) {
-+        auto group = NekoRay::profileManager->GetGroup(gid);
+     if (select_mode) ui->label_running->setText("[" + tr("Select") + "]");
+ 
+     auto make_title = [=](bool isTray) {
+@@ -843,15 +1327,33 @@ void MainWindow::refresh_groups() {
+     int index = 0;
+     for (const auto &gid: NekoRay::profileManager->_groups) {
+         auto group = NekoRay::profileManager->GetGroup(gid);
 +        // mod4: flag emoji in group name -> tab icon (stored name unchanged)
 +        QString tabText = group->name;
 +        QIcon tabIcon;
@@ -53677,159 +51822,42 @@ new file mode 100644
 +                }
 +            }
 +        }
-+        if (index == 0) {
+         if (index == 0) {
+-            ui->tabWidget->setTabText(0, group->name);
 +            ui->tabWidget->setTabText(0, tabText);
 +            ui->tabWidget->setTabIcon(0, tabIcon);
-+        } else {
-+            auto widget2 = new QWidget();
-+            auto layout2 = new QVBoxLayout();
-+            layout2->setContentsMargins(QMargins());
-+            layout2->setSpacing(0);
-+            widget2->setLayout(layout2);
+         } else {
+             auto widget2 = new QWidget();
+             auto layout2 = new QVBoxLayout();
+             layout2->setContentsMargins(QMargins());
+             layout2->setSpacing(0);
+             widget2->setLayout(layout2);
+-            ui->tabWidget->addTab(widget2, group->name);
 +            ui->tabWidget->addTab(widget2, tabIcon, tabText);
-+        }
-+        ui->tabWidget->tabBar()->setTabData(index, gid);
-+        index++;
-+    }
-+
-+    // show after group changed
-+    if (NekoRay::profileManager->CurrentGroup() == nullptr) {
-+        NekoRay::dataStore->current_group = -1;
-+        ui->tabWidget->setCurrentIndex(groupId2TabIndex(0));
-+        show_group(NekoRay::profileManager->_groups.count() > 0 ? NekoRay::profileManager->_groups.first() : 0);
-+    } else {
-+        ui->tabWidget->setCurrentIndex(groupId2TabIndex(NekoRay::dataStore->current_group));
-+        show_group(NekoRay::dataStore->current_group);
-+    }
-+
-+    NekoRay::dataStore->refreshing_group_list = false;
+         }
+         ui->tabWidget->tabBar()->setTabData(index, gid);
+         index++;
+@@ -868,6 +1370,8 @@ void MainWindow::refresh_groups() {
+     }
+ 
+     NekoRay::dataStore->refreshing_group_list = false;
 +    refreshUpdateSubButton();
 +    positionAddGroupButton();
-+}
-+
-+void MainWindow::refresh_proxy_list(const int &id) {
-+    refresh_proxy_list_impl(id, {});
-+}
-+
-+void MainWindow::refresh_proxy_list_impl(const int &id, NekoRay::GroupSortAction groupSortAction) {
-+    // id < 0 重绘
-+    if (id < 0) {
-+        // 清空数据
-+        ui->proxyListTable->row2Id.clear();
-+        ui->proxyListTable->setRowCount(0);
-+        // 添加行
-+        int row = -1;
-+        for (const auto &profile: NekoRay::profileManager->profiles) {
-+            if (NekoRay::dataStore->current_group != profile->gid) continue;
-+            row++;
-+            ui->proxyListTable->insertRow(row);
-+            ui->proxyListTable->row2Id += profile->id;
-+        }
-+    }
-+
-+    // 显示排序
-+    if (id < 0) {
-+        switch (groupSortAction.method) {
-+            case NekoRay::GroupSortMethod::Raw: {
-+                auto group = NekoRay::profileManager->CurrentGroup();
-+                if (group == nullptr) return;
-+                ui->proxyListTable->order = group->order;
-+                break;
-+            }
-+            case NekoRay::GroupSortMethod::ById: {
-+                // Clear Order
-+                ui->proxyListTable->order.clear();
-+                ui->proxyListTable->callback_save_order();
-+                break;
-+            }
-+            case NekoRay::GroupSortMethod::ByAddress:
-+            case NekoRay::GroupSortMethod::ByName:
-+            case NekoRay::GroupSortMethod::ByLatency:
-+            case NekoRay::GroupSortMethod::ByType: {
-+                std::sort(ui->proxyListTable->order.begin(), ui->proxyListTable->order.end(),
-+                          [=](int a, int b) {
-+                              QString ms_a;
-+                              QString ms_b;
-+                              if (groupSortAction.method == NekoRay::GroupSortMethod::ByType) {
-+                                  ms_a = NekoRay::profileManager->GetProfile(a)->bean->DisplayType();
-+                                  ms_b = NekoRay::profileManager->GetProfile(b)->bean->DisplayType();
-+                              } else if (groupSortAction.method == NekoRay::GroupSortMethod::ByName) {
-+                                  ms_a = NekoRay::profileManager->GetProfile(a)->bean->name;
-+                                  ms_b = NekoRay::profileManager->GetProfile(b)->bean->name;
-+                              } else if (groupSortAction.method == NekoRay::GroupSortMethod::ByAddress) {
-+                                  ms_a = NekoRay::profileManager->GetProfile(a)->bean->DisplayAddress();
-+                                  ms_b = NekoRay::profileManager->GetProfile(b)->bean->DisplayAddress();
-+                              } else if (groupSortAction.method == NekoRay::GroupSortMethod::ByLatency) {
-+                                  ms_a = NekoRay::profileManager->GetProfile(a)->full_test_report;
-+                                  ms_b = NekoRay::profileManager->GetProfile(b)->full_test_report;
-+                              }
-+                              auto get_latency_for_sort = [](int id) {
-+                                  auto i = NekoRay::profileManager->GetProfile(id)->latency;
-+                                  if (i == 0) i = 100000;
-+                                  if (i < 0) i = 99999;
-+                                  return i;
-+                              };
-+                              if (groupSortAction.descending) {
-+                                  if (groupSortAction.method == NekoRay::GroupSortMethod::ByLatency) {
-+                                      if (ms_a.isEmpty() && ms_b.isEmpty()) {
-+                                          // compare latency if full_test_report is empty
-+                                          return get_latency_for_sort(a) > get_latency_for_sort(b);
-+                                      }
-+                                  }
-+                                  return ms_a > ms_b;
-+                              } else {
-+                                  if (groupSortAction.method == NekoRay::GroupSortMethod::ByLatency) {
-+                                      auto int_a = NekoRay::profileManager->GetProfile(a)->latency;
-+                                      auto int_b = NekoRay::profileManager->GetProfile(b)->latency;
-+                                      if (ms_a.isEmpty() && ms_b.isEmpty()) {
-+                                          // compare latency if full_test_report is empty
-+                                          return get_latency_for_sort(a) < get_latency_for_sort(b);
-+                                      }
-+                                  }
-+                                  return ms_a < ms_b;
-+                              }
-+                          });
-+                break;
-+            }
-+        }
-+        ui->proxyListTable->update_order(groupSortAction.save_sort);
-+    }
-+
-+    // refresh data
-+    refresh_proxy_list_impl_refresh_data(id);
-+}
-+
-+void MainWindow::refresh_proxy_list_impl_refresh_data(const int &id) {
-+    // 绘制或更新item(s)
-+    for (int row = 0; row < ui->proxyListTable->rowCount(); row++) {
-+        auto profileId = ui->proxyListTable->row2Id[row];
-+        if (id >= 0 && profileId != id) continue; // refresh ONE item
-+        auto profile = NekoRay::profileManager->GetProfile(profileId);
-+        if (profile == nullptr) continue;
-+
-+        auto f0 = std::make_unique<QTableWidgetItem>();
-+        f0->setData(114514, profileId);
-+
-+        // Check state
-+        auto check = f0->clone();
-+        check->setText(profileId == NekoRay::dataStore->started_id ? "✓" : Int2String(row + 1));
-+        ui->proxyListTable->setVerticalHeaderItem(row, check);
-+
-+        // C0: Type
-+        auto f = f0->clone();
-+        f->setText(profile->bean->DisplayType());
-+        ui->proxyListTable->setItem(row, 0, f);
-+
-+        // C1: Address+Port
-+        f = f0->clone();
-+        f->setText(profile->bean->DisplayAddress());
-+        ui->proxyListTable->setItem(row, 1, f);
-+
+ }
+ 
+ void MainWindow::refresh_proxy_list(const int &id) {
+@@ -988,19 +1492,43 @@ void MainWindow::refresh_proxy_list_impl_refresh_data(const int &id) {
+         f->setText(profile->bean->DisplayAddress());
+         ui->proxyListTable->setItem(row, 1, f);
+ 
+-        // C2: Name
 +        // C2: Name (mod4: flag emoji rendered as images; mod5 fix: the
 +        // item's own text must NOT also be painted under the transparent
 +        // rich-text label or the name double-renders. Keep the real name
 +        // in UserRole+1 for search + tooltip; sort/share use bean->name.)
-+        f = f0->clone();
+         f = f0->clone();
+-        f->setText(profile->bean->name);
+-        ui->proxyListTable->setItem(row, 2, f);
 +        if (NekoRay::tools::ContainsFlagEmoji(profile->bean->name)) {
 +            f->setText(QString());
 +            f->setData(Qt::UserRole + 1, profile->bean->name);
@@ -53846,12 +51874,17 @@ new file mode 100644
 +            ui->proxyListTable->setItem(row, 2, f);
 +            ui->proxyListTable->setCellWidget(row, 2, nullptr);
 +        }
-+
+ 
+-        // C3: Test Result
 +        // C3: Test Result (HTTP latency + speed; mod5: real ping reverted)
-+        f = f0->clone();
+         f = f0->clone();
+-        if (profile->full_test_report.isEmpty()) {
 +        {
-+            auto color = profile->DisplayLatencyColor();
-+            if (color.isValid()) f->setForeground(color);
+             auto color = profile->DisplayLatencyColor();
+             if (color.isValid()) f->setForeground(color);
+-            f->setText(profile->DisplayLatency());
+-        } else {
+-            f->setText(profile->full_test_report);
 +            auto txt = profile->DisplayTestResult();
 +            if (!profile->full_test_report.isEmpty()) {
 +                txt = txt.isEmpty() ? profile->full_test_report
@@ -53862,40 +51895,13 @@ new file mode 100644
 +                f->setToolTip(tr("Speed test: %1").arg(
 +                    QDateTime::fromSecsSinceEpoch(profile->speed_test_time).toString("yyyy-MM-dd HH:mm")));
 +            }
-+        }
-+        ui->proxyListTable->setItem(row, 3, f);
-+
-+        // C4: Traffic
-+        f = f0->clone();
-+        f->setText(profile->traffic_data->DisplayTraffic());
-+        ui->proxyListTable->setItem(row, 4, f);
-+    }
-+}
-+
-+// table菜单相关
-+
-+void MainWindow::on_proxyListTable_itemDoubleClicked(QTableWidgetItem *item) {
-+    auto id = item->data(114514).toInt();
-+    if (select_mode) {
-+        emit profile_selected(id);
-+        select_mode = false;
-+        refresh_status();
-+        return;
-+    }
-+    auto dialog = new DialogEditProfile("", id, this);
-+    connect(dialog, &QDialog::finished, dialog, &QDialog::deleteLater);
-+}
-+
-+void MainWindow::on_menu_add_from_input_triggered() {
-+    auto dialog = new DialogEditProfile("socks", NekoRay::dataStore->current_group, this);
-+    connect(dialog, &QDialog::finished, dialog, &QDialog::deleteLater);
-+}
-+
-+void MainWindow::on_menu_add_from_clipboard_triggered() {
-+    auto clipboard = QApplication::clipboard()->text();
-+    NekoRay::sub::groupUpdater->AsyncUpdate(clipboard);
-+}
-+
+         }
+         ui->proxyListTable->setItem(row, 3, f);
+ 
+@@ -1035,6 +1563,34 @@ void MainWindow::on_menu_add_from_clipboard_triggered() {
+     NekoRay::sub::groupUpdater->AsyncUpdate(clipboard);
+ }
+ 
 +void MainWindow::on_menu_add_from_file_triggered() {
 +    auto files = QFileDialog::getOpenFileNames(
 +        this, tr("Add profile(s) from file"), "",
@@ -53924,296 +51930,35 @@ new file mode 100644
 +    show_log_impl(tr("Imported %1 profile(s)").arg(total));
 +}
 +
-+void MainWindow::on_menu_clone_triggered() {
-+    auto ents = get_now_selected();
-+    if (ents.isEmpty()) return;
-+
-+    auto btn = QMessageBox::question(this, tr("Clone"), tr("Clone %1 item(s)").arg(ents.count()));
-+    if (btn != QMessageBox::Yes) return;
-+
-+    QStringList sls;
-+    for (const auto &ent: ents) {
-+        sls << ent->bean->ToNekorayShareLink(ent->type);
-+    }
-+
-+    NekoRay::sub::groupUpdater->AsyncUpdate(sls.join("\n"));
-+}
-+
-+void MainWindow::on_menu_move_triggered() {
-+    auto ents = get_now_selected();
-+    if (ents.isEmpty()) return;
-+
-+    auto items = QStringList{};
-+    for (auto &&group: NekoRay::profileManager->groups) {
-+        items += Int2String(group->id) + " " + group->name;
-+    }
-+
-+    bool ok;
-+    auto a = QInputDialog::getItem(nullptr,
-+                                   tr("Move"),
-+                                   tr("Move %1 item(s)").arg(ents.count()),
-+                                   items, 0, false, &ok);
-+    if (!ok) return;
-+    auto gid = SubStrBefore(a, " ").toInt();
-+    for (const auto &ent: ents) {
-+        NekoRay::profileManager->MoveProfile(ent, gid);
-+    }
-+    refresh_proxy_list();
-+}
-+
-+void MainWindow::on_menu_delete_triggered() {
-+    auto ents = get_now_selected();
-+    if (ents.count() == 0) return;
-+    if (QMessageBox::question(this, tr("Confirmation"), QString(tr("Remove %1 item(s) ?")).arg(ents.count())) ==
-+        QMessageBox::StandardButton::Yes) {
-+        for (const auto &ent: ents) {
-+            NekoRay::profileManager->DeleteProfile(ent->id);
-+        }
-+        refresh_proxy_list();
-+    }
-+}
-+
-+void MainWindow::on_menu_reset_traffic_triggered() {
-+    auto ents = get_now_selected();
-+    if (ents.count() == 0) return;
-+    if (QMessageBox::question(this, tr("Confirmation"), QString(tr("Reset traffic of %1 item(s) ?")).arg(ents.count())) == QMessageBox::StandardButton::Yes) {
-+        for (const auto &ent: ents) {
-+            ent->traffic_data->Reset();
-+            ent->Save();
-+            refresh_proxy_list(ent->id);
-+        }
-+    }
-+}
-+
-+void MainWindow::on_menu_profile_debug_info_triggered() {
-+    auto ents = get_now_selected();
-+    if (ents.count() != 1) return;
-+    auto btn = QMessageBox::information(this, software_name, ents.first()->ToJsonBytes(), "OK", "Edit", "Reload", 0, 0);
-+    if (btn == 1) {
-+        QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(QString("profiles/%1.json").arg(ents.first()->id)).absoluteFilePath()));
-+    } else if (btn == 2) {
-+        NekoRay::dataStore->Load();
-+        NekoRay::profileManager->Load();
-+        refresh_proxy_list();
-+    }
-+}
-+
-+void MainWindow::on_menu_copy_links_triggered() {
-+    if (ui->masterLogBrowser->hasFocus()) {
-+        ui->masterLogBrowser->copy();
-+        return;
-+    }
-+    auto ents = get_now_selected();
-+    QStringList links;
-+    for (const auto &ent: ents) {
-+        links += ent->bean->ToShareLink();
-+    }
-+    if (links.length() == 0) return;
-+    QApplication::clipboard()->setText(links.join("\n"));
-+    show_log_impl(tr("Copied %1 item(s)").arg(links.length()));
-+}
-+
-+void MainWindow::on_menu_copy_links_nkr_triggered() {
-+    auto ents = get_now_selected();
-+    QStringList links;
-+    for (const auto &ent: ents) {
-+        links += ent->bean->ToNekorayShareLink(ent->type);
-+    }
-+    if (links.length() == 0) return;
-+    QApplication::clipboard()->setText(links.join("\n"));
-+    show_log_impl(tr("Copied %1 item(s)").arg(links.length()));
-+}
-+
-+void MainWindow::on_menu_export_config_triggered() {
-+    auto ents = get_now_selected();
-+    if (ents.count() != 1) return;
-+    auto ent = ents.first();
-+    QString config_core;
-+
-+    auto result = NekoRay::BuildConfig(ent, false, true);
-+    config_core = QJsonObject2QString(result->coreConfig, true);
-+    QApplication::clipboard()->setText(config_core);
-+
-+    QMessageBox msg(QMessageBox::Information, tr("Config copied"), config_core);
-+    msg.addButton("Copy core config", QMessageBox::YesRole);
-+    msg.addButton("Copy test config", QMessageBox::YesRole);
-+    msg.addButton(QMessageBox::Ok);
-+    msg.setEscapeButton(QMessageBox::Ok);
-+    msg.setDefaultButton(QMessageBox::Ok);
-+    auto ret = msg.exec();
-+    if (ret == 0) {
+ void MainWindow::on_menu_clone_triggered() {
+     auto ents = get_now_selected();
+     if (ents.isEmpty()) return;
+@@ -1153,7 +1709,8 @@ void MainWindow::on_menu_export_config_triggered() {
+     msg.setDefaultButton(QMessageBox::Ok);
+     auto ret = msg.exec();
+     if (ret == 0) {
+-        result = NekoRay::BuildConfig(ent, false, false);
 +        // Exported copy: no runtime Split exclusion baked in.
 +        result = NekoRay::BuildConfig(ent, false, false, false);
-+        config_core = QJsonObject2QString(result->coreConfig, true);
-+        QApplication::clipboard()->setText(config_core);
-+    } else if (ret == 1) {
-+        result = NekoRay::BuildConfig(ent, true, false);
-+        config_core = QJsonObject2QString(result->coreConfig, true);
-+        QApplication::clipboard()->setText(config_core);
-+    }
-+}
-+
-+void MainWindow::display_qr_link(bool nkrFormat) {
-+    auto ents = get_now_selected();
-+    if (ents.count() != 1) return;
-+
-+    class W : public QDialog {
-+    public:
-+        QLabel *l = nullptr;
-+        QCheckBox *cb = nullptr;
-+        //
-+        QPlainTextEdit *l2 = nullptr;
-+        QImage im;
-+        //
-+        QString link;
-+        QString link_nk;
-+
-+        void show_qr(const QSize &size) const {
-+            auto side = size.height() - 20 - l2->size().height() - cb->size().height();
-+            l->setPixmap(QPixmap::fromImage(im.scaled(side, side, Qt::KeepAspectRatio, Qt::FastTransformation),
-+                                            Qt::MonoOnly));
-+            l->resize(side, side);
-+        }
-+
-+        void refresh(bool is_nk) {
-+            auto link_display = is_nk ? link_nk : link;
-+            l2->setPlainText(link_display);
-+            constexpr qint32 qr_padding = 2;
-+            //
-+            try {
-+                qrcodegen::QrCode qr = qrcodegen::QrCode::encodeText(link_display.toUtf8().data(), qrcodegen::QrCode::Ecc::MEDIUM);
-+                qint32 sz = qr.getSize();
-+                im = QImage(sz + qr_padding * 2, sz + qr_padding * 2, QImage::Format_RGB32);
-+                QRgb black = qRgb(0, 0, 0);
-+                QRgb white = qRgb(255, 255, 255);
-+                im.fill(white);
-+                for (int y = 0; y < sz; y++)
-+                    for (int x = 0; x < sz; x++)
-+                        if (qr.getModule(x, y))
-+                            im.setPixel(x + qr_padding, y + qr_padding, black);
-+                show_qr(size());
-+            } catch (const std::exception &ex) {
-+                QMessageBox::warning(nullptr, "error", ex.what());
-+            }
-+        }
-+
-+        W(const QString &link_, const QString &link_nk_) {
-+            link = link_;
-+            link_nk = link_nk_;
-+            //
-+            setLayout(new QVBoxLayout);
-+            setMinimumSize(256, 256);
-+            QSizePolicy sizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
-+            sizePolicy.setHeightForWidth(true);
-+            setSizePolicy(sizePolicy);
-+            //
-+            l = new QLabel();
-+            l->setMinimumSize(256, 256);
-+            l->setMargin(6);
-+            l->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-+            l->setScaledContents(true);
-+            layout()->addWidget(l);
-+            cb = new QCheckBox;
-+            cb->setText("Neko Links");
-+            layout()->addWidget(cb);
-+            l2 = new QPlainTextEdit();
-+            l2->setReadOnly(true);
-+            layout()->addWidget(l2);
-+            //
-+            connect(cb, &QCheckBox::toggled, this, &W::refresh);
-+            refresh(false);
-+        }
-+
-+        void resizeEvent(QResizeEvent *resizeEvent) override {
-+            show_qr(resizeEvent->size());
-+        }
-+    };
-+
-+    auto link = ents.first()->bean->ToShareLink();
-+    auto link_nk = ents.first()->bean->ToNekorayShareLink(ents.first()->type);
-+    auto w = new W(link, link_nk);
-+    w->setWindowTitle(ents.first()->bean->DisplayTypeAndName());
-+    w->exec();
-+    w->deleteLater();
-+}
-+
-+void MainWindow::on_menu_scan_qr_triggered() {
-+#ifndef NKR_NO_ZXING
-+    using namespace ZXingQt;
-+
-+    hide();
-+    QThread::sleep(1);
-+
-+    auto screen = QGuiApplication::primaryScreen();
-+    auto geom = screen->geometry();
-+    auto qpx = screen->grabWindow(0, geom.x(), geom.y(), geom.width(), geom.height());
-+
-+    show();
-+
-+    auto hints = DecodeHints()
-+                     .setFormats(BarcodeFormat::QRCode)
-+                     .setTryRotate(false)
-+                     .setBinarizer(Binarizer::FixedThreshold);
-+
-+    auto result = ReadBarcode(qpx.toImage(), hints);
-+    const auto &text = result.text();
-+    if (text.isEmpty()) {
-+        MessageBoxInfo(software_name, tr("QR Code not found"));
-+    } else {
-+        show_log_impl("QR Code Result:\n" + text);
-+        NekoRay::sub::groupUpdater->AsyncUpdate(text);
-+    }
-+#endif
-+}
-+
-+void MainWindow::on_menu_clear_test_result_triggered() {
-+    for (const auto &profile: get_selected_or_group()) {
-+        profile->latency = 0;
+         config_core = QJsonObject2QString(result->coreConfig, true);
+         QApplication::clipboard()->setText(config_core);
+     } else if (ret == 1) {
+@@ -1279,6 +1836,8 @@ void MainWindow::on_menu_scan_qr_triggered() {
+ void MainWindow::on_menu_clear_test_result_triggered() {
+     for (const auto &profile: get_selected_or_group()) {
+         profile->latency = 0;
 +        profile->speed_report = "";
 +        profile->speed_test_time = 0;
-+        profile->full_test_report = "";
-+        profile->Save();
-+    }
-+    refresh_proxy_list();
-+}
-+
-+void MainWindow::on_menu_select_all_triggered() {
-+    if (ui->masterLogBrowser->hasFocus()) {
-+        ui->masterLogBrowser->selectAll();
-+        return;
-+    }
-+    ui->proxyListTable->selectAll();
-+}
-+
-+void MainWindow::on_menu_delete_repeat_triggered() {
-+    QList<QSharedPointer<NekoRay::ProxyEntity>> out;
-+    QList<QSharedPointer<NekoRay::ProxyEntity>> out_del;
-+
-+    NekoRay::ProfileFilter::Uniq(NekoRay::profileManager->CurrentGroup()->Profiles(), out, true, false);
-+    NekoRay::ProfileFilter::OnlyInSrc_ByPointer(NekoRay::profileManager->CurrentGroup()->Profiles(), out, out_del);
-+
-+    int remove_display_count = 0;
-+    QString remove_display;
-+    for (const auto &ent: out_del) {
-+        remove_display += ent->bean->DisplayTypeAndName() + "\n";
-+        if (++remove_display_count == 20) {
-+            remove_display += "...";
-+            break;
-+        }
-+    }
-+
-+    if (out_del.length() > 0 &&
-+        QMessageBox::question(this, tr("Confirmation"), tr("Remove %1 item(s) ?").arg(out_del.length()) + "\n" + remove_display) == QMessageBox::StandardButton::Yes) {
-+        for (const auto &ent: out_del) {
-+            NekoRay::profileManager->DeleteProfile(ent->id);
-+        }
-+        refresh_proxy_list();
-+    }
-+}
-+
-+bool mw_sub_updating = false;
-+
-+void MainWindow::on_menu_update_subscription_triggered() {
+         profile->full_test_report = "";
+         profile->Save();
+     }
+@@ -1322,11 +1881,35 @@ void MainWindow::on_menu_delete_repeat_triggered() {
+ bool mw_sub_updating = false;
+ 
+ void MainWindow::on_menu_update_subscription_triggered() {
+-    auto group = NekoRay::profileManager->CurrentGroup();
+-    if (group->url.isEmpty()) return;
+-    if (mw_sub_updating) return;
 +    // mod6: update the group of the selected tab, same as the button state.
 +    int gid0 = NekoRay::dataStore->current_group;
 +    if (ui->tabWidget->currentIndex() >= 0) {
@@ -54235,7 +51980,8 @@ new file mode 100644
 +        show_log_impl(tr("[Subscription] Update already in progress..."));
 +        return;
 +    }
-+    mw_sub_updating = true;
+     mw_sub_updating = true;
+-    NekoRay::sub::groupUpdater->AsyncUpdate(group->url, group->id, [&] { mw_sub_updating = false; });
 +    show_log_impl(tr("[Subscription] Updating group \"%1\" ...").arg(group->name));
 +    auto gid = group->id;
 +    NekoRay::sub::groupUpdater->AsyncUpdate(group->url, gid, [=] {
@@ -54243,56 +51989,22 @@ new file mode 100644
 +        MW_show_log(tr("[Subscription] Update finished."));
 +        runOnUiThread([=] { refresh_status(); });
 +    });
-+}
-+
-+void MainWindow::on_menu_remove_unavailable_triggered() {
-+    QList<QSharedPointer<NekoRay::ProxyEntity>> out_del;
-+
-+    for (const auto &profile: NekoRay::profileManager->profiles) {
-+        if (NekoRay::dataStore->current_group != profile->gid) continue;
-+        if (profile->latency < 0) out_del += profile;
-+    }
-+
-+    int remove_display_count = 0;
-+    QString remove_display;
-+    for (const auto &ent: out_del) {
-+        remove_display += ent->bean->DisplayTypeAndName() + "\n";
-+        if (++remove_display_count == 20) {
-+            remove_display += "...";
-+            break;
-+        }
-+    }
-+
-+    if (out_del.length() > 0 &&
-+        QMessageBox::question(this, tr("Confirmation"), tr("Remove %1 item(s) ?").arg(out_del.length()) + "\n" + remove_display) == QMessageBox::StandardButton::Yes) {
-+        for (const auto &ent: out_del) {
-+            NekoRay::profileManager->DeleteProfile(ent->id);
-+        }
-+        refresh_proxy_list();
-+    }
-+}
-+
-+void MainWindow::on_menu_resolve_domain_triggered() {
-+    auto profiles = get_selected_or_group();
-+    if (profiles.isEmpty()) return;
-+
-+    if (QMessageBox::question(this,
-+                              tr("Confirmation"),
-+                              tr("Resolving domain to IP, if support.")) != QMessageBox::StandardButton::Yes) {
-+        return;
-+    }
-+    if (mw_sub_updating) return;
-+    mw_sub_updating = true;
-+    NekoRay::dataStore->resolve_count = profiles.count();
-+
+ }
+ 
+ void MainWindow::on_menu_remove_unavailable_triggered() {
+@@ -1369,12 +1952,84 @@ void MainWindow::on_menu_resolve_domain_triggered() {
+     mw_sub_updating = true;
+     NekoRay::dataStore->resolve_count = profiles.count();
+ 
 +    // mod4: DoH-first resolution, domain + IPs remembered for swap-back,
 +    // SNI/host preserved. Works for Hysteria2/SSH/Naive too.
-+    for (const auto &profile: profiles) {
+     for (const auto &profile: profiles) {
+-        profile->bean->ResolveDomainToIP([=] {
 +        auto done = [=] {
-+            profile->Save();
-+            if (--NekoRay::dataStore->resolve_count != 0) return;
-+            refresh_proxy_list();
-+            mw_sub_updating = false;
+             profile->Save();
+             if (--NekoRay::dataStore->resolve_count != 0) return;
+             refresh_proxy_list();
+             mw_sub_updating = false;
 +        };
 +        QString reason;
 +        auto domain = NekoRay::tools::BeanDomain(profile->bean.data());
@@ -54363,190 +52075,13 @@ new file mode 100644
 +                    show_log_impl(tr("[Duplicate IP] Failed to add copy of %1.").arg(domain));
 +                }
 +            });
-+        });
-+    }
-+}
-+
-+void MainWindow::on_proxyListTable_customContextMenuRequested(const QPoint &pos) {
-+    ui->menu_server->popup(ui->proxyListTable->viewport()->mapToGlobal(pos)); // 弹出菜单
-+}
-+
-+QMap<int, QSharedPointer<NekoRay::ProxyEntity>> MainWindow::get_now_selected() {
-+    auto items = ui->proxyListTable->selectedItems();
-+    QMap<int, QSharedPointer<NekoRay::ProxyEntity>> map;
-+    for (auto item: items) {
-+        auto id = item->data(114514).toInt();
-+        auto ent = NekoRay::profileManager->GetProfile(id);
-+        if (ent != nullptr) map[id] = ent;
-+    }
-+    return map;
-+}
-+
-+QList<QSharedPointer<NekoRay::ProxyEntity>> MainWindow::get_now_selected_list() {
-+    auto items = ui->proxyListTable->selectedItems();
-+    QList<QSharedPointer<NekoRay::ProxyEntity>> list;
-+    for (auto item: items) {
-+        auto id = item->data(114514).toInt();
-+        auto ent = NekoRay::profileManager->GetProfile(id);
-+        if (ent != nullptr && !list.contains(ent)) list += ent;
-+    }
-+    return list;
-+}
-+
-+QList<QSharedPointer<NekoRay::ProxyEntity>> MainWindow::get_selected_or_group() {
-+    auto selected_or_group = ui->menu_server->property("selected_or_group").toInt();
-+    QList<QSharedPointer<NekoRay::ProxyEntity>> profiles;
-+    if (selected_or_group > 0) {
-+        profiles = get_now_selected_list();
-+        if (profiles.isEmpty() && selected_or_group == 2) profiles = NekoRay::profileManager->CurrentGroup()->ProfilesWithOrder();
-+    } else {
-+        profiles = NekoRay::profileManager->CurrentGroup()->ProfilesWithOrder();
-+    }
-+    return profiles;
-+}
-+
-+void MainWindow::keyPressEvent(QKeyEvent *event) {
-+    switch (event->key()) {
-+        case Qt::Key_Escape:
-+            // take over by shortcut_esc
-+            break;
-+        case Qt::Key_Enter:
-+            neko_start();
-+            break;
-+        default:
-+            QMainWindow::keyPressEvent(event);
-+    }
-+}
-+
-+// Log
-+
-+inline void FastAppendTextDocument(const QString &message, QTextDocument *doc) {
-+    QTextCursor cursor(doc);
-+    cursor.movePosition(QTextCursor::End);
-+    cursor.beginEditBlock();
-+    cursor.insertBlock();
-+    cursor.insertText(message);
-+    cursor.endEditBlock();
-+}
-+
-+void MainWindow::show_log_impl(const QString &log) {
-+    auto lines = SplitLines(log.trimmed());
-+    if (lines.isEmpty()) return;
-+
-+    QStringList newLines;
-+    auto log_ignore = NekoRay::dataStore->log_ignore;
-+    for (const auto &line: lines) {
-+        bool showThisLine = true;
-+        for (const auto &str: log_ignore) {
-+            if (line.contains(str)) {
-+                showThisLine = false;
-+                break;
-+            }
-+        }
-+        if (showThisLine) newLines << line;
-+    }
-+    if (newLines.isEmpty()) return;
-+
-+    FastAppendTextDocument(newLines.join("\n"), qvLogDocument);
-+    // qvLogDocument->setPlainText(qvLogDocument->toPlainText() + log);
-+    // From https://gist.github.com/jemyzhang/7130092
-+    auto block = qvLogDocument->begin();
-+
-+    while (block.isValid()) {
-+        if (qvLogDocument->blockCount() > NekoRay::dataStore->max_log_line) {
-+            QTextCursor cursor(block);
-+            block = block.next();
-+            cursor.select(QTextCursor::BlockUnderCursor);
-+            cursor.movePosition(QTextCursor::NextCharacter, QTextCursor::KeepAnchor);
-+            cursor.removeSelectedText();
-+            continue;
-+        }
-+        break;
-+    }
-+}
-+
-+#define ADD_TO_CURRENT_ROUTE(a, b)                                                                   \
-+    NekoRay::dataStore->routing->a = (SplitLines(NekoRay::dataStore->routing->a) << (b)).join("\n"); \
-+    NekoRay::dataStore->routing->Save();
-+
-+void MainWindow::on_masterLogBrowser_customContextMenuRequested(const QPoint &pos) {
-+    QMenu *menu = ui->masterLogBrowser->createStandardContextMenu();
-+
-+    auto sep = new QAction;
-+    sep->setSeparator(true);
-+    menu->addAction(sep);
-+
-+    auto action_add_ignore = new QAction;
-+    action_add_ignore->setText(tr("Set ignore keyword"));
-+    connect(action_add_ignore, &QAction::triggered, this, [=] {
-+        auto list = NekoRay::dataStore->log_ignore;
-+        auto newStr = ui->masterLogBrowser->textCursor().selectedText().trimmed();
-+        if (!newStr.isEmpty()) list << newStr;
-+        bool ok;
-+        newStr = QInputDialog::getMultiLineText(GetMessageBoxParent(), tr("Set ignore keyword"), tr("Set the following keywords to ignore?\nSplit by line."), list.join("\n"), &ok);
-+        if (ok) {
-+            NekoRay::dataStore->log_ignore = SplitLines(newStr);
-+            NekoRay::dataStore->Save();
-+        }
-+    });
-+    menu->addAction(action_add_ignore);
-+
-+    auto action_add_route = new QAction;
-+    action_add_route->setText(tr("Save as route"));
-+    connect(action_add_route, &QAction::triggered, this, [=] {
-+        auto newStr = ui->masterLogBrowser->textCursor().selectedText().trimmed();
-+        if (newStr.isEmpty()) return;
-+        //
-+        bool ok;
-+        newStr = QInputDialog::getText(GetMessageBoxParent(), tr("Save as route"), tr("Edit"), {}, newStr, &ok).trimmed();
-+        if (!ok) return;
-+        if (newStr.isEmpty()) return;
-+        //
-+        auto select = IsIpAddress(newStr) ? 0 : 3;
-+        QStringList items = {"proxyIP", "bypassIP", "blockIP", "proxyDomain", "bypassDomain", "blockDomain"};
-+        auto item = QInputDialog::getItem(GetMessageBoxParent(), tr("Save as route"),
-+                                          tr("Save \"%1\" as a routing rule?").arg(newStr),
-+                                          items, select, false, &ok);
-+        if (ok) {
-+            auto index = items.indexOf(item);
-+            switch (index) {
-+                case 0:
-+                    ADD_TO_CURRENT_ROUTE(proxy_ip, newStr);
-+                    break;
-+                case 1:
-+                    ADD_TO_CURRENT_ROUTE(direct_ip, newStr);
-+                    break;
-+                case 2:
-+                    ADD_TO_CURRENT_ROUTE(block_ip, newStr);
-+                    break;
-+                case 3:
-+                    ADD_TO_CURRENT_ROUTE(proxy_domain, newStr);
-+                    break;
-+                case 4:
-+                    ADD_TO_CURRENT_ROUTE(direct_domain, newStr);
-+                    break;
-+                case 5:
-+                    ADD_TO_CURRENT_ROUTE(block_domain, newStr);
-+                    break;
-+                default:
-+                    break;
-+            }
-+            MW_dialog_message("", "UpdateDataStore,RouteChanged");
-+        }
-+    });
-+    menu->addAction(action_add_route);
-+
-+    auto action_clear = new QAction;
-+    action_clear->setText(tr("Clear"));
-+    connect(action_clear, &QAction::triggered, this, [=] {
-+        qvLogDocument->clear();
-+        ui->masterLogBrowser->clear();
-+    });
-+    menu->addAction(action_clear);
-+
-+    menu->exec(ui->masterLogBrowser->viewport()->mapToGlobal(pos)); // 弹出菜单
-+}
-+
+         });
+     }
+ }
+@@ -1559,9 +2214,390 @@ void MainWindow::on_masterLogBrowser_customContextMenuRequested(const QPoint &po
+     menu->exec(ui->masterLogBrowser->viewport()->mapToGlobal(pos)); // 弹出菜单
+ }
+ 
 +// mod6: top-bar sizing that survives theme switches.
 +// Root cause of the clipped labels under flatgray/lightblue/blacksoft:
 +// those QSS themes set ".QToolButton{padding:5px;min-height:15px}" and
@@ -54924,225 +52459,68 @@ new file mode 100644
 +    return QMainWindow::event(event);
 +}
 +
-+// eventFilter
-+
-+bool MainWindow::eventFilter(QObject *obj, QEvent *event) {
+ // eventFilter
+ 
+ bool MainWindow::eventFilter(QObject *obj, QEvent *event) {
 +    if (event->type() == QEvent::Resize &&
 +        (obj == ui->tabWidget || obj == ui->tabWidget->tabBar())) {
 +        positionAddGroupButton();
 +    }
-+    if (event->type() == QEvent::MouseButtonPress) {
-+        auto mouseEvent = dynamic_cast<QMouseEvent *>(event);
-+        if (obj == ui->label_running && mouseEvent->button() == Qt::LeftButton && running != nullptr) {
-+            speedtest_current();
-+            return true;
-+        } else if (obj == ui->label_inbound && mouseEvent->button() == Qt::LeftButton) {
-+            on_menu_basic_settings_triggered();
-+            return true;
-+        }
-+    }
-+    return QMainWindow::eventFilter(obj, event);
-+}
-+
-+// profile selector
-+
-+void MainWindow::start_select_mode(QObject *context, const std::function<void(int)> &callback) {
-+    select_mode = true;
-+    connectOnce(this, &MainWindow::profile_selected, context, callback);
-+    refresh_status();
-+}
-+
-+// 连接列表
-+
-+inline QJsonArray last_arr; // format is nekoray_connections_json
-+
-+void MainWindow::refresh_connection_list(const QJsonArray &arr) {
-+    if (last_arr == arr) {
-+        return;
-+    }
-+    last_arr = arr;
-+
-+    if (NekoRay::dataStore->flag_debug) qDebug() << arr;
-+
-+    ui->tableWidget_conn->setRowCount(0);
-+
-+    int row = -1;
-+    for (const auto &_item: arr) {
-+        auto item = _item.toObject();
-+        if (NekoRay::dataStore->ignoreConnTag.contains(item["Tag"].toString())) continue;
-+
-+        row++;
-+        ui->tableWidget_conn->insertRow(row);
-+
-+        auto f0 = std::make_unique<QTableWidgetItem>();
-+        f0->setData(114514, item["ID"].toInt());
-+
-+        // C0: Status
-+        auto c0 = new QLabel;
-+        auto start_t = item["Start"].toInt();
-+        auto end_t = item["End"].toInt();
-+        // icon
-+        auto outboundTag = item["Tag"].toString();
-+        if (outboundTag == "block") {
-+            c0->setPixmap(Icon::GetMaterialIcon("cancel"));
-+        } else {
-+            if (end_t > 0) {
-+                c0->setPixmap(Icon::GetMaterialIcon("history"));
-+            } else {
-+                c0->setPixmap(Icon::GetMaterialIcon("swap-vertical"));
-+            }
-+        }
-+        c0->setAlignment(Qt::AlignCenter);
-+        c0->setToolTip(tr("Start: %1\nEnd: %2").arg(DisplayTime(start_t), end_t > 0 ? DisplayTime(end_t) : ""));
-+        ui->tableWidget_conn->setCellWidget(row, 0, c0);
-+
-+        // C1: Outbound
-+        auto f = f0->clone();
-+        f->setToolTip("");
-+        f->setText(outboundTag);
-+        ui->tableWidget_conn->setItem(row, 1, f);
-+
-+        // C2: Destination
-+        f = f0->clone();
-+        QString target1 = item["Dest"].toString();
-+        QString target2 = item["RDest"].toString();
-+        if (target2.isEmpty() || target1 == target2) {
-+            target2 = "";
-+        }
-+        f->setText("[" + target1 + "] " + target2);
-+        ui->tableWidget_conn->setItem(row, 2, f);
-+    }
-+}
-+
-+// Hotkey
-+
-+#ifndef NKR_NO_QHOTKEY
-+
-+#include <QHotkey>
-+
-+inline QList<QSharedPointer<QHotkey>> RegisteredHotkey;
-+
-+void MainWindow::RegisterHotkey(bool unregister) {
-+    while (!RegisteredHotkey.isEmpty()) {
-+        auto hk = RegisteredHotkey.takeFirst();
-+        hk->deleteLater();
-+    }
-+    if (unregister) return;
-+
-+    QStringList regstr{
-+        NekoRay::dataStore->hotkey_mainwindow,
-+        NekoRay::dataStore->hotkey_group,
-+        NekoRay::dataStore->hotkey_route,
-+        NekoRay::dataStore->hotkey_system_proxy_menu,
-+    };
-+
-+    for (const auto &key: regstr) {
-+        if (key.isEmpty()) continue;
-+        if (regstr.count(key) > 1) return; // Conflict hotkey
-+    }
-+    for (const auto &key: regstr) {
-+        QKeySequence k(key);
-+        if (k.isEmpty()) continue;
-+        auto hk = QSharedPointer<QHotkey>(new QHotkey(k, true));
-+        if (hk->isRegistered()) {
-+            RegisteredHotkey += hk;
-+            connect(hk.get(), &QHotkey::activated, this, [=] { HotkeyEvent(key); });
-+        } else {
-+            hk->deleteLater();
-+        }
-+    }
-+}
-+
-+void MainWindow::HotkeyEvent(const QString &key) {
-+    if (key.isEmpty()) return;
-+    runOnUiThread([=] {
-+        if (key == NekoRay::dataStore->hotkey_mainwindow) {
-+            tray->activated(QSystemTrayIcon::ActivationReason::Trigger);
-+        } else if (key == NekoRay::dataStore->hotkey_group) {
-+            on_menu_manage_groups_triggered();
-+        } else if (key == NekoRay::dataStore->hotkey_route) {
-+            on_menu_routing_settings_triggered();
-+        } else if (key == NekoRay::dataStore->hotkey_system_proxy_menu) {
-+            ui->menu_spmode->popup(QCursor::pos());
-+        }
-+    });
-+}
-+
-+#else
-+
-+void MainWindow::RegisterHotkey(bool unregister) {}
-+
-+void MainWindow::HotkeyEvent(const QString &key) {}
-+
-+#endif
-+
-+// VPN Launcher
-+
-+bool MainWindow::StartVPNProcess() {
-+    //
-+    if (vpn_pid != 0) {
-+        return true;
-+    }
-+    //
-+    auto protectPath = QDir::currentPath() + "/protect";
-+    auto configPath = NekoRay::WriteVPNSingBoxConfig();
-+    auto scriptPath = NekoRay::WriteVPNLinuxScript(protectPath, configPath);
+     if (event->type() == QEvent::MouseButtonPress) {
+         auto mouseEvent = dynamic_cast<QMouseEvent *>(event);
+         if (obj == ui->label_running && mouseEvent->button() == Qt::LeftButton && running != nullptr) {
+@@ -1718,15 +2754,23 @@ bool MainWindow::StartVPNProcess() {
+     auto protectPath = QDir::currentPath() + "/protect";
+     auto configPath = NekoRay::WriteVPNSingBoxConfig();
+     auto scriptPath = NekoRay::WriteVPNLinuxScript(protectPath, configPath);
 +    // Generation guard: a sidecar stopped for a restart (Split
 +    // exclusion reload) must not switch VPN off when its exit
 +    // completion lands after the new sidecar started.
 +    const quint64 gen = ++vpnProcessGeneration;
-+    //
-+#ifdef Q_OS_WIN
+     //
+ #ifdef Q_OS_WIN
 +    vpn_pid = 1; // TODO get pid? (set now, not in the thread, so
 +                 // an immediate Stop cannot miss the process)
-+    runOnNewThread([=] {
-+        WinCommander::runProcessElevated(QApplication::applicationDirPath() + "/nekobox_core.exe",
-+                                         {"--disable-color", "run", "-c", configPath}, "",
-+                                         NekoRay::dataStore->vpn_hide_console ? WinCommander::SW_HIDE : WinCommander::SW_SHOWMINIMIZED); // blocking
+     runOnNewThread([=] {
+-        vpn_pid = 1; // TODO get pid?
+         WinCommander::runProcessElevated(QApplication::applicationDirPath() + "/nekobox_core.exe",
+                                          {"--disable-color", "run", "-c", configPath}, "",
+                                          NekoRay::dataStore->vpn_hide_console ? WinCommander::SW_HIDE : WinCommander::SW_SHOWMINIMIZED); // blocking
+-        vpn_pid = 0;
+-        runOnUiThread([=] { neko_set_spmode_vpn(false); });
 +        runOnUiThread([=] {
 +            if (gen != vpnProcessGeneration) return; // superseded
 +            vpn_pid = 0;
 +            neko_set_spmode_vpn(false);
 +        });
-+    });
-+#else
-+    QFile::remove(protectPath);
-+    if (QFile::exists(protectPath)) {
-+        MessageBoxWarning("Error", "protect cannot be removed");
-+        return false;
-+    }
-+    //
-+    auto vpn_process = new QProcess;
-+    QProcess::connect(vpn_process, &QProcess::stateChanged, this, [=](QProcess::ProcessState state) {
-+        if (state == QProcess::NotRunning) {
-+            vpn_process->deleteLater();
+     });
+ #else
+     QFile::remove(protectPath);
+@@ -1738,8 +2782,9 @@ bool MainWindow::StartVPNProcess() {
+     auto vpn_process = new QProcess;
+     QProcess::connect(vpn_process, &QProcess::stateChanged, this, [=](QProcess::ProcessState state) {
+         if (state == QProcess::NotRunning) {
+-            vpn_pid = 0;
+             vpn_process->deleteLater();
 +            if (gen != vpnProcessGeneration) return; // superseded
 +            vpn_pid = 0;
-+            GetMainWindow()->neko_set_spmode_vpn(false);
-+        }
-+    });
-+    //
-+    vpn_process->setProcessChannelMode(QProcess::ForwardedChannels);
-+#ifdef Q_OS_MACOS
-+    vpn_process->start("osascript", {"-e", QString("do shell script \"%1\" with administrator privileges")
-+                                               .arg("bash " + scriptPath)});
-+#else
-+    vpn_process->start("pkexec", {"bash", scriptPath});
-+#endif
-+    vpn_process->waitForStarted();
-+    vpn_pid = vpn_process->processId(); // actually it's pkexec or bash PID
-+#endif
-+    return true;
-+}
-+
-+bool MainWindow::StopVPNProcess(bool unconditional) {
+             GetMainWindow()->neko_set_spmode_vpn(false);
+         }
+     });
+@@ -1758,13 +2803,24 @@ bool MainWindow::StartVPNProcess() {
+ }
+ 
+ bool MainWindow::StopVPNProcess(bool unconditional) {
 +    // Invalidate the running sidecar's exit completion (see
 +    // StartVPNProcess generation guard).
 +    ++vpnProcessGeneration;
-+    if (unconditional || vpn_pid != 0) {
-+        bool ok;
-+        core_process->processId();
-+#ifdef Q_OS_WIN
+     if (unconditional || vpn_pid != 0) {
+         bool ok;
+         core_process->processId();
+ #ifdef Q_OS_WIN
+-        auto ret = WinCommander::runProcessElevated("taskkill", {"/IM", "nekobox_core.exe",
+-                                                                 "/FI",
+-                                                                 "PID ne " + Int2String(core_process->processId())});
 +        QStringList taskkillArgs{"/IM", "nekobox_core.exe",
 +                                 "/FI", "PID ne " + Int2String(core_process->processId())};
 +        // Never kill the private Split instance daemon: in
@@ -55154,29 +52532,9 @@ new file mode 100644
 +            taskkillArgs << "/FI" << "PID ne " + Int2String(splitDaemonPid);
 +        }
 +        auto ret = WinCommander::runProcessElevated("taskkill", taskkillArgs);
-+        ok = ret == 0;
-+#else
-+        QProcess p;
-+#ifdef Q_OS_MACOS
-+        p.start("osascript", {"-e", QString("do shell script \"%1\" with administrator privileges")
-+                                        .arg("pkill -2 -U 0 nekobox_core")});
-+#else
-+        if (unconditional) {
-+            p.start("pkexec", {"killall", "-2", "nekobox_core"});
-+        } else {
-+            p.start("pkexec", {"pkill", "-2", "-P", Int2String(vpn_pid)});
-+        }
-+#endif
-+        p.waitForFinished();
-+        ok = p.exitCode() == 0;
-+#endif
-+        if (!unconditional) {
-+            ok ? vpn_pid = 0 : MessageBoxWarning(tr("Error"), tr("Failed to stop VPN process"));
-+        }
-+        return ok;
-+    }
-+    return true;
-+}
+         ok = ret == 0;
+ #else
+         QProcess p;
 diff --git a/ui/mainwindow.h b/ui/mainwindow.h
 index 3b7f557..4fb7c41 100644
 --- a/ui/mainwindow.h
