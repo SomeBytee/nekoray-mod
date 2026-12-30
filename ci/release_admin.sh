@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Apply release_admin.txt directives to EXISTING releases
-# (rename-all / bug / prerelease / promote). Idempotent.
+# (rename-all / bug / prerelease / promote / delete). Idempotent.
+# delete <tag>: delete ONLY that exact release + its tag;
+# absent = logged no-op. Never a wildcard/prefix match.
 # Env in: GH_TOKEN, GITHUB_REPOSITORY. Mock-testable: put a fake
 # `gh` first in PATH. All logic lives here, NOT in the workflow.
 set -euo pipefail
@@ -30,7 +32,7 @@ def fetch_latest_tag():
     return r.stdout.strip() if r.returncode == 0 else None
 
 # ---- parse directives -------------------------------------
-# rename-all | bug <tag> | prerelease <tag> | promote <tag>
+# rename-all | bug <tag> | prerelease <tag> | promote <tag> | delete <tag>
 rename_all, want = False, {}   # tag -> {kind, prerelease, latest}
 with open("release_admin.txt", encoding="utf-8") as f:
     for n, raw in enumerate(f, 1):
@@ -41,7 +43,7 @@ with open("release_admin.txt", encoding="utf-8") as f:
         if parts == ["rename-all"]:
             rename_all = True
             continue
-        if len(parts) != 2 or parts[0] not in ("bug", "prerelease", "promote"):
+        if len(parts) != 2 or parts[0] not in ("bug", "prerelease", "promote", "delete"):
             print(f"::error::release_admin.txt:{n}: bad directive {raw.strip()!r}")
             sys.exit(1)
         kind, tag = parts
@@ -72,7 +74,27 @@ print(f"Found {len(releases)} releases; current latest: {latest_now}")
 # ---- build the plan ---------------------------------------
 plan, errors = [], []   # (phase, modnum, release, fields, label)
 seen = set()
+deleted_tags = set()
 for tag, w in want.items():
+    if w["kind"] == "delete":
+        # Exact tag only (no v-prefix variant): safe/idempotent.
+        r = by_tag.get(tag)
+        if r is None:
+            print(f"OK    delete {tag}: no such release, no-op")
+        else:
+            print(f"DELETE {tag}: release id={r['id']} name={r['name']!r}")
+            gh("--method", "DELETE", f"repos/{REPO}/releases/{r['id']}")
+            print(f"      -> release {tag} deleted")
+        # Delete the exact git tag too if present (404 = no-op).
+        ref = gh(f"repos/{REPO}/git/refs/tags/{tag}", check=False)
+        if ref.returncode == 0:
+            gh("--method", "DELETE", f"repos/{REPO}/git/refs/tags/{tag}")
+            print(f"      -> tag {tag} deleted")
+        else:
+            print(f"OK    delete {tag}: tag absent, no-op")
+        deleted_tags.add(tag)
+        seen.add(tag)
+        continue
     r = by_tag.get(tag) or by_tag.get("v" + tag)
     if r is None:
         errors.append(f"{tag}: no such release (directive skipped)")
@@ -148,7 +170,14 @@ if promotes:
     top = max(promotes, key=lambda t: int(TAG_RE.match(t).group(2)))
     if latest_final not in (top, "v" + top):
         errors.append(f"latest is {latest_final}, expected {top}")
+for tag in deleted_tags:
+    if tag in final:
+        errors.append(f"{tag}: still present after delete")
+    else:
+        print(f"Verified delete {tag}: absent")
 for tag, w in want.items():
+    if w["kind"] == "delete":
+        continue
     r = final.get(tag) or final.get("v" + tag)
     if r and r["prerelease"] != w["prerelease"]:
         errors.append(f"{tag}: prerelease={r['prerelease']}, "
