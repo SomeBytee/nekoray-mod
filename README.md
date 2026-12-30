@@ -21,7 +21,7 @@
 > cache flush tries in-process `DnsFlushResolverCache`
 > first with `ipconfig /flushdns` as fallback — same
 > call site, same log wording, no extra flush.
-> **Latest/stable/perfect = mod53 ⭐ PERFECT BUILD**
+> **Latest/stable/perfect = mod55 ⭐ PERFECT BUILD**
 > (only perfect build); mod61 is a pre-release until
 > tested on Windows.
 >
@@ -159,7 +159,7 @@
 > loopback/LAN direct rule), and external Xray cores
 > re-resolve destination hostnames via IP-literal DoH
 > through the tunnel instead of adapter DNS.
-> **Latest/stable/perfect = mod53 ⭐ PERFECT BUILD**;
+> **Latest/stable/perfect = mod55 ⭐ PERFECT BUILD**;
 > mod53 is a pre-release on top of mod52 until tested.
 >
 > **mod52 PRE-RELEASE:** Split priority simplified (mod51's
@@ -199,7 +199,7 @@
 > = not there, exactly mod50 behavior. Guidance (? per
 > rule + Routing summary), tooltips and pending text
 > updated to match. Nothing else changed from mod51.
-> **Latest/stable/perfect = mod53 ⭐ PERFECT BUILD**;
+> **Latest/stable/perfect = mod55 ⭐ PERFECT BUILD**;
 > mod52 is a pre-release on top of mod51 until tested.
 
 > **mod51 PRE-RELEASE:** Split fixes + priority. **Fixed-width
@@ -314,7 +314,7 @@
 >
 > **⚠ BUG — mod26, mod27, mod28: do not download/test.**
 > The DNS changes in mod26–mod28 broke Split connection.
-> (**Latest/stable/perfect = mod53 ⭐ PERFECT BUILD**.) Every new build is a
+> (**Latest/stable/perfect = mod55 ⭐ PERFECT BUILD**.) Every new build is a
 > **pre-release** until tested and promoted to latest.
 >
 > **⚠ BUG — mod23: do not download/test.** Split connection
@@ -324,13 +324,13 @@
 > **mod42 (2026-12-29)** — System Proxy, VPN mode
 > (Microsoft Store/Xbox login error still appears, accepted
 > for now), Split tunnel, all config types work.
-> **Latest/stable/perfect = mod53 ⭐ PERFECT BUILD.**
+> **Latest/stable/perfect = mod55 ⭐ PERFECT BUILD.**
 
 | Release | Status |
 |---|---|
-| mod55 | PRE-RELEASE (continuous logs + adapter DNS switch) |
+| mod55 | ⭐ PERFECT BUILD — Latest/stable (continuous logs + adapter DNS switch) |
 | mod54 | PRE-RELEASE (Split DNS Proxy for any routed entry) |
-| mod53 | ⭐ PERFECT BUILD — Latest/stable (Split bootstrap pin) |
+| mod53 | stable (Split bootstrap pin) (Split bootstrap pin) |
 | mod44 | stable (Split UI correction + domain groups) |
 | mod49 | PRE-RELEASE (domain groups: no group TCP/UDP/Direct, Apply audit) |
 | mod48 | PRE-RELEASE (update-cache clear, Apply crash/stuck fixes) |

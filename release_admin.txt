@@ -42,7 +42,7 @@ promote 2.28-mod42
 promote 2.28-mod44
 
 prerelease 2.28-mod54
-prerelease 2.28-mod55
+promote 2.28-mod55
 promote 2.28-mod50
 promote 2.28-mod53
 prerelease 2.28-mod56
