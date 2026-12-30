@@ -28,7 +28,7 @@
 > Dnscache/svchost owns conventional DNS), so in Proxy mode
 > Direct/unlisted programs' conventional DNS queries may also
 > be tunneled; their traffic itself stays direct/untouched.
-> **Latest/stable/perfect = mod61 ⭐ PERFECT BUILD** (only
+> **Latest/stable/perfect = mod62 ⭐ PERFECT BUILD** (only
 > perfect build); mod62 is a pre-release until tested on
 > Windows.
 >
@@ -53,7 +53,7 @@
 > cache flush tries in-process `DnsFlushResolverCache`
 > first with `ipconfig /flushdns` as fallback — same
 > call site, same log wording, no extra flush.
-> **Latest/stable/perfect = mod61 ⭐ PERFECT BUILD**
+> **Latest/stable/perfect = mod62 ⭐ PERFECT BUILD**
 > (only perfect build).
 >
 > **mod55 PRE-RELEASE:** continuous redacted logs + stronger
@@ -158,7 +158,7 @@
 > OFF still captures no unlisted traffic (mod50 traffic
 > behavior). No routed entry (all Direct/disabled) = no
 > DNS Proxy, exactly mod50. **Latest/stable/perfect =
-> mod61 ⭐ PERFECT BUILD** (only perfect build); mod54 was
+> mod62 ⭐ PERFECT BUILD** (only perfect build); mod54 was
 > a pre-release on top of mod53 until tested.
 >
 
@@ -190,7 +190,7 @@
 > loopback/LAN direct rule), and external Xray cores
 > re-resolve destination hostnames via IP-literal DoH
 > through the tunnel instead of adapter DNS.
-> **Latest/stable/perfect = mod61 ⭐ PERFECT BUILD**;
+> **Latest/stable/perfect = mod62 ⭐ PERFECT BUILD**;
 > mod53 is a pre-release on top of mod52 until tested.
 >
 > **mod52 PRE-RELEASE:** Split priority simplified (mod51's
@@ -230,7 +230,7 @@
 > = not there, exactly mod50 behavior. Guidance (? per
 > rule + Routing summary), tooltips and pending text
 > updated to match. Nothing else changed from mod51.
-> **Latest/stable/perfect = mod61 ⭐ PERFECT BUILD**;
+> **Latest/stable/perfect = mod62 ⭐ PERFECT BUILD**;
 > mod52 is a pre-release on top of mod51 until tested.
 
 > **mod51 PRE-RELEASE:** Split fixes + priority. **Fixed-width
@@ -345,7 +345,7 @@
 >
 > **⚠ BUG — mod26, mod27, mod28: do not download/test.**
 > The DNS changes in mod26–mod28 broke Split connection.
-> (**Latest/stable/perfect = mod61 ⭐ PERFECT BUILD**.) Every new build is a
+> (**Latest/stable/perfect = mod62 ⭐ PERFECT BUILD**.) Every new build is a
 > **pre-release** until tested and promoted to latest.
 >
 > **⚠ BUG — mod23: do not download/test.** Split connection
@@ -355,7 +355,7 @@
 > **mod42 (2026-12-29)** — System Proxy, VPN mode
 > (Microsoft Store/Xbox login error still appears, accepted
 > for now), Split tunnel, all config types work.
-> **Latest/stable/perfect = mod61 ⭐ PERFECT BUILD.**
+> **Latest/stable/perfect = mod62 ⭐ PERFECT BUILD.**
 
 | Release | Status |
 |---|---|

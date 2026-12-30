@@ -51,4 +51,4 @@ prerelease 2.28-mod58
 delete 2.28-mod59
 bug 2.28-mod60
 promote 2.28-mod61
-prerelease 2.28-mod62
+promote 2.28-mod62
