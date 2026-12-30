@@ -108,6 +108,11 @@ namespace NekoRay::appmode {
         // this session (no bootstrap loop), TCP routing +
         // SNI rescue still work, clear log tells the user.
         bool dnsTunnelBootstrapOk = true;
+        // mod60 staging: engine DNS Proxy and the adapter
+        // DNS switch are never both on. Adapter switch is
+        // attempted first (before engine launch); only if
+        // it fails does the engine start with DNS Proxy.
+        bool engineDnsProxy = true;
         QString dnsServerOverride;
         bool DnsPreserveDestination() const {
             return dnsRespectSystem && !dnsServerOverride.isEmpty();
@@ -278,15 +283,20 @@ namespace NekoRay::appmode {
     // or an external core's JSON config (server/endpoint).
     // SNI/Host keys are deliberately NOT collected: they are
     // names to keep, not addresses to dial.
-    inline void SplitCollectBootstrapHosts(const QJsonValue &v, QStringList &out) {
+    inline void SplitCollectBootstrapHosts(const QJsonValue &v, QStringList &out,
+                                           const QString &parentKey = QString()) {
         if (v.isObject()) {
             const auto obj = v.toObject();
             for (auto it = obj.begin(); it != obj.end(); ++it) {
                 const QString key = it.key();
-                // DNS sections hold resolvers ("fakedns"), not the
-                // proxy server; pinning them fails and disables DNS.
-                if (key == QStringLiteral("dns") ||
-                    key == QStringLiteral("fakedns")) continue;
+                // mod60 narrow pin skip: "fakedns" is a DNS
+                // pool name and dns.servers holds resolvers
+                // (fakedns/localhost/DoH), never the proxy
+                // server -- pinning them fails and disables
+                // DNS protections. Rest of dns{} still walked.
+                if (key == QStringLiteral("fakedns")) continue;
+                if (parentKey == QStringLiteral("dns") &&
+                    key == QStringLiteral("servers")) continue;
                 if ((key == QStringLiteral("server") ||
                      key == QStringLiteral("address") ||
                      key == QStringLiteral("override_address") ||
@@ -297,10 +307,10 @@ namespace NekoRay::appmode {
                         !out.contains(host, Qt::CaseInsensitive))
                         out << host;
                 }
-                SplitCollectBootstrapHosts(it.value(), out);
+                SplitCollectBootstrapHosts(it.value(), out, key);
             }
         } else if (v.isArray()) {
-            for (const auto &e : v.toArray()) SplitCollectBootstrapHosts(e, out);
+            for (const auto &e : v.toArray()) SplitCollectBootstrapHosts(e, out, parentKey);
         }
     }
     inline QStringList SplitBootstrapHostsIn(const QJsonObject &cfg) {
@@ -322,14 +332,16 @@ namespace NekoRay::appmode {
         return true;
     }
     inline int SplitPinBootstrapWalk(QJsonValue &v,
-                                     const QMap<QString, QString> &pins) {
+                                     const QMap<QString, QString> &pins,
+                                     const QString &parentKey = QString()) {
         int changed = 0;
         if (v.isObject()) {
             auto obj = v.toObject();
             for (auto it = obj.begin(); it != obj.end(); ++it) {
                 const QString key = it.key();
-                if (key == QStringLiteral("dns") ||
-                    key == QStringLiteral("fakedns")) continue; // mod59 mirror
+                if (key == QStringLiteral("fakedns")) continue; // mod60 narrow: pool name
+                if (parentKey == QStringLiteral("dns") &&
+                    key == QStringLiteral("servers")) continue; // resolvers, not server
                 QJsonValue child = it.value();
                 if ((key == QStringLiteral("server") ||
                      key == QStringLiteral("address") ||
@@ -342,7 +354,7 @@ namespace NekoRay::appmode {
                         changed++;
                     }
                 } else {
-                    changed += SplitPinBootstrapWalk(child, pins);
+                    changed += SplitPinBootstrapWalk(child, pins, key);
                 }
                 obj[key] = child;
             }
@@ -351,7 +363,7 @@ namespace NekoRay::appmode {
             auto arr = v.toArray();
             for (int i = 0; i < arr.size(); i++) {
                 QJsonValue child = arr[i];
-                changed += SplitPinBootstrapWalk(child, pins);
+                changed += SplitPinBootstrapWalk(child, pins, parentKey);
                 arr[i] = child;
             }
             v = arr;
@@ -626,24 +638,23 @@ namespace NekoRay::appmode {
         }
         if (span <= 0) span = splitstats::SplitPortSpan(apps);
         if (isSingBox) {
-            auto makeInbound = [&](const QString &tag, int port, bool rescue = true) {
+            auto makeInbound = [&](const QString &tag, int port) {
                 return QJsonObject{
                     {QStringLiteral("type"), QStringLiteral("mixed")},
                     {QStringLiteral("tag"), tag},
                     {QStringLiteral("listen"), QStringLiteral("127.0.0.1")},
                     {QStringLiteral("listen_port"), port},
-                    {QStringLiteral("sniff"), rescue},
-                    {QStringLiteral("sniff_override_destination"), rescue},
+                    {QStringLiteral("sniff"), true},
+                    {QStringLiteral("sniff_override_destination"), true},
                 };
             };
             inbounds += makeInbound(QStringLiteral("mixed-in"), socksPort);
             for (int i = 0; i < span - 1; i++) {
                 inbounds += makeInbound(splitstats::SplitEntryInboundTag(i),
-                                        splitstats::SplitEntryPort(socksPort, i),
-                                        i < apps.size() ? apps[i].hostnameRescue : true);
+                                        splitstats::SplitEntryPort(socksPort, i));
             }
         } else {
-            auto makeInbound = [&](const QString &tag, int port, bool rescue = true) {
+            auto makeInbound = [&](const QString &tag, int port) {
                 return QJsonObject{
                     {QStringLiteral("tag"), tag},
                     {QStringLiteral("protocol"), QStringLiteral("socks")},
@@ -652,7 +663,7 @@ namespace NekoRay::appmode {
                     {QStringLiteral("settings"), QJsonObject{{QStringLiteral("udp"), true}}},
                     {QStringLiteral("sniffing"),
                      QJsonObject{
-                         {QStringLiteral("enabled"), rescue},
+                         {QStringLiteral("enabled"), true},
                          {QStringLiteral("destOverride"),
                           QJsonArray{QStringLiteral("http"), QStringLiteral("tls"),
                                      QStringLiteral("quic")}},
@@ -664,8 +675,7 @@ namespace NekoRay::appmode {
             inbounds += makeInbound(QStringLiteral("socks-in"), socksPort);
             for (int i = 0; i < span - 1; i++) {
                 inbounds += makeInbound(splitstats::SplitEntryInboundTag(i),
-                                        splitstats::SplitEntryPort(socksPort, i),
-                                        i < apps.size() ? apps[i].hostnameRescue : true);
+                                        splitstats::SplitEntryPort(socksPort, i));
             }
         }
         cfg[QStringLiteral("inbounds")] = inbounds;
@@ -1501,7 +1511,7 @@ namespace NekoRay::appmode {
         // dedicated rule, exactly mod50.
         const bool dnsTunnel =
             SplitDnsProxyNeeded(apps, options.domainRules) &&
-            options.dnsTunnelBootstrapOk;
+            options.dnsTunnelBootstrapOk && options.engineDnsProxy;
         if (dnsTunnel) {
             auto dnsRule = makeRule(
                 SplitDnsRuleId(), QJsonArray{SplitDnsRuleAppName()},

@@ -302,6 +302,7 @@ namespace {
         // mod55 adapter DNS + local listener + conn log dedupe
         std::shared_ptr<NekoRay::splitdns::LocalDnsListener> dnsListener;
         bool adapterDnsApplied = false;
+        bool adapterDnsV6 = false; // mod60 ::1 switched too
         // mod56 fake-IP map: one per Split session, persists
         // across live Apply, cleared on Stop after adapter
         // restore + resolver-cache flush.
@@ -886,6 +887,16 @@ namespace {
         // logged at build time); capture/routing otherwise
         // unchanged.
         if (s->bootstrapPinFailed) engineOptions.dnsTunnelBootstrapOk = false;
+        // mod60 staging: adapter DNS switch is attempted
+        // BEFORE engine launch (RunSplitCycle). If it
+        // succeeded, engine DNS Proxy stays OFF -- never
+        // both mechanisms at once (mod59 first-time both-on
+        // broke Split). If it failed/was not desired, DNS
+        // Proxy is the fallback in this same launch, no
+        // engine restart, adapter DNS untouched (no dead
+        // DNS, Split+SNI keep working either way).
+        if (cycle && cycle->adapterDnsApplied)
+            engineOptions.engineDnsProxy = false;
         auto cfgJson = NekoRay::appmode::BuildProxiFyreConfigJson(params.relayBase > 0 ? params.relayBase : s->socksPort, params.captureApps.isEmpty() ? params.apps : params.captureApps,
                                                                    engineOptions, params.appDir, params.slotMap);
         // mod54 honest DNS scope log (definitive, after the
@@ -893,7 +904,8 @@ namespace {
         // Dnscache (svchost) owns conventional DNS queries,
         // not the routed app.
         if (cfgJson.contains(QStringLiteral("dns"))) {
-            ui.log(QObject::tr("[Split] DNS Proxy ON: conventional DNS "
+            ui.log(QObject::tr("[Split] DNS Proxy ON (fallback, adapter DNS "
+                               "not switched): conventional DNS "
                                "(Windows Dnscache/svchost, not the routed "
                                "app) is tunneled through the Split config "
                                "to 1.1.1.1 via the dedicated DNS rule, so "
@@ -1585,7 +1597,7 @@ namespace {
             const auto *o = oldApps.value(k, nullptr);
             const auto *n = newApps.value(k, nullptr);
             const bool changed = !o || !n || o->enabled != n->enabled ||
-                                 o->mode != n->mode || o->hostnameRescue != n->hostnameRescue || oldPer.value(k) != newPer.value(k);
+                                 o->mode != n->mode || oldPer.value(k) != newPer.value(k);
             if (changed && newP.slotMap.contains(k))
                 changedSlots << (newP.slotMap.value(k) + 1);
         }
@@ -1783,9 +1795,27 @@ namespace {
         policy.allowFake = false; // mod58: Chrome blocks 198.18/15
         return policy;
     }
+    void ReleaseAdapterDns(const SessionPtr &cycle, const UiCallbacks &ui,
+                           const QString &why, bool clearFakeMap);
     void EnsureAdapterDns(const InstancePtr &s, const SessionPtr &cycle,
                           const StartParams &params, const UiCallbacks &ui) {
         if (cycle->adapterDnsApplied) {
+            // mod60 drift check: adapter state must still
+            // point at the listener; if something changed it
+            // (network switch, manual edit), restore+reapply
+            // loudly instead of silently leaking to Brave.
+            const auto nowSnap = NekoRay::splitdns::CurrentAdapterSnapshot();
+            if (!nowSnap.isEmpty() &&
+                !NekoRay::splitdns::SnapshotPointsAtLocal(nowSnap, cycle->adapterDnsV6)) {
+                ui.log(QObject::tr("[Split] DNS WARNING: adapter DNS drifted "
+                                   "away from the local listener (%1); "
+                                   "restoring original and re-applying "
+                                   "the switch now.")
+                           .arg(NekoRay::splitdns::DescribeSnapshot(nowSnap)));
+                ReleaseAdapterDns(cycle, ui, QStringLiteral("drift re-apply"), false);
+                EnsureAdapterDns(s, cycle, params, ui);
+                return;
+            }
             // Live Apply while already switched: refresh the
             // fake-IP policy only (map persists, adapter DNS
             // untouched, no flush, no UAC).
@@ -1837,7 +1867,17 @@ namespace {
         if (cycle->relay) cycle->relay->SetFakeIpMap(cycle->fakeIpMap);
         QString error;
         bool v6Ok = false;
-        if (!listener->start(socksPort, &error, &v6Ok)) {
+        bool listenerOk = false;
+        for (int attempt = 0; attempt < 3 && !listenerOk; attempt++) {
+            if (attempt > 0) {
+                ui.log(QObject::tr("[Split] DNS listener bind retry %1/3 (%2)...")
+                           .arg(attempt + 1).arg(error));
+                QThread::msleep(400);
+            }
+            listenerOk = listener->start(socksPort, &error, &v6Ok);
+            if (!listenerOk) listener->stop();
+        }
+        if (!listenerOk) {
             ui.log(QObject::tr("[Split] DNS WARNING: local DNS listener "
                                "failed (%1); adapter DNS NOT switched, "
                                "ProxiFyre DNS Proxy remains fallback.")
@@ -1849,8 +1889,12 @@ namespace {
         QString detail;
         QElapsedTimer selfTestTimer;
         selfTestTimer.start();
-        const bool selfTestOk =
+        bool selfTestOk =
             NekoRay::splitdns::SelfTest(socksPort, &detail);
+        if (!selfTestOk) { // one retry: core may still warm up
+            QThread::msleep(600);
+            selfTestOk = NekoRay::splitdns::SelfTest(socksPort, &detail);
+        }
         ApplyTiming(QStringLiteral("adapter-dns self-test"),
                     selfTestTimer.elapsed());
         if (!selfTestOk) {
@@ -1875,6 +1919,16 @@ namespace {
             return;
         }
         cycle->adapterDnsApplied = true;
+        cycle->adapterDnsV6 = v6Ok;
+        if (!NekoRay::splitdns::FlushResolverCache())
+            ui.log(QObject::tr("[Split] DNS WARNING: resolver cache flush "
+                               "after adapter switch failed; restart "
+                               "Brave/Chromium to drop poisoned cache."));
+        else
+            ui.log(QObject::tr("[Split] DNS resolver cache flushed after "
+                               "adapter switch; restart Brave/Chromium "
+                               "once so its own cache drops poisoned "
+                               "answers."));
         ApplyTiming(QStringLiteral("adapter-dns ensure TOTAL"),
                     adapterTimer.elapsed());
         ui.log(QObject::tr("[Split] DNS adapter switched: routed "
@@ -1922,6 +1976,7 @@ namespace {
             cycle->dnsListener.reset();
         }
         cycle->adapterDnsApplied = false;
+        cycle->adapterDnsV6 = false;
         if (!restored)
             ui.log(QObject::tr("[Split] DNS WARNING: adapter DNS restore "
                                "incomplete (%1); snapshot kept, retried "
@@ -2030,12 +2085,16 @@ namespace {
             s = gen;
             if (cycle->relay) cycle->relay->SetAllTargets(s->socksPort);
         }
+        // mod60 staging: pin done (generation build), core+
+        // relay live; attempt listener + self-test (A+AAAA
+        // public) + adapter DNS switch FIRST. Engine then
+        // launches with DNS Proxy OFF if adapter switched,
+        // ON as fallback if not -- never both, no restart,
+        // failure leaves Split+SNI working, no dead DNS.
+        EnsureAdapterDns(s, cycle, params, ui);
         auto step = LaunchEngine(s, cycle, params, ui, &err);
         if (step == StepResult::Cancelled) { finish(FinalKind::CleanStop); return; }
         if (step == StepResult::Failed) { fail(err); return; }
-        // mod55: pin done (generation build), engine live;
-        // now listener + self-test + adapter DNS switch.
-        EnsureAdapterDns(s, cycle, params, ui);
         cycle->reachedRunning.store(true);
         cycle->statsTimer.restart();
         if (ui.stats) ui.stats(ToUiSnapshot(cycle->stats.snapshot()));
@@ -2443,10 +2502,6 @@ namespace {
             return false;
         }
         auto apps = SplitAppsWithCatchAll(NekoRay::ParseAppRoutingEntries(NekoRay::dataStore->appmode_apps));
-        { // mod59 per-rule hostname rescue from row meta
-            const auto meta = NekoRay::ParseSplitRowMeta(NekoRay::dataStore->appmode_row_meta);
-            for (auto &a : apps) a.hostnameRescue = NekoRay::SplitMetaFor(meta, a.text).hostnameRescue;
-        }
         if (!allowNoEnabled && NekoRay::appmode::EnabledAppCount(apps) == 0) {
             if (errorOut != nullptr)
                 *errorOut = QObject::tr("no enabled apps; add at least one app or folder first.");
@@ -2489,8 +2544,7 @@ namespace {
             .arg(NekoRay::SerializeAppRoutingEntries(params.apps))
             .arg(NekoRay::SerializeSplitDomainRules(params.options.domainRules))
             .arg(params.options.includeChildren ? 1 : 0)
-            .arg(params.options.bypassLan ? 1 : 0) +
-            [&]{ QString s; for (const auto &a: params.apps) s += a.hostnameRescue ? "1" : "0"; return s; }();
+            .arg(params.options.bypassLan ? 1 : 0);
     }
 
     // Zeroed stats rows for the enabled snapshot, not running:

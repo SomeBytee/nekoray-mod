@@ -92,6 +92,14 @@ namespace NekoRay::splitdns {
         QStringList v4Servers; // static list, or DHCP list when !v4Static
         bool v6Static = false;
         QStringList v6Servers;
+        // mod60: family actually bound (unicast address
+        // present). A bound family with NO DNS servers
+        // still must be switched/restored explicitly --
+        // Windows can fall back to another resolver for
+        // it, and restore must not leave 127.0.0.1 behind.
+        // An unbound family (IPv6 unticked) is ignored.
+        bool v4Bound = false;
+        bool v6Bound = false;
     };
 
     inline QStringList SplitServers(const QString &text) {
@@ -115,6 +123,8 @@ namespace NekoRay::splitdns {
             o["v4Servers"] = QJsonArray::fromStringList(a.v4Servers);
             o["v6Static"] = a.v6Static;
             o["v6Servers"] = QJsonArray::fromStringList(a.v6Servers);
+            o["v4Bound"] = a.v4Bound;
+            o["v6Bound"] = a.v6Bound;
             arr << o;
         }
         return QString::fromUtf8(
@@ -143,6 +153,14 @@ namespace NekoRay::splitdns {
                 a.v6Static = o.value("v6Static").toBool();
                 for (const auto &v : o.value("v6Servers").toArray())
                     a.v6Servers << v.toString();
+                // Legacy snapshots have no bound flags:
+                // bound = servers were present (old behavior).
+                a.v4Bound = o.contains("v4Bound")
+                                ? o.value("v4Bound").toBool()
+                                : !a.v4Servers.isEmpty();
+                a.v6Bound = o.contains("v6Bound")
+                                ? o.value("v6Bound").toBool()
+                                : !a.v6Servers.isEmpty();
             } else {
                 const auto v4Static = SplitServers(o.value("v4Static").toString());
                 const auto v6Static = SplitServers(o.value("v6Static").toString());
@@ -154,6 +172,8 @@ namespace NekoRay::splitdns {
                 a.v6Servers = a.v6Static
                                   ? v6Static
                                   : SplitServers(o.value("v6Dhcp").toString());
+                a.v4Bound = !a.v4Servers.isEmpty();
+                a.v6Bound = !a.v6Servers.isEmpty();
             }
             out << a;
         }
@@ -175,7 +195,10 @@ namespace NekoRay::splitdns {
                                          : QStringLiteral("DHCP/automatic"),
                               a.v6Servers.isEmpty()
                                   ? QStringLiteral("none")
-                                  : a.v6Servers.join(QStringLiteral(", ")));
+                                  : a.v6Servers.join(QStringLiteral(", "))) +
+                         QStringLiteral(" [bound v4=%1 v6=%2]")
+                             .arg(a.v4Bound ? "yes" : "no",
+                                  a.v6Bound ? "yes" : "no");
         }
         return parts.join(QStringLiteral("; "));
     }
@@ -205,22 +228,31 @@ namespace NekoRay::splitdns {
     inline bool SnapshotPointsAtLocal(const QList<AdapterDns> &snapshot,
                                       bool checkV6) {
         if (snapshot.isEmpty()) return false;
-        // mod58: netsh cannot set a family that is unbound on an
-        // adapter (IPv6 unticked, virtual NICs). Such an adapter
-        // reports no servers for it, so it cannot leak there and
-        // must not roll back the whole switch.
+        // mod60: every BOUND family (or family reporting
+        // servers) must point exactly at the local listener.
+        // mod58 ignored empty families, which also ignored
+        // a bound family with no servers -- that family
+        // could still resolve via fallback/poisoned DNS
+        // (Brave) while verification claimed success.
+        // Truly unbound families (no unicast, no servers)
+        // cannot leak and are ignored. When the IPv6
+        // listener is unavailable (checkV6=false) any
+        // non-local IPv6 DNS is a leak, not a pass.
         bool anyLocal = false;
         for (const auto &a : snapshot) {
-            if (!a.v4Servers.isEmpty()) {
+            if (a.v4Bound || !a.v4Servers.isEmpty()) {
                 if (!a.v4Static || a.v4Servers != QStringList{QStringLiteral("127.0.0.1")})
                     return false;
                 anyLocal = true;
             }
-            if (checkV6 && !a.v6Servers.isEmpty()) {
+            if (checkV6 && (a.v6Bound || !a.v6Servers.isEmpty())) {
                 if (!a.v6Static || a.v6Servers != QStringList{QStringLiteral("::1")})
                     return false;
                 anyLocal = true;
             }
+            if (!checkV6 && !a.v6Servers.isEmpty() &&
+                a.v6Servers != QStringList{QStringLiteral("::1")})
+                return false; // IPv6 DNS leak, listener down
         }
         return anyLocal;
     }
@@ -231,6 +263,16 @@ namespace NekoRay::splitdns {
         return QStringLiteral("\"") + t + QStringLiteral("\"");
     }
 
+    // One netsh line with one in-script retry and a loud
+    // per-adapter/family result in the script log.
+    inline void AppendNetsh(QStringList &lines, const QString &cmd,
+                            const QString &label) {
+        lines << cmd + QStringLiteral(" >> %LOG% 2>&1");
+        lines << QStringLiteral("if errorlevel 1 ") + cmd +
+                     QStringLiteral(" >> %LOG% 2>&1");
+        lines << QStringLiteral("echo %1 errorlevel=%ERRORLEVEL% >> %LOG%")
+                     .arg(label);
+    }
     inline QString BuildApplyScript(const QList<AdapterDns> &snapshot,
                                     const QString &logPath, bool setV6) {
         QStringList lines;
@@ -238,12 +280,22 @@ namespace NekoRay::splitdns {
         lines << QStringLiteral("set LOG=") + BatQuote(logPath);
         lines << QStringLiteral("echo === Nekoray Split adapter DNS apply === > %LOG%");
         for (const auto &a : snapshot) {
-            if (!a.v4Servers.isEmpty())
-            lines << QStringLiteral("netsh interface ipv4 set dnsservers name=%1 source=static address=127.0.0.1 register=primary validate=no >> %LOG% 2>&1")
-                         .arg(BatQuote(a.alias));
-            if (setV6 && !a.v6Servers.isEmpty())
-                lines << QStringLiteral("netsh interface ipv6 set dnsservers name=%1 source=static address=::1 register=primary validate=no >> %LOG% 2>&1")
+            if (a.v4Bound || !a.v4Servers.isEmpty()) {
+                AppendNetsh(lines,
+                    QStringLiteral("netsh interface ipv4 set dnsservers name=%1 source=static address=127.0.0.1 register=primary validate=no")
+                        .arg(BatQuote(a.alias)),
+                    QStringLiteral("apply-ipv4"));
+                lines << QStringLiteral("netsh interface ipv4 show dnsservers name=%1 >> %LOG% 2>&1")
                              .arg(BatQuote(a.alias));
+            }
+            if (setV6 && (a.v6Bound || !a.v6Servers.isEmpty())) {
+                AppendNetsh(lines,
+                    QStringLiteral("netsh interface ipv6 set dnsservers name=%1 source=static address=::1 register=primary validate=no")
+                        .arg(BatQuote(a.alias)),
+                    QStringLiteral("apply-ipv6"));
+                lines << QStringLiteral("netsh interface ipv6 show dnsservers name=%1 >> %LOG% 2>&1")
+                             .arg(BatQuote(a.alias));
+            }
         }
         lines << QStringLiteral("ipconfig /flushdns >> %LOG% 2>&1");
         lines << QStringLiteral("echo NEKORAY_SPLITDNS_DONE >> %LOG%");
@@ -264,9 +316,14 @@ namespace NekoRay::splitdns {
                     lines << QStringLiteral("netsh interface ipv4 add dnsservers name=%1 address=%2 index=%3 validate=no >> %LOG% 2>&1")
                                  .arg(BatQuote(a.alias), a.v4Servers[i],
                                       QString::number(i + 1));
-            } else if (!a.v4Servers.isEmpty()) {
-                lines << QStringLiteral("netsh interface ipv4 set dnsservers name=%1 source=dhcp >> %LOG% 2>&1")
-                             .arg(BatQuote(a.alias));
+            } else if (a.v4Bound || !a.v4Servers.isEmpty()) {
+                // mod60: bound-but-empty original was
+                // DHCP/automatic with no servers; restoring
+                // source=dhcp removes our 127.0.0.1 exactly.
+                AppendNetsh(lines,
+                    QStringLiteral("netsh interface ipv4 set dnsservers name=%1 source=dhcp")
+                        .arg(BatQuote(a.alias)),
+                    QStringLiteral("restore-ipv4-dhcp"));
             }
             if (a.v6Static && !a.v6Servers.isEmpty()) {
                 lines << QStringLiteral("netsh interface ipv6 set dnsservers name=%1 source=static address=%2 register=primary validate=no >> %LOG% 2>&1")
@@ -275,9 +332,11 @@ namespace NekoRay::splitdns {
                     lines << QStringLiteral("netsh interface ipv6 add dnsservers name=%1 address=%2 index=%3 validate=no >> %LOG% 2>&1")
                                  .arg(BatQuote(a.alias), a.v6Servers[i],
                                       QString::number(i + 1));
-            } else if (!a.v6Servers.isEmpty()) {
-                lines << QStringLiteral("netsh interface ipv6 set dnsservers name=%1 source=dhcp >> %LOG% 2>&1")
-                             .arg(BatQuote(a.alias));
+            } else if (a.v6Bound || !a.v6Servers.isEmpty()) {
+                AppendNetsh(lines,
+                    QStringLiteral("netsh interface ipv6 set dnsservers name=%1 source=dhcp")
+                        .arg(BatQuote(a.alias)),
+                    QStringLiteral("restore-ipv6-dhcp"));
             }
         }
         lines << QStringLiteral("ipconfig /flushdns >> %LOG% 2>&1");
@@ -355,6 +414,120 @@ namespace NekoRay::splitdns {
         return packet;
     }
 
+
+
+    // ---- mod60 public-answer guard (pure) ----
+    // Routed/tunnel answers must be REAL public addresses:
+    // never poisoned (10.10.34.35), private, loopback,
+    // link-local, CGNAT, documentation or fake-IP ranges.
+    // Newer Brave/Chromium block private answers for public
+    // pages (local-network access), so handing one through
+    // breaks the site even with SNI rescue behind it.
+    inline bool IsPublicDnsRdata(quint16 qtype, const QByteArray &r) {
+        if (qtype == 1 && r.size() == 4) {
+            const int a = quint8(r[0]), b = quint8(r[1]);
+            if (a == 0 || a == 10 || a == 127) return false;
+            if (a == 100 && b >= 64 && b <= 127) return false;
+            if (a == 169 && b == 254) return false;
+            if (a == 172 && b >= 16 && b <= 31) return false;
+            if (a == 192 && (b == 168 || b == 0 || b == 88)) return false;
+            if (a == 198 && (b == 18 || b == 19 || b == 51)) return false;
+            if (a == 203 && b == 0) return false;
+            if (a >= 224) return false;
+            return true;
+        }
+        if (qtype == 28 && r.size() == 16) {
+            const int a = quint8(r[0]), b = quint8(r[1]);
+            bool allZero = true;
+            for (char c : r) if (c != 0) allZero = false;
+            if (allZero) return false;
+            if (a == 0xFF) return false;                 // multicast
+            if ((a & 0xFE) == 0xFC) return false;        // ULA fc00::/7
+            if (a == 0xFE && (b & 0xC0) == 0x80) return false; // link-local
+            if (a == 0x20 && b == 0x01 && quint8(r[2]) == 0x0D &&
+                quint8(r[3]) == 0xB8) return false;      // documentation
+            if (a == 0x01 && b == 0) return false;       // 100::/64 discard-ish
+            // IPv4-mapped ::ffff:a.b.c.d judged by the v4 part.
+            bool mapped = quint8(r[10]) == 0xFF && quint8(r[11]) == 0xFF;
+            for (int i = 0; i < 10; i++) if (r[i] != 0) mapped = false;
+            if (mapped) return IsPublicDnsRdata(1, r.mid(12, 4));
+            if (a == 0 && b == 0) return false;          // ::1 / unspecified-ish
+            return true;
+        }
+        return false;
+    }
+    // Skip a (possibly compressed) DNS name; -1 on error.
+    inline int DnsNameEnd(const QByteArray &pkt, int pos) {
+        while (pos < pkt.size()) {
+            const int len = quint8(pkt[pos]);
+            if (len == 0) return pos + 1;
+            if ((len & 0xC0) == 0xC0) return pos + 2 <= pkt.size() ? pos + 2 : -1;
+            if (len > 63 || pos + 1 + len > pkt.size()) return -1;
+            pos += 1 + len;
+        }
+        return -1;
+    }
+    // Filter A/AAAA answers to public addresses only.
+    // Authority/additional sections are dropped (hints in
+    // additional could reintroduce private addresses).
+    // Returns empty when answers existed but none public
+    // (poisoned) or the packet is unparsable; *removedOut
+    // counts dropped private A/AAAA records.
+    inline QByteArray FilterPublicDnsAnswers(const QByteArray &response,
+                                             int *removedOut = nullptr,
+                                             QStringList *keptOut = nullptr) {
+        if (removedOut) *removedOut = 0;
+        if (keptOut) keptOut->clear();
+        if (response.size() < 12) return QByteArray();
+        const int qd = (quint8(response[4]) << 8) | quint8(response[5]);
+        const int an = (quint8(response[6]) << 8) | quint8(response[7]);
+        int pos = 12;
+        for (int i = 0; i < qd; i++) {
+            pos = DnsNameEnd(response, pos);
+            if (pos < 0 || pos + 4 > response.size()) return QByteArray();
+            pos += 4;
+        }
+        const int questionEnd = pos;
+        QByteArray kept;
+        int keptCount = 0, addrSeen = 0, addrKept = 0;
+        for (int i = 0; i < an; i++) {
+            const int start = pos;
+            pos = DnsNameEnd(response, pos);
+            if (pos < 0 || pos + 10 > response.size()) return QByteArray();
+            const quint16 type = quint16((quint8(response[pos]) << 8) |
+                                         quint8(response[pos + 1]));
+            const int rdlen = (quint8(response[pos + 8]) << 8) |
+                              quint8(response[pos + 9]);
+            pos += 10;
+            if (pos + rdlen > response.size()) return QByteArray();
+            const QByteArray rdata = response.mid(pos, rdlen);
+            pos += rdlen;
+            if (type == 1 || type == 28) {
+                addrSeen++;
+                if (!IsPublicDnsRdata(type, rdata)) {
+                    if (removedOut) (*removedOut)++;
+                    continue;
+                }
+                addrKept++;
+                if (keptOut) {
+                    if (type == 1 && rdlen == 4)
+                        *keptOut << QStringLiteral("%1.%2.%3.%4")
+                            .arg(quint8(rdata[0])).arg(quint8(rdata[1]))
+                            .arg(quint8(rdata[2])).arg(quint8(rdata[3]));
+                    else
+                        *keptOut << QStringLiteral("(ipv6)");
+                }
+            }
+            kept += response.mid(start, pos - start);
+            keptCount++;
+        }
+        if (addrSeen > 0 && addrKept == 0) return QByteArray(); // poisoned
+        QByteArray out = response.left(questionEnd) + kept;
+        out[6] = char(keptCount >> 8);
+        out[7] = char(keptCount & 0xFF);
+        out[8] = out[9] = out[10] = out[11] = 0; // drop NS/AR
+        return out;
+    }
 
     // ---- mod56 fake-IP policy (pure, harness-tested) ----
 
@@ -770,7 +943,7 @@ namespace NekoRay::splitdns {
         bool start(int socksPort, QString *errorOut, bool *v6OkOut);
         void stop();
         bool running() const { return running_.load(); }
-        void setSocksPort(int port) { socksPort_.store(port); }
+        void setSocksPort(int port); // mod60: updates impl_ too
         int socksPort() const { return socksPort_.load(); }
         // mod56: fake-IP policy (apps/rules/bootstrap/
         // original servers/map). Set before start and on

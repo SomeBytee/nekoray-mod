@@ -1,6 +1,6 @@
-# Nekoray 2.28-mod59 — Windows x64 (portable) PRE-RELEASE
+# Nekoray 2.28-mod60 — Windows x64 (portable) PRE-RELEASE
 
-> **mod59 PRE-RELEASE:** Server-pin fix (user patch): FakeDNS `fakedns` DNS section no longer mistaken for proxy server hostname, so DNS protections no longer disable themselves. Per-rule **Rescue** checkbox (default ON): hostname rescue SNI/Host sniff + QUIC block per app/folder/Everything rule; OFF = IP as-is, QUIC not blocked. Test: Start Split, `ipconfig /all` DNS 127.0.0.1, restart Brave/Chromium, Twitch icons, AdGuard silent. **Latest/stable/perfect = mod53 ⭐ PERFECT BUILD** (only perfect build).
+> **mod60 PRE-RELEASE:** From mod58 ground (mod59 BUG, deleted — do not use; its Rescue checkbox is removed, SNI/QUIC rescue always on as mod57/58). Server-pin fix kept, narrowed: `fakedns`/dns.servers resolvers no longer mistaken for proxy server hostname. **Staged DNS, never both:** adapter DNS switch (127.0.0.1/::1 local listener) is attempted first with A+AAAA public-answer self-test; engine DNS Proxy starts only as fallback if the switch fails — failure leaves Split+SNI working, adapter DNS untouched, never dead DNS. Bound IPv4/IPv6 families (even with no original servers) are switched, verified with retries, drift-checked on Apply, and restored exactly (DHCP where original). Routed apps get **real public IPs only** via dns-out through the pinned Split config: private/poisoned (10.10.34.35)/fake answers stripped or SERVFAIL, HTTPS/SVCB hints suppressed, listener queues browser bursts (512 forwards, no 64-cap SERVFAIL). Test: Start Split, `ipconfig /all` DNS 127.0.0.1 (+::1), restart Brave/Chromium once, Twitch icons, AdGuard silent for routed, Direct unchanged. **Latest/stable/perfect = mod53 ⭐ PERFECT BUILD** (only perfect build).
 >
 
 > **mod57 PRE-RELEASE:** mandatory SNI/Host sniff-override
@@ -358,6 +358,9 @@
 
 | Release | Status |
 |---|---|
+| mod60 | PRE-RELEASE (staged adapter DNS, real public answers, mod59 deleted) |
+| mod58 | PRE-RELEASE (adapter DNS robust, fake-IP off) |
+| mod57 | PRE-RELEASE (SNI rescue + QUIC block) |
 | mod56 | PRE-RELEASE (fake-IP Split DNS + faster Apply) |
 | mod55 | PRE-RELEASE (continuous logs + adapter DNS switch) |
 | mod54 | PRE-RELEASE (Split DNS Proxy for any routed entry) |

@@ -1907,3 +1907,34 @@ SNI/Host sniff-override routed TCP (existing private-core destOverride verified)
 ## mod58
 
 User patch mod57-split-dns-fix: SnapshotPointsAtLocal ignores empty family, anyLocal required; FakeIpPolicy.allowFake gate, policy.allowFake=false in ui/app_mode.cpp, routed RealTunnel real answers. Harness test/mod58_harness.cpp.
+
+## mod60 (PRE-RELEASE)
+
+From mod58 ground; mod59 BUG/deleted (release_admin `delete
+2.28-mod59`, exact tag+release, idempotent; Rescue checkbox
+and all per-rule rescue code removed, legacy `rescue:` meta
+token parsed+dropped, sniff/QUIC always on). Server-pin fix
+kept narrowed: only `fakedns` subtree and `dns.servers`
+resolver list skipped in bootstrap collect/pin walk.
+Staged DNS never both: EnsureAdapterDns (listener bind
+retry x3, IPv6 UDP/TCP independent, self-test A+AAAA must
+return public answers, retry once) runs BEFORE LaunchEngine;
+adapter success -> engineDnsProxy=false, failure ->
+engine DNS Proxy fallback in same launch, adapter untouched,
+Split+SNI keep working, never dead DNS. Adapter snapshot
+gains v4Bound/v6Bound (unicast present; legacy JSON defaults
+bound=servers present): bound families switched/restored
+even when original servers empty (restore source=dhcp),
+unbound ignored, IPv6 leak fails verification when ::1
+listener down; apply/restore scripts retry each netsh once,
+log per-family errorlevel + show dnsservers; verify loops
+4x400ms; drift check on live Apply (restore+reapply).
+Routed/tunnel DNS real public only: FilterPublicDnsAnswers
+strips private/loopback/link-local/CGNAT/documentation/
+198.18/fake A/AAAA + drops NS/AR, all-private retried once
+then SERVFAIL; HTTPS/SVCB NODATA on tunnel decision.
+Listener concurrency: slot queue 512 forwards wait 8s (was
+64-cap SERVFAIL), UDP write mutex, 200ms attribution table
+cache, setSocksPort updates impl_ (bug fix). Harness
+test/mod60_harness.cpp. GUI cross-compile; not tested on
+real Windows. Latest/stable/perfect = mod53 only.

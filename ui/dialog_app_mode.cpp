@@ -842,11 +842,6 @@ void DialogAppMode::refreshAppItem(QListWidgetItem *item) {
             domCheck->setChecked(item->data(Qt::UserRole + 4).toBool());
             domCheck->setEnabled(enabled);
         }
-        if (auto *rescueCheck = row->findChild<QCheckBox *>(QStringLiteral("rescueCheck"))) {
-            QSignalBlocker blocker(rescueCheck);
-            rescueCheck->setChecked(item->data(Qt::UserRole + 6).isValid() ? item->data(Qt::UserRole + 6).toBool() : true);
-            rescueCheck->setEnabled(enabled);
-        }
         if (auto *iconBtn = row->findChild<QPushButton *>(QStringLiteral("iconBtn"))) {
             QIcon icon;
             QFileIconProvider provider;
@@ -949,7 +944,6 @@ void DialogAppMode::addSplitRow(const QString &text, int modeInt, bool enabled,
     const auto meta = NekoRay::SplitMetaFor(
         NekoRay::ParseSplitRowMeta(NekoRay::dataStore->appmode_row_meta), scope);
     item->setData(Qt::UserRole + 4, meta.domainsOn); // mod50
-    item->setData(Qt::UserRole + 6, meta.hostnameRescue); // mod59
     const bool isCatchAll = NekoRay::IsSplitCatchAllScope(text); // mod51
     item->setData(Qt::UserRole + 5, isCatchAll);
     if (isCatchAll) item->setFlags(item->flags() & ~Qt::ItemIsDragEnabled);
@@ -1017,10 +1011,6 @@ void DialogAppMode::addSplitRow(const QString &text, int modeInt, bool enabled,
     iconBtn->setObjectName(QStringLiteral("iconBtn"));
     iconBtn->setFixedWidth(30);
     iconBtn->setToolTip(tr("Rule icon — click to pick from running processes or a file, or reset to default."));
-    auto *rescueCheck = new QCheckBox(tr("Rescue"), row);
-    rescueCheck->setFixedWidth(76);
-    rescueCheck->setObjectName(QStringLiteral("rescueCheck"));
-    rescueCheck->setToolTip(tr("Hostname rescue for this rule: SNI/Host sniffing dials hostname through Split config + QUIC block fallback. Off = destination IP used as-is, QUIC not blocked. Default on. Pending until Apply."));
     auto *domCheck = new QCheckBox(tr("Domains"), row);
     domCheck->setFixedWidth(92); // mod57 full label visible, not cut off
     domCheck->setObjectName(QStringLiteral("domCheck"));
@@ -1053,7 +1043,6 @@ void DialogAppMode::addSplitRow(const QString &text, int modeInt, bool enabled,
         tcpCheck->hide(); udpCheck->hide(); directCheck->hide();
     }
     rowLayout->addWidget(label, 1);
-    if (!isGroup) rowLayout->addWidget(rescueCheck); else rescueCheck->hide();
     rowLayout->addWidget(domCheck);
     rowLayout->addWidget(domainsBtn);
     rowLayout->addWidget(renameBtn);
@@ -1071,14 +1060,6 @@ void DialogAppMode::addSplitRow(const QString &text, int modeInt, bool enabled,
                               : tr("Domain / IP rules — %1").arg(text));
         refreshAppItem(findSplitItem(text, isGroup)); // count; item may be rebuilt
         refreshStatus();
-    });
-    connect(rescueCheck, &QCheckBox::toggled, this, [this, text, isGroup](bool checked) {
-        auto *item = findSplitItem(text, isGroup);
-        if (item == nullptr) return;
-        item->setData(Qt::UserRole + 6, checked);
-        hintLabel->setText(checked ? tr("Hostname rescue ON for this rule. Pending — click Apply.")
-                                   : tr("Hostname rescue OFF for this rule (IP as-is, no QUIC block). Pending — click Apply."));
-        saveSettings(); refreshStatus();
     });
     connect(domCheck, &QCheckBox::toggled, this, [this, text, isGroup](bool checked) {
         auto *item = findSplitItem(text, isGroup);
@@ -1754,7 +1735,6 @@ void DialogAppMode::saveSettings() {
             auto m = NekoRay::SplitMetaFor(meta, scope);
             m.scope = scope; m.order = i;
             m.domainsOn = item->data(Qt::UserRole + 4).toBool();
-            m.hostnameRescue = item->data(Qt::UserRole + 6).isValid() ? item->data(Qt::UserRole + 6).toBool() : true;
             NekoRay::UpsertSplitRowMeta(meta, m);
         }
         NekoRay::dataStore->appmode_row_meta = NekoRay::SerializeSplitRowMeta(meta);
@@ -1820,7 +1800,6 @@ bool DialogAppMode::splitSettingsDirty() const {
            ds->appmode_catchall_enabled != mw->appModeAppliedCatchAllEnabled ||
            ds->appmode_catchall_mode != mw->appModeAppliedCatchAllMode ||
            domainsOff(ds->appmode_row_meta) != domainsOff(mw->appModeAppliedRowMeta) ||
-           [&]{ auto off=[](const QString&s){QStringList o; for(const auto&m:NekoRay::ParseSplitRowMeta(s)) if(!m.hostnameRescue) o<<NekoRay::SplitRowMetaKey(m.scope); o.sort(); return o;}; return off(ds->appmode_row_meta)!=off(mw->appModeAppliedRowMeta); }() ||
            ds->appmode_apps != mw->appModeAppliedApps ||
            ds->appmode_domain_rules != mw->appModeAppliedRules ||
            canonGroups(ds->appmode_domain_groups) !=
@@ -1874,16 +1853,6 @@ QStringList DialogAppMode::pendingChanges() const {
         const auto newOff = offSet(ds->appmode_row_meta);
         for (const auto &k : newOff) if (!oldOff.contains(k)) out << tr("domain rules OFF: %1 (a group above can now control matched domains)").arg(k);
         for (const auto &k : oldOff) if (!newOff.contains(k)) out << tr("domain rules ON: %1").arg(k);
-        auto rescueOff = [](const QString &stored) {
-            QStringList off;
-            for (const auto &m : NekoRay::ParseSplitRowMeta(stored))
-                if (!m.hostnameRescue) off << NekoRay::SplitRowMetaKey(m.scope);
-            return off;
-        };
-        const auto oldR = rescueOff(mw->appModeAppliedRowMeta);
-        const auto newR = rescueOff(ds->appmode_row_meta);
-        for (const auto &k : newR) if (!oldR.contains(k)) out << tr("hostname rescue OFF: %1").arg(k);
-        for (const auto &k : oldR) if (!newR.contains(k)) out << tr("hostname rescue ON: %1").arg(k);
     }
     {
         QMap<QString, bool> oldGroups, newGroups;

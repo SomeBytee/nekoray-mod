@@ -78,7 +78,6 @@ namespace NekoRay {
         // position sent Everything/disabled traffic to the
         // wrong slot whenever other rules existed.
         int chainSlot = -1;
-        bool hostnameRescue = true; // mod59 per-rule SNI+QUIC
     };
 
     inline QString AppRoutingDisabledPrefix() { return QStringLiteral("#disabled:"); }

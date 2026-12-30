@@ -30,6 +30,8 @@
 #include <QUdpSocket>
 
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <mutex>
 #include <thread>
 #include <unordered_map>
@@ -126,16 +128,31 @@ namespace NekoRay::splitdns {
     }
 
     bool SelfTest(int socksPort, QString *detailOut) {
-        const auto query = BuildDnsQuery(0x4E4B, QStringLiteral("example.com"));
-        const auto response = ForwardDnsQuery(socksPort, query, 3500);
-        const bool ok = response.size() >= 12 &&
-                        quint8(response[0]) == 0x4E &&
-                        quint8(response[1]) == 0x4B &&
-                        (quint8(response[2]) & 0x80) != 0;
-        if (detailOut)
-            *detailOut = ok ? QStringLiteral("example.com A answered via dns-out")
-                            : QStringLiteral("no answer via private core dns-out");
-        return ok;
+        // mod60: A and AAAA, answers must be public (never
+        // poisoned/private/fake) before adapter DNS moves.
+        QStringList parts;
+        for (quint16 qtype : {quint16(1), quint16(28)}) {
+            const auto query = BuildDnsQuery(0x4E4B, QStringLiteral("example.com"), qtype);
+            const auto response = ForwardDnsQuery(socksPort, query, 3500);
+            int removed = 0; QStringList kept;
+            const auto filtered = FilterPublicDnsAnswers(response, &removed, &kept);
+            const bool ok = response.size() >= 12 &&
+                            quint8(response[0]) == 0x4E &&
+                            quint8(response[1]) == 0x4B &&
+                            (quint8(response[2]) & 0x80) != 0 &&
+                            !filtered.isEmpty();
+            parts << QStringLiteral("%1 %2%3")
+                         .arg(DnsTypeName(qtype), ok ? "ok" : "FAILED",
+                              kept.isEmpty() ? QString()
+                                             : " [" + kept.join(",") + "]");
+            if (!ok) {
+                if (detailOut) *detailOut = parts.join("; ") +
+                    " (no public answer via private core dns-out)";
+                return false;
+            }
+        }
+        if (detailOut) *detailOut = "example.com " + parts.join("; ") + " via dns-out";
+        return true;
     }
 
 
@@ -223,7 +240,7 @@ namespace NekoRay::splitdns {
         // exe path (+ ancestors for includeChildren). The
         // client socket stays open waiting for our answer,
         // so the extended table row is still there.
-        DWORD PidForUdpPort(quint16 port, bool v6) {
+        DWORD PidForUdpPortUncached(quint16 port, bool v6) {
             ULONG size = 0;
             const ULONG family = v6 ? AF_INET6 : AF_INET;
             GetExtendedUdpTable(nullptr, &size, TRUE, family,
@@ -287,6 +304,30 @@ namespace NekoRay::splitdns {
                 }
             }
             return 0;
+        }
+        // mod60 burst cache: browser start fires hundreds of
+        // queries; scanning the extended UDP table per query
+        // starved the listener. Snapshot port->pid for
+        // 200 ms and reuse (client socket stays open while
+        // waiting for our answer, so rows persist).
+        DWORD PidForUdpPort(quint16 port, bool v6) {
+            static std::mutex mutex;
+            static std::unordered_map<quint32, DWORD> cache;
+            static qint64 cachedAt = 0;
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                const qint64 now = QDateTime::currentMSecsSinceEpoch();
+                if (now - cachedAt <= 200) {
+                    const auto it = cache.find((v6 ? 0x10000u : 0u) | port);
+                    if (it != cache.end()) return it->second;
+                } else {
+                    cache.clear(); cachedAt = now;
+                }
+            }
+            const DWORD pid = PidForUdpPortUncached(port, v6);
+            std::lock_guard<std::mutex> lock(mutex);
+            cache[(v6 ? 0x10000u : 0u) | port] = pid;
+            return pid;
         }
         QString ExePathForPid(DWORD pid) {
             if (pid == 0) return QString();
@@ -422,8 +463,32 @@ namespace NekoRay::splitdns {
         // mod56 fake-IP policy, replaced on live Apply.
         std::mutex policyMutex;
         FakeIpPolicy policy;
+        // mod60 concurrency: queue for a forward slot
+        // instead of SERVFAIL at 64 in flight (browser
+        // burst). 512 concurrent forwards, wait up to 8 s.
+        std::mutex slotMutex;
+        std::condition_variable slotCv;
+        std::mutex udpWriteMutex;
+        bool AcquireSlot() {
+            std::unique_lock<std::mutex> lock(slotMutex);
+            if (!slotCv.wait_for(lock, std::chrono::seconds(8),
+                                 [&] { return stop.load() || inFlight.load() < 512; }))
+                return false;
+            if (stop.load()) return false;
+            inFlight.fetch_add(1);
+            return true;
+        }
+        void ReleaseSlot() {
+            inFlight.fetch_sub(1);
+            std::lock_guard<std::mutex> lock(slotMutex);
+            slotCv.notify_all();
+        }
     };
 
+    void LocalDnsListener::setSocksPort(int port) {
+        socksPort_.store(port);
+        if (impl_) impl_->socksPort.store(port); // mod60 bug fix
+    }
     void LocalDnsListener::setPolicy(const FakeIpPolicy &policy) {
         std::lock_guard<std::mutex> lock(impl_->policyMutex);
         impl_->policy = policy;
@@ -452,13 +517,14 @@ namespace NekoRay::splitdns {
         if (!impl_->tcp4->listen(QHostAddress::LocalHost, 53))
             return fail(QStringLiteral("cannot bind 127.0.0.1:53 TCP (%1)")
                             .arg(impl_->tcp4->errorString()));
-        bool v6Ok = true;
+        // mod60: IPv6 UDP and TCP bind independently; a TCP
+        // failure must not lose UDP ::1:53 (the main path),
+        // which left IPv6 adapter DNS leaking/poisoned.
         impl_->udp6 = std::make_shared<QUdpSocket>();
+        const bool v6Ok = impl_->udp6->bind(QHostAddress::LocalHostIPv6, 53);
+        if (!v6Ok) impl_->udp6.reset();
         impl_->tcp6 = new QTcpServer;
-        if (!impl_->udp6->bind(QHostAddress::LocalHostIPv6, 53) ||
-            !impl_->tcp6->listen(QHostAddress::LocalHostIPv6, 53)) {
-            v6Ok = false;
-            impl_->udp6.reset();
+        if (!impl_->tcp6->listen(QHostAddress::LocalHostIPv6, 53)) {
             delete impl_->tcp6;
             impl_->tcp6 = nullptr;
         }
@@ -492,13 +558,40 @@ namespace NekoRay::splitdns {
                              who.Describe(), decision, detail));
             };
             auto forwardTunnel = [&]() -> QByteArray {
-                if (impl->inFlight.fetch_add(1) >= 64) {
-                    impl->inFlight.fetch_sub(1);
-                    return BuildServfail(query);
-                }
+                if (!impl->AcquireSlot()) return BuildServfail(query);
                 QByteArray response =
                     ForwardDnsQuery(impl->socksPort.load(), query);
-                impl->inFlight.fetch_sub(1);
+                // mod60 public-answer guard: routed apps get
+                // real public IPs only. Private/poisoned/
+                // fake answers are stripped; all-private is
+                // retried once, then SERVFAIL (never handed
+                // to Brave, which blocks private answers).
+                if (!response.isEmpty() && (qtype == 1 || qtype == 28) &&
+                    splitfakeip::IsFakeableHostname(name.toStdString())) {
+                    for (int attempt = 0; attempt < 2; attempt++) {
+                        int removed = 0; QStringList kept;
+                        const QByteArray filtered =
+                            FilterPublicDnsAnswers(response, &removed, &kept);
+                        if (!filtered.isEmpty()) {
+                            if (removed > 0)
+                                logQuery(QStringLiteral("real-tunnel-dns-out"),
+                                         QStringLiteral("(stripped %1 private/poisoned answer(s); kept %2)")
+                                             .arg(removed).arg(kept.join(",")));
+                            response = filtered;
+                            break;
+                        }
+                        applog::Connection(QStringLiteral(
+                            "dns-listener POISONED answer name=%1 type=%2 "
+                            "(only private/fake addresses via dns-out; %3)")
+                            .arg(name, DnsTypeName(qtype),
+                                 attempt == 0 ? "retrying" : "SERVFAIL"));
+                        if (attempt == 0)
+                            response = ForwardDnsQuery(impl->socksPort.load(), query);
+                        else
+                            response.clear();
+                    }
+                }
+                impl->ReleaseSlot();
                 if (response.isEmpty()) {
                     applog::Connection(
                         QStringLiteral("dns-listener FAILED name=%1 "
@@ -518,13 +611,10 @@ namespace NekoRay::splitdns {
                                             "fallback)"));
                     return forwardTunnel();
                 }
-                if (impl->inFlight.fetch_add(1) >= 64) {
-                    impl->inFlight.fetch_sub(1);
-                    return BuildServfail(query);
-                }
+                if (!impl->AcquireSlot()) return BuildServfail(query);
                 QByteArray response = ForwardDnsQueryOriginal(
                     policy.originalServers, query);
-                impl->inFlight.fetch_sub(1);
+                impl->ReleaseSlot();
                 if (response.isEmpty()) {
                     logQuery(QStringLiteral("real-tunnel-dns-out"),
                              QStringLiteral("(original adapter "
@@ -605,10 +695,18 @@ namespace NekoRay::splitdns {
                                             QStringLiteral(", "))));
                 return forwardOriginal();
             }
+            if (qtype == 64 || qtype == 65) {
+                // mod60: HTTPS/SVCB hints/ECH must not carry
+                // private/poisoned addresses to routed
+                // browsers; NODATA forces A/AAAA + TCP SNI.
+                logQuery(QStringLiteral("real-tunnel-dns-out"),
+                         QStringLiteral("nodata (HTTPS/SVCB hints suppressed)"));
+                return BuildNodataResponse(query);
+            }
             logQuery(QStringLiteral("real-tunnel-dns-out"),
-                     QStringLiteral("(unattributable, Everything "
-                                    "off; mod55 dns-out via pinned "
-                                    "Split config, resolver 1.1.1.1)"));
+                     QStringLiteral("(routed/unattributable; dns-out via "
+                                    "pinned Split config, resolver 1.1.1.1, "
+                                    "public answers only)"));
             return forwardTunnel();
         };
 
@@ -627,12 +725,16 @@ namespace NekoRay::splitdns {
                     query.resize(int(read));
                     const QString client =
                         sender.toString() + ':' + QString::number(senderPort);
+                    auto implCopy = impl_;
                     std::thread([socket, query, sender, senderPort, client,
-                                 v6, handleQuery] {
+                                 v6, handleQuery, implCopy] {
                         const QByteArray response = handleQuery(
                             query, client, senderPort, false, v6);
-                        if (!response.isEmpty())
+                        if (!response.isEmpty()) {
+                            // QUdpSocket is not thread-safe.
+                            std::lock_guard<std::mutex> lock(implCopy->udpWriteMutex);
                             socket->writeDatagram(response, sender, senderPort);
+                        }
                     }).detach();
                 }
             }
@@ -776,6 +878,13 @@ namespace NekoRay::splitdns {
                     description.contains(QStringLiteral("Loopback"),
                                          Qt::CaseInsensitive))
                     continue;
+                for (auto *uni = adapter->FirstUnicastAddress;
+                     uni != nullptr; uni = uni->Next) {
+                    const auto fam = uni->Address.lpSockaddr
+                                         ? uni->Address.lpSockaddr->sa_family : 0;
+                    if (fam == AF_INET) a.v4Bound = true;
+                    if (fam == AF_INET6) a.v6Bound = true;
+                }
                 QStringList adapterV4, adapterV6;
                 for (auto *dns = adapter->FirstDnsServerAddress;
                      dns != nullptr; dns = dns->Next) {
@@ -971,23 +1080,34 @@ namespace NekoRay::splitdns {
             RestoreAdapterDns(&restoreError);
             return fail(error);
         }
-        const auto now = SnapshotAdapters();
-        LogBoth("[Split] DNS adapter state DURING Split: " +
-                DescribeSnapshot(now));
-        if (!SnapshotPointsAtLocal(now, setV6)) {
+        QList<AdapterDns> now;
+        bool verified = false;
+        for (int attempt = 0; attempt < 4 && !verified; attempt++) {
+            if (attempt > 0) QThread::msleep(400);
+            now = SnapshotAdapters();
+            verified = SnapshotPointsAtLocal(now, setV6);
+            LogBoth(QStringLiteral("[Split] DNS adapter verify attempt %1/4: %2 -- %3")
+                        .arg(attempt + 1)
+                        .arg(verified ? "OK all bound families at local listener"
+                                      : "NOT switched yet (leak or lag)")
+                        .arg(DescribeSnapshot(now)));
+        }
+        if (!verified) {
             QString restoreError;
             RestoreAdapterDns(&restoreError);
-            return fail("verification failed: adapters do not all point "
-                        "at 127.0.0.1" +
-                        QString(setV6 ? "/::1" : "") +
-                        " (restored original)");
+            return fail("verification failed after retries: adapters do not "
+                        "all point at 127.0.0.1" +
+                        QString(setV6 ? "/::1" : " (IPv6 listener down but IPv6 DNS present = leak)") +
+                        " (restored original; Split+SNI keep working, "
+                        "engine DNS Proxy fallback)");
         }
         LogBoth(QStringLiteral(
             "[Split] DNS adapter switched to local listener 127.0.0.1%1: "
-            "routed apps get fake-IP answers (hostname dialed through "
-            "the Split config), Direct/unlisted apps keep the original "
-            "adapter resolver untouched, unattributable Dnscache "
-            "tunnels (Everything off) or fakes (Everything routed on). "
+            "routed apps get REAL public answers via dns-out through "
+            "the pinned Split config (private/poisoned/fake stripped, "
+            "SNI rescue retained), Direct/unlisted apps keep the "
+            "original adapter resolver untouched. Engine DNS Proxy "
+            "stays OFF while adapter DNS is switched (never both). "
             "Original DNS restored exactly on Stop.")
                     .arg(setV6 ? " / ::1" : ""));
         return true;
@@ -1022,10 +1142,17 @@ namespace NekoRay::splitdns {
                     "with no listener.");
             return false;
         }
-        const auto now = SnapshotAdapters();
-        LogBoth("[Split] DNS adapter state AFTER restore: " +
-                DescribeSnapshot(now));
-        if (!SnapshotRestoredEqual(snapshot, now)) {
+        QList<AdapterDns> now;
+        bool restoredOk = false;
+        for (int attempt = 0; attempt < 4 && !restoredOk; attempt++) {
+            if (attempt > 0) QThread::msleep(400);
+            now = SnapshotAdapters();
+            restoredOk = SnapshotRestoredEqual(snapshot, now);
+            LogBoth(QStringLiteral("[Split] DNS restore verify attempt %1/4: %2 -- %3")
+                        .arg(attempt + 1).arg(restoredOk ? "OK exact" : "mismatch/lag")
+                        .arg(DescribeSnapshot(now)));
+        }
+        if (!restoredOk) {
             if (errorOut)
                 *errorOut = "restore verification mismatch";
             LogBoth("[Split] DNS WARNING: adapter DNS restore "
