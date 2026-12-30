@@ -283,6 +283,10 @@ namespace NekoRay::appmode {
             const auto obj = v.toObject();
             for (auto it = obj.begin(); it != obj.end(); ++it) {
                 const QString key = it.key();
+                // DNS sections hold resolvers ("fakedns"), not the
+                // proxy server; pinning them fails and disables DNS.
+                if (key == QStringLiteral("dns") ||
+                    key == QStringLiteral("fakedns")) continue;
                 if ((key == QStringLiteral("server") ||
                      key == QStringLiteral("address") ||
                      key == QStringLiteral("override_address") ||
@@ -324,6 +328,8 @@ namespace NekoRay::appmode {
             auto obj = v.toObject();
             for (auto it = obj.begin(); it != obj.end(); ++it) {
                 const QString key = it.key();
+                if (key == QStringLiteral("dns") ||
+                    key == QStringLiteral("fakedns")) continue; // mod59 mirror
                 QJsonValue child = it.value();
                 if ((key == QStringLiteral("server") ||
                      key == QStringLiteral("address") ||
@@ -620,24 +626,24 @@ namespace NekoRay::appmode {
         }
         if (span <= 0) span = splitstats::SplitPortSpan(apps);
         if (isSingBox) {
-            auto makeInbound = [&](const QString &tag, int port) {
+            auto makeInbound = [&](const QString &tag, int port, bool rescue = true) {
                 return QJsonObject{
                     {QStringLiteral("type"), QStringLiteral("mixed")},
                     {QStringLiteral("tag"), tag},
                     {QStringLiteral("listen"), QStringLiteral("127.0.0.1")},
                     {QStringLiteral("listen_port"), port},
-                    {QStringLiteral("sniff"), true},
-                    {QStringLiteral("sniff_override_destination"), true},
+                    {QStringLiteral("sniff"), rescue},
+                    {QStringLiteral("sniff_override_destination"), rescue},
                 };
             };
             inbounds += makeInbound(QStringLiteral("mixed-in"), socksPort);
-            // mod23 per-entry inbounds (attribution by port).
             for (int i = 0; i < span - 1; i++) {
                 inbounds += makeInbound(splitstats::SplitEntryInboundTag(i),
-                                        splitstats::SplitEntryPort(socksPort, i));
+                                        splitstats::SplitEntryPort(socksPort, i),
+                                        i < apps.size() ? apps[i].hostnameRescue : true);
             }
         } else {
-            auto makeInbound = [&](const QString &tag, int port) {
+            auto makeInbound = [&](const QString &tag, int port, bool rescue = true) {
                 return QJsonObject{
                     {QStringLiteral("tag"), tag},
                     {QStringLiteral("protocol"), QStringLiteral("socks")},
@@ -646,7 +652,7 @@ namespace NekoRay::appmode {
                     {QStringLiteral("settings"), QJsonObject{{QStringLiteral("udp"), true}}},
                     {QStringLiteral("sniffing"),
                      QJsonObject{
-                         {QStringLiteral("enabled"), true},
+                         {QStringLiteral("enabled"), rescue},
                          {QStringLiteral("destOverride"),
                           QJsonArray{QStringLiteral("http"), QStringLiteral("tls"),
                                      QStringLiteral("quic")}},
@@ -656,10 +662,10 @@ namespace NekoRay::appmode {
                 };
             };
             inbounds += makeInbound(QStringLiteral("socks-in"), socksPort);
-            // mod23 per-entry inbounds (attribution by port).
             for (int i = 0; i < span - 1; i++) {
                 inbounds += makeInbound(splitstats::SplitEntryInboundTag(i),
-                                        splitstats::SplitEntryPort(socksPort, i));
+                                        splitstats::SplitEntryPort(socksPort, i),
+                                        i < apps.size() ? apps[i].hostnameRescue : true);
             }
         }
         cfg[QStringLiteral("inbounds")] = inbounds;

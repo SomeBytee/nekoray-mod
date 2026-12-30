@@ -11,6 +11,7 @@
 #include "main/SplitRelay.hpp"
 #include "main/AppLog.hpp"
 #include "main/SplitAdapterDns.hpp"
+#include "main/SplitRowMeta.hpp"
 #include "sys/ExternalProcess.hpp"
 
 #ifndef NKR_NO_GRPC
@@ -1584,7 +1585,7 @@ namespace {
             const auto *o = oldApps.value(k, nullptr);
             const auto *n = newApps.value(k, nullptr);
             const bool changed = !o || !n || o->enabled != n->enabled ||
-                                 o->mode != n->mode || oldPer.value(k) != newPer.value(k);
+                                 o->mode != n->mode || o->hostnameRescue != n->hostnameRescue || oldPer.value(k) != newPer.value(k);
             if (changed && newP.slotMap.contains(k))
                 changedSlots << (newP.slotMap.value(k) + 1);
         }
@@ -2442,6 +2443,10 @@ namespace {
             return false;
         }
         auto apps = SplitAppsWithCatchAll(NekoRay::ParseAppRoutingEntries(NekoRay::dataStore->appmode_apps));
+        { // mod59 per-rule hostname rescue from row meta
+            const auto meta = NekoRay::ParseSplitRowMeta(NekoRay::dataStore->appmode_row_meta);
+            for (auto &a : apps) a.hostnameRescue = NekoRay::SplitMetaFor(meta, a.text).hostnameRescue;
+        }
         if (!allowNoEnabled && NekoRay::appmode::EnabledAppCount(apps) == 0) {
             if (errorOut != nullptr)
                 *errorOut = QObject::tr("no enabled apps; add at least one app or folder first.");
@@ -2484,7 +2489,8 @@ namespace {
             .arg(NekoRay::SerializeAppRoutingEntries(params.apps))
             .arg(NekoRay::SerializeSplitDomainRules(params.options.domainRules))
             .arg(params.options.includeChildren ? 1 : 0)
-            .arg(params.options.bypassLan ? 1 : 0);
+            .arg(params.options.bypassLan ? 1 : 0) +
+            [&]{ QString s; for (const auto &a: params.apps) s += a.hostnameRescue ? "1" : "0"; return s; }();
     }
 
     // Zeroed stats rows for the enabled snapshot, not running:

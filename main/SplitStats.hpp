@@ -1027,7 +1027,7 @@ namespace NekoRay::splitstats {
     inline QJsonArray SplitQuicBlockRulesV2Ray(const QList<AppRoutingEntry> &apps, int span) {
         QJsonArray inbounds{QStringLiteral("socks-in")};
         for (int i = 0; i < qMin(int(apps.size()), span - 1); i++)
-            if (SplitEntryRoutedNetworks(apps[i]).contains(QStringLiteral("tcp")))
+            if (apps[i].hostnameRescue && SplitEntryRoutedNetworks(apps[i]).contains(QStringLiteral("tcp")))
                 inbounds += SplitEntryInboundTag(i);
         return QJsonArray{QJsonObject{
             {QStringLiteral("type"), QStringLiteral("field")},
@@ -1040,7 +1040,7 @@ namespace NekoRay::splitstats {
     inline QJsonArray SplitQuicBlockRulesSingBox(const QList<AppRoutingEntry> &apps, int span) {
         QJsonArray inbounds{QStringLiteral("mixed-in")};
         for (int i = 0; i < qMin(int(apps.size()), span - 1); i++)
-            if (SplitEntryRoutedNetworks(apps[i]).contains(QStringLiteral("tcp")))
+            if (apps[i].hostnameRescue && SplitEntryRoutedNetworks(apps[i]).contains(QStringLiteral("tcp")))
                 inbounds += SplitEntryInboundTag(i);
         return QJsonArray{QJsonObject{
             {QStringLiteral("inbound"), inbounds},

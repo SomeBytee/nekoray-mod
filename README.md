@@ -1,6 +1,6 @@
-# Nekoray 2.28-mod58 — Windows x64 (portable) PRE-RELEASE
+# Nekoray 2.28-mod59 — Windows x64 (portable) PRE-RELEASE
 
-> **mod58 PRE-RELEASE:** Split DNS fix (user patch). Adapter DNS switch no longer rolls back when an adapter has IPv6 unbound / no IPv4 servers (such family cannot leak). Fake-IP OFF: Chrome Local Network Access blocks 198.18.0.0/15 as loopback and private poisoned IPs for public pages; routed lookups now get real answers through Split config via adapter switch to local listener, SNI rescue still dials by name. Test: Chromium TCP+UDP, Start Split, restart browser, ipconfig /all DNS 127.0.0.1 (::1 IPv6), AdGuard should stop Twitch queries. **Latest/stable/perfect = mod53 ⭐ PERFECT BUILD** (only perfect build).
+> **mod59 PRE-RELEASE:** Server-pin fix (user patch): FakeDNS `fakedns` DNS section no longer mistaken for proxy server hostname, so DNS protections no longer disable themselves. Per-rule **Rescue** checkbox (default ON): hostname rescue SNI/Host sniff + QUIC block per app/folder/Everything rule; OFF = IP as-is, QUIC not blocked. Test: Start Split, `ipconfig /all` DNS 127.0.0.1, restart Brave/Chromium, Twitch icons, AdGuard silent. **Latest/stable/perfect = mod53 ⭐ PERFECT BUILD** (only perfect build).
 >
 
 > **mod57 PRE-RELEASE:** mandatory SNI/Host sniff-override

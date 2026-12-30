@@ -17,6 +17,7 @@ namespace NekoRay {
         int order = -1;
         QString customName;
         QString iconPath; // mod50: exe/image to take icon from, empty=default
+        bool hostnameRescue = true; // mod59 default on
     };
     inline QString SplitRowMetaKey(const QString &scope) {
         return IsSplitDomainGroupScope(scope)
@@ -34,7 +35,14 @@ namespace NekoRay {
             m.domainsOn = p[1].trimmed() != QStringLiteral("0");
             m.order = p.size() >= 3 ? p[2].trimmed().toInt() : -1;
             if (p.size() >= 4) m.customName = p[3].trimmed();
-            if (p.size() >= 5) m.iconPath = p.mid(4).join(QStringLiteral("\t")).trimmed();
+            if (p.size() >= 5) {
+                auto rest = p.mid(4);
+                if (!rest.isEmpty() && rest.last().startsWith(QStringLiteral("rescue:"))) {
+                    m.hostnameRescue = rest.last() != QStringLiteral("rescue:0");
+                    rest.removeLast();
+                }
+                m.iconPath = rest.join(QStringLiteral("\t")).trimmed();
+            }
             bool dup = false;
             for (const auto &e : out) if (SplitRowMetaKey(e.scope) == SplitRowMetaKey(m.scope)) dup = true;
             if (!dup) out << m;
@@ -44,11 +52,12 @@ namespace NekoRay {
     inline QString SerializeSplitRowMeta(const QList<SplitRowMeta> &list) {
         QStringList lines;
         for (const auto &m : list) {
-            if (m.domainsOn && m.order < 0 && m.customName.isEmpty() && m.iconPath.isEmpty()) continue;
+            if (m.domainsOn && m.order < 0 && m.customName.isEmpty() && m.iconPath.isEmpty() && m.hostnameRescue) continue;
             auto name = m.customName;
             name.replace('\t', ' ').replace('\n', ' ');
             lines << m.scope + "\t" + (m.domainsOn ? "1" : "0") + "\t" +
-                         QString::number(m.order) + "\t" + name.trimmed() + "\t" + m.iconPath;
+                         QString::number(m.order) + "\t" + name.trimmed() + "\t" + m.iconPath +
+                         "\t" + (m.hostnameRescue ? "rescue:1" : "rescue:0");
         }
         return lines.join("\n");
     }
