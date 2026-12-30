@@ -1017,39 +1017,6 @@ namespace NekoRay::splitstats {
         return rules;
     }
 
-    // mod57: QUIC (UDP/443) for routed entries is blocked so
-    // browsers fall back to TCP, where SNI/Host sniff-override
-    // dials the hostname through the Split config and the
-    // poisoned adapter-DNS IP (10.10.34.35 / IPv6 form) is
-    // ignored -- Proxifier "resolve hostnames through proxy"
-    // effect. Discord voice etc. (UDP non-443) untouched.
-    // Direct/disabled entries keep QUIC direct.
-    inline QJsonArray SplitQuicBlockRulesV2Ray(const QList<AppRoutingEntry> &apps, int span) {
-        QJsonArray inbounds{QStringLiteral("socks-in")};
-        for (int i = 0; i < qMin(int(apps.size()), span - 1); i++)
-            if (SplitEntryRoutedNetworks(apps[i]).contains(QStringLiteral("tcp")))
-                inbounds += SplitEntryInboundTag(i);
-        return QJsonArray{QJsonObject{
-            {QStringLiteral("type"), QStringLiteral("field")},
-            {QStringLiteral("inboundTag"), inbounds},
-            {QStringLiteral("network"), QStringLiteral("udp")},
-            {QStringLiteral("port"), QStringLiteral("443")},
-            {QStringLiteral("outboundTag"), QStringLiteral("block")},
-        }};
-    }
-    inline QJsonArray SplitQuicBlockRulesSingBox(const QList<AppRoutingEntry> &apps, int span) {
-        QJsonArray inbounds{QStringLiteral("mixed-in")};
-        for (int i = 0; i < qMin(int(apps.size()), span - 1); i++)
-            if (SplitEntryRoutedNetworks(apps[i]).contains(QStringLiteral("tcp")))
-                inbounds += SplitEntryInboundTag(i);
-        return QJsonArray{QJsonObject{
-            {QStringLiteral("inbound"), inbounds},
-            {QStringLiteral("network"), QStringLiteral("udp")},
-            {QStringLiteral("port"), QJsonArray{443}},
-            {QStringLiteral("outbound"), QStringLiteral("block")},
-        }};
-    }
-
     // ---- aggregation ----
 
     struct EntryStats {

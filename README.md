@@ -1,59 +1,29 @@
-# Nekoray 2.28-mod60 — Windows x64 (portable) PRE-RELEASE
+# Nekoray 2.28-mod61 — Windows x64 (portable) PRE-RELEASE
 
-> **mod60 PRE-RELEASE:** From mod58 ground (mod59 BUG, deleted — do not use; its Rescue checkbox is removed, SNI/QUIC rescue always on as mod57/58). Server-pin fix kept, narrowed: `fakedns`/dns.servers resolvers no longer mistaken for proxy server hostname. **Staged DNS, never both:** adapter DNS switch (127.0.0.1/::1 local listener) is attempted first with A+AAAA public-answer self-test; engine DNS Proxy starts only as fallback if the switch fails — failure leaves Split+SNI working, adapter DNS untouched, never dead DNS. Bound IPv4/IPv6 families (even with no original servers) are switched, verified with retries, drift-checked on Apply, and restored exactly (DHCP where original). Routed apps get **real public IPs only** via dns-out through the pinned Split config: private/poisoned (10.10.34.35)/fake answers stripped or SERVFAIL, HTTPS/SVCB hints suppressed, listener queues browser bursts (512 forwards, no 64-cap SERVFAIL). Test: Start Split, `ipconfig /all` DNS 127.0.0.1 (+::1), restart Brave/Chromium once, Twitch icons, AdGuard silent for routed, Direct unchanged. **Latest/stable/perfect = mod53 ⭐ PERFECT BUILD** (only perfect build).
->
-
-> **mod57 PRE-RELEASE:** mandatory SNI/Host sniff-override
-> for routed TCP + QUIC block. Mod56 fake-IP could not be
-> attributed through Dnscache, so Twitch stayed broken with
-> custom adapter DNS. Proxifier "Resolve hostnames through
-> proxy" works by sending the hostname, not the poisoned IP
-> (10.10.34.35 / IPv6 form). Mod57 does the same in Split:
-> routed TCP dest IP is ignored, SNI/Host hostname is dialed
-> through the Split config (sniff destOverride, routeOnly
-> false, remote DoH re-resolve). QUIC UDP/443 on TCP-routed
-> entries + base is blocked so browsers fall back to TCP
-> SNI rescue; Discord voice UDP non-443 untouched, Direct
-> untouched. Connection log marks `sni-rescue=hostname-dial`,
-> QUIC blocks log as blocked. Dom checkbox now full
-> "Domains" label visible. **Latest/stable/perfect =
-> mod53 ⭐ PERFECT BUILD** (only perfect build).
->
-> **mod56 PRE-RELEASE:** Proxifier-style **fake-IP** Split
-> DNS + faster Apply. mod55 worked and Apply was faster,
-> but Twitch avatars stayed broken with custom adapter DNS
-> (185.154.155.160): a real answer tunneled through the
-> config still lets the resolver's answer decide the CDN
-> address. Proxifier's "Resolve hostnames through proxy"
-> fixes it with fake IPs, so mod56 does the same on top of
-> the mod55 adapter-DNS listener: a query the listener can
-> attribute to a **routed app** (source port -> process)
-> gets a **fake A 198.18.0.0/15 / AAAA 2001:db8::/32**
-> (TTL 60, HTTPS/SVCB NODATA); the app connects to the
-> fake IP, the relay rewrites the SOCKS5 TCP/UDP dest back
-> to the **original hostname**, and the private core dials
-> **by name through the pinned Split config** — the
-> adapter/AdGuard answer never decides anything.
-> **Direct/unlisted apps keep the original adapter
-> resolver untouched** (real answer, no tunnel, no fake).
-> **Dnscache queries cannot be attributed**: Everything
-> off = mod55 real answer via dns-out; Everything routed
-> on = fake. The Split server hostname is pinned first
-> and **never faked**; localhost/LAN names stay original.
-> The fake map persists across live Apply and is cleared
-> on Stop after adapter restore + cache flush. Honest
-> limits: an app that only uses Dnscache gets real tunnel
-> answers with Everything off; **browser Secure DNS/DoH
-> bypasses fake-IP** (turn it off in the browser if icons
-> stay broken, and restart the browser to drop its cache);
-> non-A/AAAA types still tunnel real. **Faster Apply:**
-> incremental engine-log polling (only appended bytes),
-> Win32 adapter snapshot (no PowerShell), in-process
-> DnsFlushResolverCache, cached engine-file hash, shorter
-> polls, `[apply-timing]` per stage in `logs/app-*.log`.
-> **mod56 PRE-RELEASE; Latest/stable/perfect =
-> mod53 ⭐ PERFECT BUILD** (only perfect build); mod56 is
-> a pre-release on top of mod55 until tested on Windows.
+> **mod61 PRE-RELEASE:** mod55 ground restored exactly,
+> plus only the Split UI fix + faster Apply. mod60 is
+> **BUG** (Split completely dead on test — do not use),
+> mod59 was deleted, and the mod56–mod60 fake-IP / SNI /
+> QUIC DNS experiments are **not** in this build: Split
+> DNS behavior is mod55's (adapter switch to the local
+> listener, DNS Proxy fallback, PowerShell adapter
+> snapshot — no Win32 snapshot), so the Twitch-icons
+> issue under custom adapter DNS remains exactly as in
+> mod55. Changes vs mod55: (1) the per-row checkbox now
+> reads full **"Domains"** at width 92 instead of cut-off
+> "Dom"; (2) ProxiFyre payload hashes are cached by
+> path+size+mtime in `VerifyProxiFyreFiles`, so repeated
+> Start/Apply prechecks do not re-hash the engine files
+> (a changed file is always re-hashed); (3) incremental
+> engine-log polling (`EngineLogTail`: only appended
+> bytes, directory re-list at most every 500 ms) and
+> shorter Apply polls; (4) the existing Windows DNS
+> cache flush tries in-process `DnsFlushResolverCache`
+> first with `ipconfig /flushdns` as fallback — same
+> call site, same log wording, no extra flush.
+> **Latest/stable/perfect = mod53 ⭐ PERFECT BUILD**
+> (only perfect build); mod61 is a pre-release until
+> tested on Windows.
 >
 > **mod55 PRE-RELEASE:** continuous redacted logs + stronger
 > Split DNS (adapter switch). Testing mod54 showed Chromium
@@ -358,10 +328,6 @@
 
 | Release | Status |
 |---|---|
-| mod60 | PRE-RELEASE (staged adapter DNS, real public answers, mod59 deleted) |
-| mod58 | PRE-RELEASE (adapter DNS robust, fake-IP off) |
-| mod57 | PRE-RELEASE (SNI rescue + QUIC block) |
-| mod56 | PRE-RELEASE (fake-IP Split DNS + faster Apply) |
 | mod55 | PRE-RELEASE (continuous logs + adapter DNS switch) |
 | mod54 | PRE-RELEASE (Split DNS Proxy for any routed entry) |
 | mod53 | ⭐ PERFECT BUILD — Latest/stable (Split bootstrap pin) |

@@ -108,11 +108,6 @@ namespace NekoRay::appmode {
         // this session (no bootstrap loop), TCP routing +
         // SNI rescue still work, clear log tells the user.
         bool dnsTunnelBootstrapOk = true;
-        // mod60 staging: engine DNS Proxy and the adapter
-        // DNS switch are never both on. Adapter switch is
-        // attempted first (before engine launch); only if
-        // it fails does the engine start with DNS Proxy.
-        bool engineDnsProxy = true;
         QString dnsServerOverride;
         bool DnsPreserveDestination() const {
             return dnsRespectSystem && !dnsServerOverride.isEmpty();
@@ -283,20 +278,11 @@ namespace NekoRay::appmode {
     // or an external core's JSON config (server/endpoint).
     // SNI/Host keys are deliberately NOT collected: they are
     // names to keep, not addresses to dial.
-    inline void SplitCollectBootstrapHosts(const QJsonValue &v, QStringList &out,
-                                           const QString &parentKey = QString()) {
+    inline void SplitCollectBootstrapHosts(const QJsonValue &v, QStringList &out) {
         if (v.isObject()) {
             const auto obj = v.toObject();
             for (auto it = obj.begin(); it != obj.end(); ++it) {
                 const QString key = it.key();
-                // mod60 narrow pin skip: "fakedns" is a DNS
-                // pool name and dns.servers holds resolvers
-                // (fakedns/localhost/DoH), never the proxy
-                // server -- pinning them fails and disables
-                // DNS protections. Rest of dns{} still walked.
-                if (key == QStringLiteral("fakedns")) continue;
-                if (parentKey == QStringLiteral("dns") &&
-                    key == QStringLiteral("servers")) continue;
                 if ((key == QStringLiteral("server") ||
                      key == QStringLiteral("address") ||
                      key == QStringLiteral("override_address") ||
@@ -307,10 +293,10 @@ namespace NekoRay::appmode {
                         !out.contains(host, Qt::CaseInsensitive))
                         out << host;
                 }
-                SplitCollectBootstrapHosts(it.value(), out, key);
+                SplitCollectBootstrapHosts(it.value(), out);
             }
         } else if (v.isArray()) {
-            for (const auto &e : v.toArray()) SplitCollectBootstrapHosts(e, out, parentKey);
+            for (const auto &e : v.toArray()) SplitCollectBootstrapHosts(e, out);
         }
     }
     inline QStringList SplitBootstrapHostsIn(const QJsonObject &cfg) {
@@ -332,16 +318,12 @@ namespace NekoRay::appmode {
         return true;
     }
     inline int SplitPinBootstrapWalk(QJsonValue &v,
-                                     const QMap<QString, QString> &pins,
-                                     const QString &parentKey = QString()) {
+                                     const QMap<QString, QString> &pins) {
         int changed = 0;
         if (v.isObject()) {
             auto obj = v.toObject();
             for (auto it = obj.begin(); it != obj.end(); ++it) {
                 const QString key = it.key();
-                if (key == QStringLiteral("fakedns")) continue; // mod60 narrow: pool name
-                if (parentKey == QStringLiteral("dns") &&
-                    key == QStringLiteral("servers")) continue; // resolvers, not server
                 QJsonValue child = it.value();
                 if ((key == QStringLiteral("server") ||
                      key == QStringLiteral("address") ||
@@ -354,7 +336,7 @@ namespace NekoRay::appmode {
                         changed++;
                     }
                 } else {
-                    changed += SplitPinBootstrapWalk(child, pins, key);
+                    changed += SplitPinBootstrapWalk(child, pins);
                 }
                 obj[key] = child;
             }
@@ -363,7 +345,7 @@ namespace NekoRay::appmode {
             auto arr = v.toArray();
             for (int i = 0; i < arr.size(); i++) {
                 QJsonValue child = arr[i];
-                changed += SplitPinBootstrapWalk(child, pins, parentKey);
+                changed += SplitPinBootstrapWalk(child, pins);
                 arr[i] = child;
             }
             v = arr;
@@ -578,16 +560,6 @@ namespace NekoRay::appmode {
                 }
                 kept += v;
             }
-            bool hasBlock = false;
-            for (const auto &v: kept)
-                if (v.toObject().value(QStringLiteral("tag")).toString() == QStringLiteral("block")) hasBlock = true;
-            if (!hasBlock) {
-                kept += isSingBox
-                            ? QJsonObject{{QStringLiteral("type"), QStringLiteral("block")},
-                                          {QStringLiteral("tag"), QStringLiteral("block")}}
-                            : QJsonObject{{QStringLiteral("protocol"), QStringLiteral("blackhole")},
-                                          {QStringLiteral("tag"), QStringLiteral("block")}};
-            }
             if (!hasBypass) {
                 kept += isSingBox
                             ? QJsonObject{{QStringLiteral("type"), QStringLiteral("direct")},
@@ -649,6 +621,7 @@ namespace NekoRay::appmode {
                 };
             };
             inbounds += makeInbound(QStringLiteral("mixed-in"), socksPort);
+            // mod23 per-entry inbounds (attribution by port).
             for (int i = 0; i < span - 1; i++) {
                 inbounds += makeInbound(splitstats::SplitEntryInboundTag(i),
                                         splitstats::SplitEntryPort(socksPort, i));
@@ -673,6 +646,7 @@ namespace NekoRay::appmode {
                 };
             };
             inbounds += makeInbound(QStringLiteral("socks-in"), socksPort);
+            // mod23 per-entry inbounds (attribution by port).
             for (int i = 0; i < span - 1; i++) {
                 inbounds += makeInbound(splitstats::SplitEntryInboundTag(i),
                                         splitstats::SplitEntryPort(socksPort, i));
@@ -716,8 +690,6 @@ namespace NekoRay::appmode {
                  QJsonArray{QStringLiteral("localhost")}},
                 {QStringLiteral("outbound"), QStringLiteral("bypass")},
             };
-            for (const auto &rule: splitstats::SplitQuicBlockRulesSingBox(apps, span))
-                rules += rule;
             for (const auto &rule: splitstats::SplitDomainRulesSingBox(
                      apps, span, entryOutbounds, options.domainRules))
                 rules += rule;
@@ -856,8 +828,6 @@ namespace NekoRay::appmode {
                  QJsonArray{QStringLiteral("domain:localhost")}},
                 {QStringLiteral("outboundTag"), QStringLiteral("bypass")},
             };
-            for (const auto &rule: splitstats::SplitQuicBlockRulesV2Ray(apps, span))
-                rules += rule;
             for (const auto &rule: splitstats::SplitDomainRulesV2Ray(
                      apps, span, entryOutbounds, options.domainRules))
                 rules += rule;
@@ -1511,7 +1481,7 @@ namespace NekoRay::appmode {
         // dedicated rule, exactly mod50.
         const bool dnsTunnel =
             SplitDnsProxyNeeded(apps, options.domainRules) &&
-            options.dnsTunnelBootstrapOk && options.engineDnsProxy;
+            options.dnsTunnelBootstrapOk;
         if (dnsTunnel) {
             auto dnsRule = makeRule(
                 SplitDnsRuleId(), QJsonArray{SplitDnsRuleAppName()},
@@ -1660,7 +1630,7 @@ namespace NekoRay::appmode {
     // missing or do not match their pinned SHA-256. Empty = the
     // engine folder is complete and exactly the official build.
     // Read-only: nothing is extracted or written here (mod17).
-    // mod56 fast Apply: hashes are cached by path+size+mtime,
+    // mod61 fast Apply: hashes are cached by path+size+mtime,
     // so repeated Start/Apply prechecks do not re-hash the
     // ~4 MB payload every time; a changed file (size or mtime)
     // is always re-hashed.
@@ -1708,7 +1678,7 @@ namespace NekoRay::appmode {
         return bad;
     }
 
-    // mod56 fast Apply: incremental engine-log polling.
+    // mod61 fast Apply: incremental engine-log polling.
     // Snapshot() records each log file's size before launch;
     // Poll() reads ONLY bytes appended since the last poll
     // (mod55 re-read up to 1 MB from the snapshot offset and

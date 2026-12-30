@@ -34,14 +34,7 @@ namespace NekoRay {
             m.domainsOn = p[1].trimmed() != QStringLiteral("0");
             m.order = p.size() >= 3 ? p[2].trimmed().toInt() : -1;
             if (p.size() >= 4) m.customName = p[3].trimmed();
-            if (p.size() >= 5) {
-                auto rest = p.mid(4);
-                // mod60: legacy mod59 "rescue:" token is
-                // parsed and dropped (rescue is always on).
-                if (!rest.isEmpty() && rest.last().startsWith(QStringLiteral("rescue:")))
-                    rest.removeLast();
-                m.iconPath = rest.join(QStringLiteral("\t")).trimmed();
-            }
+            if (p.size() >= 5) m.iconPath = p.mid(4).join(QStringLiteral("\t")).trimmed();
             bool dup = false;
             for (const auto &e : out) if (SplitRowMetaKey(e.scope) == SplitRowMetaKey(m.scope)) dup = true;
             if (!dup) out << m;

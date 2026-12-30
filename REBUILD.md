@@ -1831,110 +1831,40 @@ daemon, build+pin, load+exts+wait-port, engine stop/
 restart, adapter-dns bind/self-test/ensure/restore, Apply
 total).
 
-## 62. mod56 (PRE-RELEASE): fake-IP Split DNS + faster Apply
+## 62. mod61 (PRE-RELEASE): mod55 ground + UI fix + faster Apply
 
-On top of mod55; Latest/stable/perfect = mod53 (only
-perfect build). User test of mod55: working, Apply
-faster, Twitch avatars still broken with custom adapter
-DNS 185.154.155.160. Proxifier "Resolve hostnames through
-proxy" (fake IPs) fixes Twitch; automatic DNS detection
-breaks it. mod56 implements that shape:
+Ground restored exactly from
+`dist/nekoray-2.28-mod55-source.zip` (mod60 Split dead on
+Windows test = BUG, mod59 deleted; mod56-mod60 fake-IP /
+SNI / QUIC DNS changes are NOT included, DNS behavior is
+mod55's, adapter snapshot still PowerShell — no Win32
+snapshot). Only changes vs mod55:
 
-1. **Fake-IP** (`main/SplitFakeIp.hpp` std-only map +
-   SOCKS rewrite helpers; policy/decision/response
-   synthesis in `main/SplitAdapterDns.hpp`, attribution +
-   forwarding in `main/SplitAdapterDns.cpp`, dest rewrite
-   in `main/SplitRelay.hpp`, lifecycle in
-   `ui/app_mode.cpp`). The mod55 local listener attributes
-   each query by source port -> PID -> exe path (Windows
-   extended TCP/UDP table, ancestors when includeChildren)
-   and decides (`DecideDns`):
-   - attributable routed app (entry mode + domain rules,
-     per-app > expanded global > global, mirroring core
-     order): fake A 198.18.0.0/15 / AAAA 2001:db8::/32,
-     TTL 60, HTTPS/SVCB NODATA, PTR for fake reverse;
-   - attributable Direct/unlisted: real answer from the
-     ORIGINAL adapter resolver, untouched (direct socket,
-     UDP then TCP on truncation; tunnel only as a logged
-     fallback if the original does not answer);
-   - Dnscache/unknown (unattributable): Everything off =
-     mod55 real answer via private-core dns-out;
-     Everything routed on = fake, except direct-only
-     domain rules;
-   - bootstrap/pin hostname, localhost/LAN names, own
-     processes: never faked, original resolver. Pinning
-     itself is unchanged (mod53/54/55).
-   The relay rewrites SOCKS5 TCP CONNECT and UDP datagram
-   dest fake-IP -> original hostname (blind byte-exact
-   fallback for non-SOCKS/unmapped), and UDP replies back
-   to the fake dest; the private core dials by hostname
-   through the pinned Split config, never the adapter
-   answer. One index per hostname drives both families.
-   The map lives in the Split session: persists across
-   live Apply (policy refreshed, adapter untouched), and
-   is cleared on Stop only after adapter restore +
-   resolver-cache flush. Limits: Dnscache-only apps get
-   real tunnel answers with Everything off; browser
-   Secure DNS/DoH bypasses fake-IP; non-A/AAAA types
-   tunnel real; a genuine 198.18.0.0/15 or 2001:db8::/32
-   destination that collides with an allocated index
-   would be rewritten (documented ranges, accepted).
-2. **Faster Apply**: incremental engine-log polling
-   (`appmode::EngineLogTail`, only appended bytes, split-
-   needle tail, directory refresh 500 ms); Win32 adapter
-   snapshot (`GetAdaptersAddresses` + registry
-   NameServer/DhcpNameServer, no PowerShell);
+1. `ui/dialog_app_mode.cpp`: per-row checkbox
+   `tr("Dom")` width 56 -> `tr("Domains")` width 92.
+2. `main/AppMode.hpp`: `VerifyProxiFyreFiles` hash cache
+   keyed by absolute path + size + mtime (mutex-guarded,
+   cleared past 64 entries); changed files re-hash.
+3. `main/AppMode.hpp` + `ui/app_mode.cpp`:
+   `EngineLogTail` incremental engine-log polling (only
+   appended bytes, split-needle tail kept, directory
+   re-list at most every 500 ms) replacing
+   `SnapshotEngineLogs`/`NewEngineLogContains`; poll cuts
+   (20/40/25 ms -> 10 ms, engine-stop 100 -> 25 ms,
+   DrainLogs 15 -> 5, elevated-alive 500 -> 250 ms);
+   `[apply-timing] engine-payload-verify (hash cached)`.
+4. `ui/app_mode.cpp`: `FlushWindowsDnsCache` prepends
    in-process `DnsFlushResolverCache` (dnsapi.dll,
-   ipconfig fallback); cached ProxiFyre payload hash
-   (path+size+mtime); shorter polls (port/engine-ready/
-   engine-stop/monitor); `[apply-timing]` stages include
-   engine-payload-verify, win32-snapshot, fake-ip policy
-   update, dns-cache-flush (stop).
+   LoadLibrary/GetProcAddress) with the mod55
+   `ipconfig /flushdns` path as fallback; same single
+   call site, mod55 log wording ("DNS Proxy"), no
+   post-switch/extra flush.
 
-Harness: `test/mod56_harness.cpp` (map, response
-synthesis, decision matrix, SOCKS rewrite units + live
-relay TCP/UDP, log tail, hash cache behavior, source
-checks). GUI cross-compile clean. **Not tested on real
-Windows**: attribution, fake-IP in Chrome/Twitch,
-Dnscache/Everything behavior, exact restore and Apply
-timing need the user's test; mod56 stays PRE-RELEASE
-until then. Latest/stable/perfect remains mod53.
-
-## mod57
-
-SNI/Host sniff-override routed TCP (existing private-core destOverride verified), QUIC UDP/443 block for TCP-routed entries in SplitStats, block outbound ensured in AppMode, sni-rescue connection logging, Domains checkbox label width 92. Harness test/mod57_harness.cpp.
-
-## mod58
-
-User patch mod57-split-dns-fix: SnapshotPointsAtLocal ignores empty family, anyLocal required; FakeIpPolicy.allowFake gate, policy.allowFake=false in ui/app_mode.cpp, routed RealTunnel real answers. Harness test/mod58_harness.cpp.
-
-## mod60 (PRE-RELEASE)
-
-From mod58 ground; mod59 BUG/deleted (release_admin `delete
-2.28-mod59`, exact tag+release, idempotent; Rescue checkbox
-and all per-rule rescue code removed, legacy `rescue:` meta
-token parsed+dropped, sniff/QUIC always on). Server-pin fix
-kept narrowed: only `fakedns` subtree and `dns.servers`
-resolver list skipped in bootstrap collect/pin walk.
-Staged DNS never both: EnsureAdapterDns (listener bind
-retry x3, IPv6 UDP/TCP independent, self-test A+AAAA must
-return public answers, retry once) runs BEFORE LaunchEngine;
-adapter success -> engineDnsProxy=false, failure ->
-engine DNS Proxy fallback in same launch, adapter untouched,
-Split+SNI keep working, never dead DNS. Adapter snapshot
-gains v4Bound/v6Bound (unicast present; legacy JSON defaults
-bound=servers present): bound families switched/restored
-even when original servers empty (restore source=dhcp),
-unbound ignored, IPv6 leak fails verification when ::1
-listener down; apply/restore scripts retry each netsh once,
-log per-family errorlevel + show dnsservers; verify loops
-4x400ms; drift check on live Apply (restore+reapply).
-Routed/tunnel DNS real public only: FilterPublicDnsAnswers
-strips private/loopback/link-local/CGNAT/documentation/
-198.18/fake A/AAAA + drops NS/AR, all-private retried once
-then SERVFAIL; HTTPS/SVCB NODATA on tunnel decision.
-Listener concurrency: slot queue 512 forwards wait 8s (was
-64-cap SERVFAIL), UDP write mutex, 200ms attribution table
-cache, setSocksPort updates impl_ (bug fix). Harness
-test/mod60_harness.cpp. GUI cross-compile; not tested on
-real Windows. Latest/stable/perfect = mod53 only.
+Harness: `test/mod61_harness.cpp` (EngineLogTail stale /
+partial / split needle, cached-hash stability + changed
+file re-hash, source checks: Domains 92, flush prepend +
+fallback + single call site + mod55 wording, no
+SplitFakeIp/fake-IP/SNI-rescue, PowerShell snapshot
+remains, version/README/admin). GUI cross-compile;
+not tested on real Windows. Latest/stable/perfect =
+mod53 (only perfect build); mod61 PRE-RELEASE, mod60 BUG.
