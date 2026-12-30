@@ -1,5 +1,37 @@
-# Nekoray 2.28-mod61 — Windows x64 (portable) PRE-RELEASE
+# Nekoray 2.28-mod62 — Windows x64 (portable) PRE-RELEASE
 
+> **mod62 PRE-RELEASE:** Split DNS now replicates the working
+> ProxiFyre GUI setup exactly, with a new Split checkbox
+> **"DNS through Split config (ProxiFyre DNS Proxy)"**
+> (default **ON**, persisted, staged Apply/Discard like every
+> other Split edit). Checkbox ON + any routed entry: the
+> engine config emits `dns: {mode: "Proxy", proxyId: <first
+> routed real rule>, serverOverride: null}` — the selected
+> rule is a real app/folder/Everything rule whose endpoint is
+> that entry's private relay port, so queries reach the
+> private core slot whose port-53 rule sends them to dns-out
+> through the **Split config** (resolver 1.1.1.1). That
+> endpoint deliberately differs from the standalone GUI setup
+> (which pointed at the main connection, 127.0.0.1:25000):
+> Split DNS must follow the Split config even when it differs
+> from main or main is off. Gone from mod54–mod61: the
+> synthetic fake-app DNS rule, the relay-base endpoint, the
+> `1.1.1.1` serverOverride, and the mod55 adapter-DNS switch —
+> **adapter DNS is left completely untouched**, as in the GUI
+> setup. Checkbox OFF (or no routed entry, or the Split
+> server hostname cannot be pinned): `dns: {mode: "Direct",
+> ...}` and conventional DNS stays on your adapter/system
+> resolver. Changing the checkbox — or anything that changes
+> which rule is first routed — while Split runs pends until
+> Apply, which restarts only the engine briefly. Honest
+> scope unchanged: engine DNS policy is global (Windows
+> Dnscache/svchost owns conventional DNS), so in Proxy mode
+> Direct/unlisted programs' conventional DNS queries may also
+> be tunneled; their traffic itself stays direct/untouched.
+> **Latest/stable/perfect = mod61 ⭐ PERFECT BUILD** (only
+> perfect build); mod62 is a pre-release until tested on
+> Windows.
+>
 > **mod61 PRE-RELEASE:** mod55 ground restored exactly,
 > plus only the Split UI fix + faster Apply. mod60 is
 > **BUG** (Split completely dead on test — do not use),
@@ -22,8 +54,7 @@
 > first with `ipconfig /flushdns` as fallback — same
 > call site, same log wording, no extra flush.
 > **Latest/stable/perfect = mod61 ⭐ PERFECT BUILD**
-> (only perfect build); mod61 is a pre-release until
-> tested on Windows.
+> (only perfect build).
 >
 > **mod55 PRE-RELEASE:** continuous redacted logs + stronger
 > Split DNS (adapter switch). Testing mod54 showed Chromium
@@ -88,9 +119,9 @@
 > every Apply logs per-stage timing (`[apply-timing]` in
 > `logs/app-*.log`: pin, daemon, generation, engine
 > restart, adapter DNS) so a slow Applying… names its
-> stage. **mod55 PRE-RELEASE; Latest/stable/perfect =
-> mod53 ⭐ PERFECT BUILD**; mod55 is a pre-release on top
-> of mod54 until tested on Windows.
+> stage. **mod55 was a pre-release on top of mod54 until
+> tested on Windows; Latest/stable/perfect = mod61
+> ⭐ PERFECT BUILD** (only perfect build).
 >
 
 
@@ -127,11 +158,11 @@
 > OFF still captures no unlisted traffic (mod50 traffic
 > behavior). No routed entry (all Direct/disabled) = no
 > DNS Proxy, exactly mod50. **Latest/stable/perfect =
-> mod53 ⭐ PERFECT BUILD**; mod54 was a pre-release
-> on top of mod53 until tested.
+> mod61 ⭐ PERFECT BUILD** (only perfect build); mod54 was
+> a pre-release on top of mod53 until tested.
 >
 
-> **mod53 — Latest/stable + ⭐ PERFECT BUILD:** Split bootstrap loop fixed —
+> **mod53:** Split bootstrap loop fixed —
 > Everything TCP+UDP (and TCP-only) works with UDP on.
 > The Split config's server hostname (e.g. a VMess
 > server) is now **pre-resolved via system/adapter DNS
@@ -328,6 +359,8 @@
 
 | Release | Status |
 |---|---|
+| mod62 | PRE-RELEASE (Split DNS = ProxiFyre GUI shape + checkbox, adapter DNS untouched) |
+| mod61 | Latest/stable ⭐ PERFECT BUILD (only perfect build) |
 | mod55 | stable (continuous logs + adapter DNS switch) |
 | mod54 | PRE-RELEASE (Split DNS Proxy for any routed entry) |
 | mod53 | stable (Split bootstrap pin) (Split bootstrap pin) |

@@ -55,14 +55,16 @@
 // owned by Windows Dnscache (svchost), not the routed app,
 // so capture-then-sniff alone left it on the adapter
 // resolver (poisoned answers, Twitch icons) whenever
-// Everything was off. Engine DNS Proxy now runs whenever
-// any routed entry exists (SplitDnsProxyNeeded), via a
-// dedicated DNS-only rule to the private base inbound,
-// whose port-53 rule below sends it to dns-out through the
-// pinned Split config. Global scope is honest: Direct/
-// unlisted conventional DNS queries may be tunneled too,
-// their traffic stays direct. No routed entry = no DNS
-// proxy, exactly mod50.
+// Everything was off. Engine DNS Proxy runs whenever
+// any routed entry exists (SplitDnsProxyNeeded) and the
+// mod62 checkbox is on, via the first routed real rule
+// (GUI-shaped, empty serverOverride; mod54-61 used a
+// synthetic rule + base inbound + 1.1.1.1 override), whose
+// slot port-53 rule below sends it to dns-out through the
+// pinned Split config. Adapter DNS untouched. Global
+// scope is honest: Direct/unlisted conventional DNS
+// queries may be tunneled too, their traffic stays
+// direct. Checkbox off / no routed entry = dns Direct.
 //
 // mod31 capture-then-sniff DNS fix: Split never captures DNS.
 // ProxiFyre's dns Proxy mode is global (every process incl.
@@ -745,8 +747,7 @@ namespace NekoRay::splitstats {
     //   1. chain-mapping rules (unchanged, highest precedence)
     //   2. V2Ray only: core-internal DNS dials (inboundTag
     //      "dns") -> proxy, so DoH never falls to a default
-    //   3. port 53 -> dns-out: base inbound (mod54 dedicated
-    //      engine DNS Proxy rule lands here) plus every
+    //   3. port 53 -> dns-out: base inbound plus every
     //      routed entry on BOTH protocols (DNS is the
     //      exception to TCP/UDP-only; other traffic keeps
     //      its mode). Direct/disabled/filler/headroom app-own
@@ -797,12 +798,13 @@ namespace NekoRay::splitstats {
         return tags;
     }
 
-    // Port 53 -> dns-out. Base inbound always: mod54 the
-    // dedicated engine DNS Proxy rule (nekoray-split-dns)
-    // forwards every conventional DNS query the engine
-    // intercepts (Dnscache/svchost included) to the base
-    // port, so it must reach dns-out through the pinned
-    // Split config, never the adapter resolver. Per entry:
+    // Port 53 -> dns-out. Base inbound always (main-chain
+    // and local-listener queries land there); mod62 the
+    // engine DNS Proxy forwards every conventional DNS
+    // query it intercepts (Dnscache/svchost included)
+    // through the first routed entry's slot, so that slot
+    // must reach dns-out through the pinned Split config,
+    // never the adapter resolver. Per entry:
     // a routed entry (enabled, mode != Direct) gets BOTH
     // protocols -- DNS is the exception to TCP-only/UDP-only
     // (their other traffic keeps its mode) -- and so does a

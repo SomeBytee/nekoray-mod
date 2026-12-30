@@ -259,6 +259,7 @@ private:
     QString appModeAppliedApps, appModeAppliedRules, appModeAppliedGroups, appModeAppliedRowMeta;
     int appModeAppliedProfileSetting = -1919;
     bool appModeAppliedChildren = true, appModeAppliedBypassLan = true;
+    bool appModeAppliedDnsThroughSplit = true; // mod62
     bool appModeAppliedCatchAllEnabled = false; // mod51
     QString appModeAppliedCatchAllMode = "full";
     void snapshotAppliedSplitSettings();

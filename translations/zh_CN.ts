@@ -528,10 +528,6 @@ UDP unticked: UDP completely direct on your own internet (Discord voice / game p
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Windows resolves names centrally via Dnscache (svchost.exe), not per app, so per-app capture alone let routed apps&apos; DNS escape to your adapter resolver (e.g. AdGuard) and a poisoned answer broke sites before any connection existed. Split therefore tunnels conventional DNS itself (engine DNS Proxy, dedicated DNS rule to the private core&apos;s dns-out through the pinned Split config, resolver 1.1.1.1) whenever any routed entry exists, and flushes the Windows DNS cache on Start. Because Dnscache queries cannot be attributed per app, Direct/unlisted programs&apos; conventional DNS queries may also be tunneled while Split runs; their traffic itself stays direct/untouched. A routed app&apos;s hostname is also re-resolved through the Split config (SNI/Host/QUIC).</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Private/LAN destinations of selected apps stay direct, unless a hostname was read from the connection (then it is re-resolved through the tunnel — the poisoned-DNS rescue; use the LAN device&apos;s IP address to keep it direct). Unticked: private destinations go through the config too. Loopback always stays direct.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -792,10 +788,6 @@ UDP unticked: UDP completely direct on your own internet (Discord voice / game p
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Dom</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Rename this rule (empty = default). Full path stays in Domains/details.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -977,10 +969,6 @@ Full details: %1</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>DNS: whenever any routed entry exists, conventional DNS (Windows Dnscache/svchost) is tunneled through the Split config, so AdGuard/adapter sees no query. Global scope: Direct/unlisted DNS queries may also be tunneled; their traffic stays direct. No routed entry: DNS untouched.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Open logs folder</source>
         <translation type="unfinished"></translation>
     </message>
@@ -994,6 +982,32 @@ Full details: %1</source>
     </message>
     <message>
         <source>ZIP with recent redacted logs + settings/Split snapshots, written in the program folder</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Domains</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>DNS through Split config (ProxiFyre DNS Proxy)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>ON (default): whenever any routed entry exists, conventional DNS is tunneled through the Split config exactly like the ProxiFyre GUI setup -- engine dns mode Proxy, the first routed rule selected, server override empty, and your adapter DNS is left completely untouched. Windows resolves names centrally via Dnscache (svchost.exe), not per app, so per-app capture alone let routed apps&apos; DNS escape to your adapter resolver (e.g. AdGuard) and a poisoned answer broke sites before any connection existed. Because Dnscache queries cannot be attributed per app, Direct/unlisted programs&apos; conventional DNS queries may also be tunneled while Split runs; their traffic itself stays direct/untouched. No routed entry: DNS untouched.
+OFF: engine dns mode Direct -- conventional DNS stays on your adapter/system resolver exactly as without Split (routed hostnames are still re-resolved through the Split config from the connection itself).
+Changing this while Split runs is a pending change: click Apply to apply it live (the engine restarts briefly), or Discard to revert.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>DNS through Split config (ProxiFyre DNS Proxy) %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>ON (dns mode Proxy, adapter DNS untouched)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>OFF (dns mode Direct)</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -3779,10 +3793,6 @@ Release notes:
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>[Split] DNS Proxy will tunnel conventional DNS (Windows Dnscache/svchost owns those queries, not the routed app) through the Split config, so it never reaches your adapter resolver/AdGuard. Global scope: Direct/unlisted conventional DNS queries may also be tunneled; their traffic stays direct/untouched.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Keep Riot Client / VALORANT platform hosts direct while System Proxy is on, so the game does not fail at startup (VAL 59). Adds Riot bypass entries to the Windows proxy exceptions and the WinHTTP bypass list, and routes Riot domains/processes direct in the core for every config type (Hysteria2/WireGuard included), keeping your existing entries; restored exactly when unchecked, when System Proxy is turned off, and on exit. If Riot Client / VALORANT is already running, restart it so it picks up the bypass.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -3908,10 +3918,6 @@ The file(s) may be in use. They are still in config/update-cache/.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>[Split] DNS Proxy off: no routed entry, so conventional DNS stays on your adapter DNS untouched (mod50).</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Open logs folder</source>
         <translation type="unfinished"></translation>
     </message>
@@ -3952,6 +3958,18 @@ The file(s) may be in use. They are still in config/update-cache/.</source>
 %1
 
 It contains recent redacted logs and settings/Split snapshots (no passwords/tokens).</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split] DNS Proxy off (checkbox off): engine dns mode Direct, conventional DNS stays on your adapter/system resolver untouched.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split] DNS Proxy on (checkbox on): engine dns mode Proxy via the first routed rule, empty serverOverride, adapter DNS untouched; conventional DNS (Windows Dnscache/svchost owns those queries, not the routed app) tunnels through the Split config, so it never reaches your adapter resolver/AdGuard. Global scope: Direct/unlisted conventional DNS queries may also be tunneled; their traffic stays direct/untouched.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split] DNS Proxy off: no routed entry, so engine dns mode Direct and conventional DNS stays on your adapter DNS untouched (mod50).</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -4395,27 +4413,11 @@ No profile is connected right now, so Through Nekoray proxy is unavailable — s
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>&lt;p&gt;Only the apps listed in the panel go through the selected config, per row: tick TCP and/or UDP for the protocols that should use the config; unticked protocols are completely direct on your own internet. Both ticked (default) = Full tunnel like Netch. TCP only = Proxy-style like System Proxy / Proxifier (Discord via config, voice direct). UDP only = game/voice UDP via config, TCP direct. Neither = direct/excluded. Engine: the ProxiFyre engine (Windows Packet Filter driver — install it once in the panel). Everything else keeps following the main connection / System Proxy / VPN mode. No virtual adapter is created and no routes are changed. Administrator approval (UAC) is needed to start, and may be asked again to stop. Connections an app already opened are not moved; new connections are routed.&lt;/p&gt;&lt;p&gt;&lt;b&gt;This section is different from everywhere else in Nekoray.&lt;/b&gt; The main connection, System Proxy and VPN mode decide where &lt;i&gt;everything&lt;/i&gt; goes. Split connection is separate from all of them: here you pick &lt;b&gt;specific apps&lt;/b&gt; and send only those apps over a &lt;b&gt;specific config&lt;/b&gt; of your choice.&lt;/p&gt;&lt;p&gt;&lt;b&gt;How to use it&lt;/b&gt;&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Pick a config from your existing groups. Use &lt;b&gt;HTTP ping&lt;/b&gt; to check that it works before starting.&lt;/li&gt;&lt;li&gt;Add the apps to tunnel: an exe name (&lt;i&gt;chrome.exe&lt;/i&gt;), a full exe path, or a folder (everything launched from that folder, including subfolders). Tick/untick entries to enable or disable them.&lt;/li&gt;&lt;li&gt;Press &lt;b&gt;Start Split connection&lt;/b&gt;. The dot next to the top-bar button turns green while it runs, red while stopped.&lt;/li&gt;&lt;/ul&gt;&lt;p&gt;&lt;b&gt;TCP / UDP checkboxes per app&lt;/b&gt;&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Each app/folder row has &lt;b&gt;TCP&lt;/b&gt; and &lt;b&gt;UDP&lt;/b&gt; checkboxes, both ticked by default. A ticked protocol goes through the chosen config; an unticked protocol is completely direct on your own internet and is never touched, even with System Proxy / VPN on.&lt;/li&gt;&lt;li&gt;&lt;b&gt;TCP + UDP ticked — Full tunnel&lt;/b&gt; (default): everything through the config, like Netch.&lt;/li&gt;&lt;li&gt;&lt;b&gt;TCP only (UDP unticked) — Proxy-style&lt;/b&gt;, like System Proxy / Proxifier: Discord is handled through your config, but voice connects direct.&lt;/li&gt;&lt;li&gt;&lt;b&gt;UDP only (TCP unticked)&lt;/b&gt;: voice/game UDP through your config, TCP direct on your own internet.&lt;/li&gt;&lt;li&gt;&lt;b&gt;Neither ticked — direct/excluded&lt;/b&gt;: the entry stays in the list but nothing of it is captured.&lt;/li&gt;&lt;li&gt;Routed apps never resolve through your adapter DNS: conventional DNS itself is tunneled through the Split config whenever any routed entry exists (Windows Dnscache/svchost sends those queries, not the app, so per-app capture alone could never see them), and hostnames are also read from connections (TLS SNI / HTTP Host / QUIC) and re-resolved through the Split config. Nothing reaches your adapter resolver/AdGuard with your real IP. Honest scope: DNS tunneling is global, so Direct/unlisted programs&apos; conventional DNS queries may also be tunneled while Split runs; their traffic itself stays direct/untouched, and with no routed entry DNS is untouched (mod50).&lt;/li&gt;&lt;/ul&gt;&lt;p&gt;&lt;b&gt;What happens&lt;/b&gt;&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Only the selected apps go through the chosen config, per their TCP/UDP checkboxes (see above), including programs they start if &lt;b&gt;child processes&lt;/b&gt; is ticked.&lt;/li&gt;&lt;li&gt;&lt;b&gt;DNS:&lt;/b&gt; a routed app&apos;s connection is captured, the hostname is read from it (TLS SNI / HTTP Host / QUIC, sniff override), and the Split config re-resolves that hostname through the tunnel and connects by name — even if your adapter DNS gave a filtered/poisoned answer (127.0.0.1, private, CDN/avatar domains included). Conventional DNS itself is tunneled via the engine DNS Proxy whenever any routed entry exists (Full, TCP-only or UDP-only; Everything on or off), because Windows Dnscache (svchost) sends those queries, not the routed app — per-app capture alone let them escape to your adapter resolver/AdGuard, whose poisoned answer broke e.g. Twitch icons. So AdGuard/adapter sees no conventional query and no real IP while Split runs, and the Windows DNS cache is flushed on Start so stale poisoned answers are dropped. Honest scope: engine DNS policy is global and Dnscache queries cannot be attributed per app, so Direct/unlisted programs&apos; conventional DNS queries may also be tunneled; their traffic itself stays direct/untouched, and Everything off still captures no unlisted traffic. TCP-only/UDP-only: only DNS is the exception, the other protocol&apos;s traffic stays direct. No routed entry (all Direct/disabled): no DNS tunneling, exactly mod50. Limits: a browser&apos;s own DNS cache/DoH is separate (restart it if icons stay stale); IP-literal with no hostname keeps its IP through the tunnel; local-only names may not resolve inside routed apps.&lt;/li&gt;&lt;li&gt;Everything else is unchanged: other apps keep following the main connection / System Proxy / VPN mode, exactly as before. No virtual adapter is created and no routes are changed. Selected apps that use the System Proxy themselves (Chrome, Discord) are handed from the main connection to the Split config automatically — System Proxy and Split can stay on together.&lt;/li&gt;&lt;li&gt;Loopback and link-local destinations always stay direct. Private/LAN destinations stay direct too while &lt;b&gt;Keep LAN destinations direct&lt;/b&gt; is ticked (default) — unless a hostname was read from the connection, in which case it is re-resolved through the tunnel even if the DNS answer was a private address (that is the poisoned-answer rescue; reach a LAN device by its IP address if it must stay direct). Untick it and private destinations of selected apps go through the config too (loopback still stays direct).&lt;/li&gt;&lt;li&gt;Connections an app already opened are not moved; only new connections are routed. Restart the app if it keeps using old connections.&lt;/li&gt;&lt;li&gt;The engine is ProxiFyre (Windows Packet Filter driver), in the &lt;i&gt;proxifyre&lt;/i&gt; folder beside Nekoray (included in the ZIP; if it is missing, press &lt;b&gt;Download engine&lt;/b&gt; once — the official ProxiFyre ZIP, ~1.8 MB, hash-verified). Install the driver once with the &lt;b&gt;Install driver&lt;/b&gt; button in the panel: the official signed driver installer (~0.8 MB) is downloaded once from GitHub (wiresock/ndisapi), verified, and cached — it is not bundled in the ZIP. The Microsoft Visual C++ runtime is likewise downloaded from Microsoft only if it is missing. Installing also adds two inbound Windows Firewall allow rules for the engine (&lt;i&gt;Nekoray Split Connection (ProxiFyre TCP/UDP)&lt;/i&gt;); &lt;b&gt;Uninstall driver&lt;/b&gt; removes the driver and those rules. Administrator approval (UAC) is needed when starting, and may be asked again when stopping.&lt;/li&gt;&lt;li&gt;Known limit: fragmented IPv6 UDP traffic is not redirected by the driver and passes direct, outside the tunnel. Ordinary IPv6 TCP/UDP is tunneled.&lt;/li&gt;&lt;li&gt;Changing the apps or config while it runs applies on the next Start (Stop, then Start) — except with &lt;b&gt;Don&apos;t refresh main connection&lt;/b&gt; on, where changes apply automatically without touching the main connection.&lt;/li&gt;&lt;/ul&gt;&lt;p&gt;&lt;b&gt;Domain / IP rules&lt;/b&gt;&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Each app/folder row has a &lt;b&gt;Domains…&lt;/b&gt; button: rules there (&lt;i&gt;*.example.com&lt;/i&gt;, &lt;i&gt;example.com&lt;/i&gt;, an IP or CIDR) apply only inside that app. &lt;b&gt;New domain group…&lt;/b&gt; adds a 🌐 global domain group row. The group row itself only has Enable and its &lt;b&gt;Domains…&lt;/b&gt; button — each domain inside carries its own TCP/UDP/Direct (a disabled group switches them all off).&lt;/li&gt;&lt;li&gt;Priority is list order, simply: a global group &lt;b&gt;below&lt;/b&gt; an app never touches it, even if the app is Direct. A group &lt;b&gt;above&lt;/b&gt; an app can control its matched domains only if that app is not using its own domains — its &lt;b&gt;Dom&lt;/b&gt; toggle is OFF, or its row is Direct. Dom ON + routed (TCP/UDP) = the app&apos;s own domains control it and groups above are ignored for it; per-app rules beat group rules where both apply. Example: Chromium Dom OFF + Direct with a group above it — the group&apos;s matched domains go through the Split config, everything else stays direct. A &lt;b&gt;Direct&lt;/b&gt; rule keeps that domain/IP direct on your system/adapter DNS even inside a tunneled app.&lt;/li&gt;&lt;/ul&gt;&lt;p&gt;Example: keep your main connection on config A for everything, and put only Discord&apos;s folder here on config B — Discord uses B, the rest of the PC never notices.&lt;/p&gt;</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>[Split] WARNING: could not pre-resolve Split server hostname %1 via system DNS (%2) or IP-literal DoH fallback. Continuing unpinned: routed traffic + hostname rescue still apply, but the DNS Proxy is OFF this session so DNS cannot loop through the unresolved proxy. Check the server hostname / adapter DNS, then Stop/Start Split to retry.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>[Split] Bootstrap: pre-resolved server host %1 -&gt; %2 via system DNS before capture; pinned in the Split core (SNI/Host kept), refreshed on restart/apply.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>[Split] DNS Proxy ON: conventional DNS (Windows Dnscache/svchost, not the routed app) is tunneled through the Split config to 1.1.1.1 via the dedicated DNS rule, so it never reaches your adapter resolver/AdGuard. Honest scope: this is global -- Direct/unlisted programs&apos; conventional DNS queries may also be tunneled while Split runs; their traffic itself stays direct/untouched.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>[Split] DNS Proxy OFF this session: the Split server hostname could not be pinned (see WARNING above), so conventional DNS stays on your adapter resolver to avoid a bootstrap loop. Routed traffic + hostname rescue still apply.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>[Split] DNS Proxy OFF: no routed entry, so conventional DNS stays on your adapter resolver exactly as before (mod50).</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -4443,27 +4445,31 @@ No profile is connected right now, so Through Nekoray proxy is unavailable — s
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>[Split] DNS adapter switch OFF this session: server hostname could not be pinned first, so switching adapter DNS could bootstrap-loop. Adapter DNS untouched.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>[Split] DNS WARNING: local DNS listener failed (%1); adapter DNS NOT switched, ProxiFyre DNS Proxy remains fallback.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>[Split] DNS WARNING: local DNS self-test failed (%1); adapter DNS NOT switched (no dead DNS), ProxiFyre DNS Proxy remains fallback.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>[Split] DNS local listener ready on 127.0.0.1:53%1, self-test OK (%2). Switching adapter DNS now (original snapshotted first, restored on Stop)...</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>[Split] DNS restoring adapter DNS (%1)...</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>[Split] DNS WARNING: adapter DNS restore incomplete (%1); snapshot kept, retried on next program start.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&lt;p&gt;Only the apps listed in the panel go through the selected config, per row: tick TCP and/or UDP for the protocols that should use the config; unticked protocols are completely direct on your own internet. Both ticked (default) = Full tunnel like Netch. TCP only = Proxy-style like System Proxy / Proxifier (Discord via config, voice direct). UDP only = game/voice UDP via config, TCP direct. Neither = direct/excluded. Engine: the ProxiFyre engine (Windows Packet Filter driver — install it once in the panel). Everything else keeps following the main connection / System Proxy / VPN mode. No virtual adapter is created and no routes are changed. Administrator approval (UAC) is needed to start, and may be asked again to stop. Connections an app already opened are not moved; new connections are routed.&lt;/p&gt;&lt;p&gt;&lt;b&gt;This section is different from everywhere else in Nekoray.&lt;/b&gt; The main connection, System Proxy and VPN mode decide where &lt;i&gt;everything&lt;/i&gt; goes. Split connection is separate from all of them: here you pick &lt;b&gt;specific apps&lt;/b&gt; and send only those apps over a &lt;b&gt;specific config&lt;/b&gt; of your choice.&lt;/p&gt;&lt;p&gt;&lt;b&gt;How to use it&lt;/b&gt;&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Pick a config from your existing groups. Use &lt;b&gt;HTTP ping&lt;/b&gt; to check that it works before starting.&lt;/li&gt;&lt;li&gt;Add the apps to tunnel: an exe name (&lt;i&gt;chrome.exe&lt;/i&gt;), a full exe path, or a folder (everything launched from that folder, including subfolders). Tick/untick entries to enable or disable them.&lt;/li&gt;&lt;li&gt;Press &lt;b&gt;Start Split connection&lt;/b&gt;. The dot next to the top-bar button turns green while it runs, red while stopped.&lt;/li&gt;&lt;/ul&gt;&lt;p&gt;&lt;b&gt;TCP / UDP checkboxes per app&lt;/b&gt;&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Each app/folder row has &lt;b&gt;TCP&lt;/b&gt; and &lt;b&gt;UDP&lt;/b&gt; checkboxes, both ticked by default. A ticked protocol goes through the chosen config; an unticked protocol is completely direct on your own internet and is never touched, even with System Proxy / VPN on.&lt;/li&gt;&lt;li&gt;&lt;b&gt;TCP + UDP ticked — Full tunnel&lt;/b&gt; (default): everything through the config, like Netch.&lt;/li&gt;&lt;li&gt;&lt;b&gt;TCP only (UDP unticked) — Proxy-style&lt;/b&gt;, like System Proxy / Proxifier: Discord is handled through your config, but voice connects direct.&lt;/li&gt;&lt;li&gt;&lt;b&gt;UDP only (TCP unticked)&lt;/b&gt;: voice/game UDP through your config, TCP direct on your own internet.&lt;/li&gt;&lt;li&gt;&lt;b&gt;Neither ticked — direct/excluded&lt;/b&gt;: the entry stays in the list but nothing of it is captured.&lt;/li&gt;&lt;li&gt;With &lt;b&gt;DNS through Split config (ProxiFyre DNS Proxy)&lt;/b&gt; ticked (default), routed apps never resolve through your adapter DNS: conventional DNS itself is tunneled through the Split config whenever any routed entry exists (Windows Dnscache/svchost sends those queries, not the app, so per-app capture alone could never see them), exactly like the ProxiFyre GUI setup (dns mode Proxy, first routed rule selected, server override empty) and your adapter DNS is left completely untouched. Hostnames are also read from connections (TLS SNI / HTTP Host / QUIC) and re-resolved through the Split config. Nothing reaches your adapter resolver/AdGuard with your real IP. Honest scope: DNS tunneling is global, so Direct/unlisted programs&apos; conventional DNS queries may also be tunneled while Split runs; their traffic itself stays direct/untouched, and with no routed entry DNS is untouched. Untick the checkbox and conventional DNS stays on your adapter/system resolver (dns mode Direct).&lt;/li&gt;&lt;/ul&gt;&lt;p&gt;&lt;b&gt;What happens&lt;/b&gt;&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Only the selected apps go through the chosen config, per their TCP/UDP checkboxes (see above), including programs they start if &lt;b&gt;child processes&lt;/b&gt; is ticked.&lt;/li&gt;&lt;li&gt;&lt;b&gt;DNS:&lt;/b&gt; a routed app&apos;s connection is captured, the hostname is read from it (TLS SNI / HTTP Host / QUIC, sniff override), and the Split config re-resolves that hostname through the tunnel and connects by name — even if your adapter DNS gave a filtered/poisoned answer (127.0.0.1, private, CDN/avatar domains included). Conventional DNS itself is tunneled via the engine DNS Proxy while &lt;b&gt;DNS through Split config (ProxiFyre DNS Proxy)&lt;/b&gt; is ticked (default) and any routed entry exists (Full, TCP-only or UDP-only; Everything on or off) -- dns mode Proxy, first routed rule selected, server override empty, adapter DNS untouched, exactly like the ProxiFyre GUI setup -- because Windows Dnscache (svchost) sends those queries, not the routed app: per-app capture alone let them escape to your adapter resolver/AdGuard, whose poisoned answer broke e.g. Twitch icons. So AdGuard/adapter sees no conventional query and no real IP while Split runs, and the Windows DNS cache is flushed on Start so stale poisoned answers are dropped. Unticked, dns mode is Direct and conventional DNS uses your adapter/system resolver. Honest scope: engine DNS policy is global and Dnscache queries cannot be attributed per app, so Direct/unlisted programs&apos; conventional DNS queries may also be tunneled; their traffic itself stays direct/untouched, and Everything off still captures no unlisted traffic. TCP-only/UDP-only: only DNS is the exception, the other protocol&apos;s traffic stays direct. No routed entry (all Direct/disabled): no DNS tunneling, exactly mod50. Limits: a browser&apos;s own DNS cache/DoH is separate (restart it if icons stay stale); IP-literal with no hostname keeps its IP through the tunnel; local-only names may not resolve inside routed apps.&lt;/li&gt;&lt;li&gt;Everything else is unchanged: other apps keep following the main connection / System Proxy / VPN mode, exactly as before. No virtual adapter is created and no routes are changed. Selected apps that use the System Proxy themselves (Chrome, Discord) are handed from the main connection to the Split config automatically — System Proxy and Split can stay on together.&lt;/li&gt;&lt;li&gt;Loopback and link-local destinations always stay direct. Private/LAN destinations stay direct too while &lt;b&gt;Keep LAN destinations direct&lt;/b&gt; is ticked (default) — unless a hostname was read from the connection, in which case it is re-resolved through the tunnel even if the DNS answer was a private address (that is the poisoned-answer rescue; reach a LAN device by its IP address if it must stay direct). Untick it and private destinations of selected apps go through the config too (loopback still stays direct).&lt;/li&gt;&lt;li&gt;Connections an app already opened are not moved; only new connections are routed. Restart the app if it keeps using old connections.&lt;/li&gt;&lt;li&gt;The engine is ProxiFyre (Windows Packet Filter driver), in the &lt;i&gt;proxifyre&lt;/i&gt; folder beside Nekoray (included in the ZIP; if it is missing, press &lt;b&gt;Download engine&lt;/b&gt; once — the official ProxiFyre ZIP, ~1.8 MB, hash-verified). Install the driver once with the &lt;b&gt;Install driver&lt;/b&gt; button in the panel: the official signed driver installer (~0.8 MB) is downloaded once from GitHub (wiresock/ndisapi), verified, and cached — it is not bundled in the ZIP. The Microsoft Visual C++ runtime is likewise downloaded from Microsoft only if it is missing. Installing also adds two inbound Windows Firewall allow rules for the engine (&lt;i&gt;Nekoray Split Connection (ProxiFyre TCP/UDP)&lt;/i&gt;); &lt;b&gt;Uninstall driver&lt;/b&gt; removes the driver and those rules. Administrator approval (UAC) is needed when starting, and may be asked again when stopping.&lt;/li&gt;&lt;li&gt;Known limit: fragmented IPv6 UDP traffic is not redirected by the driver and passes direct, outside the tunnel. Ordinary IPv6 TCP/UDP is tunneled.&lt;/li&gt;&lt;li&gt;Changing the apps or config while it runs applies on the next Start (Stop, then Start) — except with &lt;b&gt;Don&apos;t refresh main connection&lt;/b&gt; on, where changes apply automatically without touching the main connection.&lt;/li&gt;&lt;/ul&gt;&lt;p&gt;&lt;b&gt;Domain / IP rules&lt;/b&gt;&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Each app/folder row has a &lt;b&gt;Domains…&lt;/b&gt; button: rules there (&lt;i&gt;*.example.com&lt;/i&gt;, &lt;i&gt;example.com&lt;/i&gt;, an IP or CIDR) apply only inside that app. &lt;b&gt;New domain group…&lt;/b&gt; adds a 🌐 global domain group row. The group row itself only has Enable and its &lt;b&gt;Domains…&lt;/b&gt; button — each domain inside carries its own TCP/UDP/Direct (a disabled group switches them all off).&lt;/li&gt;&lt;li&gt;Priority is list order, simply: a global group &lt;b&gt;below&lt;/b&gt; an app never touches it, even if the app is Direct. A group &lt;b&gt;above&lt;/b&gt; an app can control its matched domains only if that app is not using its own domains — its &lt;b&gt;Dom&lt;/b&gt; toggle is OFF, or its row is Direct. Dom ON + routed (TCP/UDP) = the app&apos;s own domains control it and groups above are ignored for it; per-app rules beat group rules where both apply. Example: Chromium Dom OFF + Direct with a group above it — the group&apos;s matched domains go through the Split config, everything else stays direct. A &lt;b&gt;Direct&lt;/b&gt; rule keeps that domain/IP direct on your system/adapter DNS even inside a tunneled app.&lt;/li&gt;&lt;/ul&gt;&lt;p&gt;Example: keep your main connection on config A for everything, and put only Discord&apos;s folder here on config B — Discord uses B, the rest of the PC never notices.&lt;/p&gt;</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split] DNS Proxy ON (checkbox on): engine dns mode Proxy via rule %1 (endpoint %2, the Split config&apos;s private core -- not the main connection), serverOverride empty, adapter DNS untouched. Conventional DNS (Windows Dnscache/svchost, not the routed app) is tunneled through the Split config to 1.1.1.1, so it never reaches your adapter resolver/AdGuard. Honest scope: this is global -- Direct/unlisted programs&apos; conventional DNS queries may also be tunneled while Split runs; their traffic itself stays direct/untouched.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split] DNS Proxy OFF (checkbox off): engine dns mode Direct, conventional DNS stays on your adapter/system resolver untouched.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split] DNS Proxy OFF this session (engine dns mode Direct): the Split server hostname could not be pinned (see WARNING above), so conventional DNS stays on your adapter resolver to avoid a bootstrap loop. Routed traffic + hostname rescue still apply.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>[Split] DNS Proxy OFF (engine dns mode Direct): no routed entry, so conventional DNS stays on your adapter resolver exactly as before (mod50).</source>
         <translation type="unfinished"></translation>
     </message>
 </context>

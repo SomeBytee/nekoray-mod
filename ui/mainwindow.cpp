@@ -2152,7 +2152,7 @@ QString MainWindow::splitSnapshotText() const {
         ds->appmode_row_meta, ds->appmode_catchall_enabled,
         ds->appmode_catchall_mode, name, protocol,
         appModeState == AppModeState::Running, ds->spmode_system_proxy,
-        ds->spmode_vpn);
+        ds->spmode_vpn, ds->appmode_dns_through_split); // mod62
 }
 
 QString MainWindow::settingsSnapshotJson() const {
@@ -2233,6 +2233,7 @@ QString MainWindow::settingsSnapshotJson() const {
     split["catchall_enabled"] = ds->appmode_catchall_enabled;
     split["catchall_mode"] = ds->appmode_catchall_mode;
     split["include_children"] = ds->appmode_include_children;
+    split["dns_through_split"] = ds->appmode_dns_through_split; // mod62
     split["bypass_lan"] = ds->appmode_bypass_lan;
     split["no_main_refresh_saved"] = ds->appmode_no_main_refresh;
     split["no_main_refresh_effective"] = ds->split_no_refresh_effective;

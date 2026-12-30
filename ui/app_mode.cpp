@@ -888,35 +888,55 @@ namespace {
         if (s->bootstrapPinFailed) engineOptions.dnsTunnelBootstrapOk = false;
         auto cfgJson = NekoRay::appmode::BuildProxiFyreConfigJson(params.relayBase > 0 ? params.relayBase : s->socksPort, params.captureApps.isEmpty() ? params.apps : params.captureApps,
                                                                    engineOptions, params.appDir, params.slotMap);
-        // mod54 honest DNS scope log (definitive, after the
-        // pin result is known): DNS Proxy is global because
-        // Dnscache (svchost) owns conventional DNS queries,
-        // not the routed app.
-        if (cfgJson.contains(QStringLiteral("dns"))) {
-            ui.log(QObject::tr("[Split] DNS Proxy ON: conventional DNS "
-                               "(Windows Dnscache/svchost, not the routed "
-                               "app) is tunneled through the Split config "
-                               "to 1.1.1.1 via the dedicated DNS rule, so "
-                               "it never reaches your adapter resolver/"
-                               "AdGuard. Honest scope: this is global -- "
-                               "Direct/unlisted programs' conventional "
-                               "DNS queries may also be tunneled while "
-                               "Split runs; their traffic itself stays "
-                               "direct/untouched."));
-        } else if (NekoRay::SplitDnsProxyNeeded(
-                       params.captureApps.isEmpty() ? params.apps
-                                                    : params.captureApps,
-                       engineOptions.domainRules)) {
-            ui.log(QObject::tr("[Split] DNS Proxy OFF this session: the "
-                               "Split server hostname could not be pinned "
-                               "(see WARNING above), so conventional DNS "
-                               "stays on your adapter resolver to avoid a "
-                               "bootstrap loop. Routed traffic + hostname "
-                               "rescue still apply."));
-        } else {
-            ui.log(QObject::tr("[Split] DNS Proxy OFF: no routed entry, "
-                               "so conventional DNS stays on your adapter "
-                               "resolver exactly as before (mod50)."));
+        // mod62 honest DNS scope log (definitive, after the
+        // pin result is known): GUI-shaped dns section --
+        // Proxy via the first routed real rule, empty
+        // serverOverride, adapter DNS untouched; or Direct.
+        {
+            const auto dnsObj = cfgJson.value(QStringLiteral("dns")).toObject();
+            const QString dnsMode = dnsObj.value(QStringLiteral("mode")).toString();
+            const QString dnsProxyId = dnsObj.value(QStringLiteral("proxyId")).toString();
+            QString dnsEndpoint;
+            for (const auto &v : cfgJson.value(QStringLiteral("proxies")).toArray()) {
+                const auto o = v.toObject();
+                if (o.value(QStringLiteral("id")).toString() == dnsProxyId)
+                    dnsEndpoint = o.value(QStringLiteral("socks5ProxyEndpoint")).toString();
+            }
+            const bool dnsNeeded = NekoRay::SplitDnsProxyNeeded(
+                params.captureApps.isEmpty() ? params.apps : params.captureApps,
+                engineOptions.domainRules);
+            if (dnsMode == QStringLiteral("Proxy")) {
+                ui.log(QObject::tr("[Split] DNS Proxy ON (checkbox on): engine dns "
+                                   "mode Proxy via rule %1 (endpoint %2, the Split "
+                                   "config's private core -- not the main "
+                                   "connection), serverOverride empty, adapter DNS "
+                                   "untouched. Conventional DNS (Windows "
+                                   "Dnscache/svchost, not the routed app) is "
+                                   "tunneled through the Split config to 1.1.1.1, "
+                                   "so it never reaches your adapter resolver/"
+                                   "AdGuard. Honest scope: this is global -- "
+                                   "Direct/unlisted programs' conventional DNS "
+                                   "queries may also be tunneled while Split "
+                                   "runs; their traffic itself stays "
+                                   "direct/untouched.")
+                           .arg(dnsProxyId, dnsEndpoint));
+            } else if (!engineOptions.dnsThroughSplit) {
+                ui.log(QObject::tr("[Split] DNS Proxy OFF (checkbox off): engine "
+                                   "dns mode Direct, conventional DNS stays on "
+                                   "your adapter/system resolver untouched."));
+            } else if (dnsNeeded) {
+                ui.log(QObject::tr("[Split] DNS Proxy OFF this session (engine "
+                                   "dns mode Direct): the Split server hostname "
+                                   "could not be pinned (see WARNING above), so "
+                                   "conventional DNS stays on your adapter "
+                                   "resolver to avoid a bootstrap loop. Routed "
+                                   "traffic + hostname rescue still apply."));
+            } else {
+                ui.log(QObject::tr("[Split] DNS Proxy OFF (engine dns mode "
+                                   "Direct): no routed entry, so conventional "
+                                   "DNS stays on your adapter resolver exactly "
+                                   "as before (mod50)."));
+            }
         }
         QString writeError;
         if (!NekoRay::appmode::win::WriteFileAtomically(
@@ -1623,16 +1643,20 @@ namespace {
                 return false;
             };
             if (catchAllOn(params) != catchAllOn(newParams)) captureGrows = true;
-            {   // mod54: any routed entry toggles engine DNS
-                // Proxy mode; a change of that boolean (entry
-                // mode/enabled, Everything mode, or a routed
-                // domain rule appearing/disappearing) must
-                // restart the engine so the dns section +
-                // dedicated DNS rule appear/disappear with it.
-                if (NekoRay::SplitDnsProxyNeeded(
-                        params.apps, params.options.domainRules) !=
-                    NekoRay::SplitDnsProxyNeeded(
-                        newParams.apps, newParams.options.domainRules))
+            {   // mod62: engine DNS selection (checkbox +
+                // first routed real rule) is baked into
+                // app-config.json; any change -- checkbox
+                // toggle, first routed entry going
+                // Direct/disabled/removed, a Direct entry
+                // ahead of it gaining a routed domain rule,
+                // Everything mode, ... -- must restart the
+                // engine, or dns.proxyId would keep pointing
+                // at a slot whose port-53 rule no longer
+                // routes to dns-out.
+                if (NekoRay::appmode::SplitDnsProxySelectionKey(
+                        params.apps, params.options, params.slotMap) !=
+                    NekoRay::appmode::SplitDnsProxySelectionKey(
+                        newParams.apps, newParams.options, newParams.slotMap))
                     captureGrows = true;
             }
             if (catchAllOn(params) || catchAllOn(newParams)) {
@@ -1688,6 +1712,7 @@ namespace {
         // it, never loop through an unpinned server), so
         // restart the engine exactly like a capture change.
         if (gen->bootstrapPinFailed != s->bootstrapPinFailed &&
+            newParams.options.dnsThroughSplit &&
             NekoRay::SplitDnsProxyNeeded(newParams.apps,
                                          newParams.options.domainRules))
             captureGrows = true;
@@ -1751,83 +1776,34 @@ namespace {
         return ReloadResult::Ok;
     }
 
-    // mod55 stronger DNS: adapter DNS -> local listener.
-    // Order is the safety: pin already resolved in
-    // BuildPrivateProfileConfig (bootstrapPinFailed known),
-    // private core + engine running, listener bound,
-    // self-test through dns-out answered, only then the
-    // adapter snapshot/switch. Any failure leaves adapter
-    // DNS untouched (ProxiFyre DNS Proxy fallback) and
-    // logs loudly; Split itself keeps running.
+    // mod62: adapter DNS switch DISABLED. The working
+    // ProxiFyre GUI setup (dns mode Proxy, real rule
+    // selected, empty serverOverride) leaves adapter DNS
+    // completely untouched, and mod62 replicates it
+    // exactly; the mod55 switch to a local listener was
+    // an extra the GUI setup does not have. Checkbox ON:
+    // engine DNS Proxy does the work. Checkbox OFF: dns
+    // Direct, adapter DNS is the resolver. Either way
+    // nothing here may touch adapter DNS. The
+    // Ensure/Release machinery below stays (Release still
+    // restores if a previous build left it applied in
+    // this session; crash recovery at program start
+    // restores a persisted snapshot), but Desired is
+    // always false.
     bool DesiredAdapterDns(const StartParams &params, bool pinFailed) {
-        return !pinFailed &&
-               NekoRay::SplitDnsProxyNeeded(params.apps,
-                                            params.options.domainRules);
+        Q_UNUSED(params);
+        Q_UNUSED(pinFailed);
+        return false;
     }
     void EnsureAdapterDns(const InstancePtr &s, const SessionPtr &cycle,
                           const StartParams &params, const UiCallbacks &ui) {
-        if (cycle->adapterDnsApplied) return;
-        if (!DesiredAdapterDns(params, s->bootstrapPinFailed)) {
-            if (s->bootstrapPinFailed &&
-                NekoRay::SplitDnsProxyNeeded(params.apps,
-                                             params.options.domainRules))
-                ui.log(QObject::tr("[Split] DNS adapter switch OFF this "
-                                   "session: server hostname could not be "
-                                   "pinned first, so switching adapter DNS "
-                                   "could bootstrap-loop. Adapter DNS "
-                                   "untouched."));
-            return;
-        }
-        QElapsedTimer adapterTimer;
-        adapterTimer.start();
-        const int socksPort = params.relayBase > 0 ? params.relayBase
-                                                   : s->socksPort;
-        auto listener =
-            std::make_shared<NekoRay::splitdns::LocalDnsListener>();
-        QString error;
-        bool v6Ok = false;
-        if (!listener->start(socksPort, &error, &v6Ok)) {
-            ui.log(QObject::tr("[Split] DNS WARNING: local DNS listener "
-                               "failed (%1); adapter DNS NOT switched, "
-                               "ProxiFyre DNS Proxy remains fallback.")
-                       .arg(error));
-            return;
-        }
-        ApplyTiming(QStringLiteral("adapter-dns listener-bind"),
-                    adapterTimer.elapsed());
-        QString detail;
-        QElapsedTimer selfTestTimer;
-        selfTestTimer.start();
-        const bool selfTestOk =
-            NekoRay::splitdns::SelfTest(socksPort, &detail);
-        ApplyTiming(QStringLiteral("adapter-dns self-test"),
-                    selfTestTimer.elapsed());
-        if (!selfTestOk) {
-            ui.log(QObject::tr("[Split] DNS WARNING: local DNS self-test "
-                               "failed (%1); adapter DNS NOT switched "
-                               "(no dead DNS), ProxiFyre DNS Proxy "
-                               "remains fallback.")
-                       .arg(detail));
-            listener->stop();
-            return;
-        }
-        ui.log(QObject::tr("[Split] DNS local listener ready on "
-                           "127.0.0.1:53%1, self-test OK (%2). "
-                           "Switching adapter DNS now (original "
-                           "snapshotted first, restored on Stop)...")
-                   .arg(v6Ok ? QStringLiteral(" + ::1:53") : QString(), detail));
-        cycle->dnsListener = listener;
-        if (!NekoRay::splitdns::ApplyAdapterDns(v6Ok, &error)) {
-            // ApplyAdapterDns already logged the fallback.
-            listener->stop();
-            cycle->dnsListener.reset();
-            return;
-        }
-        cycle->adapterDnsApplied = true;
-        ApplyTiming(QStringLiteral("adapter-dns ensure TOTAL"),
-                    adapterTimer.elapsed());
-        // No extra ipconfig flush: the elevated apply script
-        // already flushed after the switch (mod55 fast Apply).
+        // mod62: never switch adapter DNS (see
+        // DesiredAdapterDns). Kept as a call-site no-op so
+        // Start/live-Apply flow is otherwise unchanged.
+        Q_UNUSED(s);
+        Q_UNUSED(cycle);
+        Q_UNUSED(params);
+        Q_UNUSED(ui);
     }
     void ReleaseAdapterDns(const SessionPtr &cycle, const UiCallbacks &ui,
                            const QString &why) {
@@ -1952,8 +1928,8 @@ namespace {
         auto step = LaunchEngine(s, cycle, params, ui, &err);
         if (step == StepResult::Cancelled) { finish(FinalKind::CleanStop); return; }
         if (step == StepResult::Failed) { fail(err); return; }
-        // mod55: pin done (generation build), engine live;
-        // now listener + self-test + adapter DNS switch.
+        // mod62: adapter DNS untouched (Ensure is a no-op;
+        // engine DNS Proxy / Direct already decided).
         EnsureAdapterDns(s, cycle, params, ui);
         cycle->reachedRunning.store(true);
         cycle->statsTimer.restart();
@@ -2020,8 +1996,9 @@ namespace {
                     auto reload = ReloadPrivateForConfigChange(
                         s, cycle, params, reloadParams, ui, &reloadErr);
                     if (reload == ReloadResult::Ok) {
-                        // mod55: live edit may flip routed-ness
-                        // or pin state; adapter DNS follows.
+                        // mod62: adapter DNS never switches;
+                        // Release only cleans a previous
+                        // build's in-session application.
                         if (DesiredAdapterDns(params, s->bootstrapPinFailed))
                             EnsureAdapterDns(s, cycle, params, ui);
                         else
@@ -2369,10 +2346,10 @@ namespace {
         params->ent = ent;
         params->apps = apps;
         params->options.includeChildren = NekoRay::dataStore->appmode_include_children;
-        // mod31: dataStore->appmode_dns_proxy is a legacy stored
-        // value and is deliberately not read -- Split never
-        // captures DNS (see main/AppMode.hpp). The stored value
-        // stays in the config file, harmless.
+        // mod62: DNS checkbox (new key, default ON). The
+        // legacy appmode_dns_proxy value stays unread.
+        params->options.dnsThroughSplit =
+            NekoRay::dataStore->appmode_dns_through_split;
         params->options.bypassLan = NekoRay::dataStore->appmode_bypass_lan;
         // mod44/49: effective rules (legacy group cap folded
         // into rules by migration, global scope normalized);
@@ -2396,14 +2373,16 @@ namespace {
     }
 
     QString SplitConfigKey(const StartParams &params) {
-        // mod31: no DNS digit (option removed/ignored); LAN
-        // digit stays because it changes the private config.
-        return QStringLiteral("%1|%2|%3%4|%5")
+        // mod62: DNS checkbox digit included -- toggling it
+        // alone is a real pending change (engine dns mode
+        // flips on Apply), never a no-op.
+        return QStringLiteral("%1|%2|%3%4|%5|%6")
             .arg(params.ent != nullptr ? params.ent->id : -1919)
             .arg(NekoRay::SerializeAppRoutingEntries(params.apps))
             .arg(NekoRay::SerializeSplitDomainRules(params.options.domainRules))
             .arg(params.options.includeChildren ? 1 : 0)
-            .arg(params.options.bypassLan ? 1 : 0);
+            .arg(params.options.bypassLan ? 1 : 0)
+            .arg(params.options.dnsThroughSplit ? 1 : 0);
     }
 
     // Zeroed stats rows for the enabled snapshot, not running:
@@ -2470,19 +2449,26 @@ bool MainWindow::startAppMode(QString *errorOut) {
                       .arg(params.noRefresh
                                ? tr("; no-refresh: main connection will not be reloaded")
                                : QString()));
-    if (NekoRay::SplitDnsProxyNeeded(params.apps,
-                                     params.options.domainRules)) {
-        show_log_impl(tr("[Split] DNS Proxy will tunnel conventional DNS "
-                         "(Windows Dnscache/svchost owns those queries, not "
-                         "the routed app) through the Split config, so it "
-                         "never reaches your adapter resolver/AdGuard. "
-                         "Global scope: Direct/unlisted conventional DNS "
-                         "queries may also be tunneled; their traffic "
-                         "stays direct/untouched."));
+    if (!params.options.dnsThroughSplit) {
+        show_log_impl(tr("[Split] DNS Proxy off (checkbox off): engine dns "
+                         "mode Direct, conventional DNS stays on your "
+                         "adapter/system resolver untouched."));
+    } else if (NekoRay::SplitDnsProxyNeeded(params.apps,
+                                            params.options.domainRules)) {
+        show_log_impl(tr("[Split] DNS Proxy on (checkbox on): engine dns "
+                         "mode Proxy via the first routed rule, empty "
+                         "serverOverride, adapter DNS untouched; "
+                         "conventional DNS (Windows Dnscache/svchost owns "
+                         "those queries, not the routed app) tunnels "
+                         "through the Split config, so it never reaches "
+                         "your adapter resolver/AdGuard. Global scope: "
+                         "Direct/unlisted conventional DNS queries may "
+                         "also be tunneled; their traffic stays "
+                         "direct/untouched."));
     } else {
         show_log_impl(tr("[Split] DNS Proxy off: no routed entry, so "
-                         "conventional DNS stays on your adapter DNS "
-                         "untouched (mod50)."));
+                         "engine dns mode Direct and conventional DNS "
+                         "stays on your adapter DNS untouched (mod50)."));
     }
 
     int exclusionCount = 0;
@@ -2624,6 +2610,7 @@ void MainWindow::snapshotAppliedSplitSettings() {
     appModeAppliedProfileSetting = ds->appmode_profile_id;
     appModeAppliedChildren = ds->appmode_include_children;
     appModeAppliedBypassLan = ds->appmode_bypass_lan;
+    appModeAppliedDnsThroughSplit = ds->appmode_dns_through_split; // mod62
     appModeAppliedCatchAllEnabled = ds->appmode_catchall_enabled;
     appModeAppliedCatchAllMode = ds->appmode_catchall_mode;
 }
@@ -2636,6 +2623,7 @@ void MainWindow::restoreAppliedSplitSettings() {
     ds->appmode_profile_id = appModeAppliedProfileSetting;
     ds->appmode_include_children = appModeAppliedChildren;
     ds->appmode_bypass_lan = appModeAppliedBypassLan;
+    ds->appmode_dns_through_split = appModeAppliedDnsThroughSplit; // mod62
     ds->appmode_catchall_enabled = appModeAppliedCatchAllEnabled;
     ds->appmode_catchall_mode = appModeAppliedCatchAllMode;
     ds->Save();

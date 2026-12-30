@@ -180,7 +180,12 @@ namespace NekoRay {
         QString appmode_catchall_mode = "full"; // mod51 full|tcp|udp|direct
         // mod16 ProxiFyre options (all default on).
         bool appmode_include_children = true;
-        bool appmode_dns_proxy = true;
+        bool appmode_dns_proxy = true; // legacy, ignored since mod31
+        // mod62: "DNS through Split config (ProxiFyre DNS
+        // Proxy)" checkbox. NEW key (not the legacy one
+        // above, which some configs migrated off), so the
+        // default is truly ON for everyone.
+        bool appmode_dns_through_split = true;
         bool appmode_bypass_lan = true;
         // mod22: no-refresh Split option (default off = mod18-21
         // behavior exactly: main/sidecar reload on Split

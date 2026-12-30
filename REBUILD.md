@@ -1868,3 +1868,64 @@ SplitFakeIp/fake-IP/SNI-rescue, PowerShell snapshot
 remains, version/README/admin). GUI cross-compile;
 not tested on real Windows. Latest/stable/perfect =
 mod53 (only perfect build); mod61 PRE-RELEASE, mod60 BUG.
+
+## 63. mod62 (PRE-RELEASE): Split DNS = ProxiFyre GUI shape + checkbox
+
+Based on mod61 (Latest/stable, sole perfect build). Audit of
+mod61 vs the user's working standalone ProxiFyre GUI setup:
+mod61 emitted dns mode Proxy but proxyId was a synthetic
+fake-app rule (`nekoray-split-dns`, appNames matching no real
+program), endpoint was the relay base port, serverOverride
+was `1.1.1.1`, and the mod55 adapter-DNS switch additionally
+rewrote adapter DNS to a local listener. The GUI setup that
+works: mode Proxy, a REAL proxy rule selected
+(127.0.0.1:25000 = main connection), serverOverride EMPTY,
+adapter DNS untouched.
+
+mod62 replicates that shape in Split, with one deliberate
+difference: the selected real rule is the FIRST routed
+entry's rule, whose endpoint is that entry's private relay
+port (Split config private core slot -> port-53 -> dns-out,
+resolver 1.1.1.1), not the main connection's SOCKS -- Split
+DNS must follow the Split config when it differs from main
+or main is off.
+
+1. `main/AppMode.hpp`: `ProxiFyreOptions.dnsThroughSplit`
+   (default true); `SplitDnsProxySelectedRuleId` (first
+   DNS-routed real entry in list order, Everything =
+   `nekoray-split-catchall`, empty = none) and
+   `SplitDnsProxySelectionKey` for live-Apply change
+   detection. `BuildProxiFyreConfigJson` always emits a
+   GUI-shaped dns section when a proxy rule exists:
+   Proxy + selected rule + `serverOverride: null` when
+   checkbox on + routed entry + pin ok; Direct otherwise
+   (checkbox off / no routed entry / pin failed), still
+   referencing an existing rule. Synthetic DNS rule,
+   relay-base endpoint and 1.1.1.1 override removed;
+   `DnsProxyServerOverride()` now returns empty.
+2. Checkbox "DNS through Split config (ProxiFyre DNS
+   Proxy)" in the Split panel (replaces the mod54 note
+   label, panel stays compact), default ON, persisted as
+   NEW key `appmode_dns_through_split` (legacy
+   `appmode_dns_proxy` untouched/unread, so default ON is
+   true even where the legacy value migrated off), staged
+   Apply/Discard (dirty + pending text + both Discard
+   paths + applied snapshot/restore + SplitConfigKey
+   digit, so toggling alone is never a no-op).
+3. `ui/app_mode.cpp`: params/snapshot/restore/start+engine
+   logs carry the checkbox; live Apply restarts the engine
+   whenever the DNS selection key changes (checkbox toggle
+   or first-routed-rule change), pin-flip restart only when
+   checkbox on. Adapter-DNS switch DISABLED
+   (`DesiredAdapterDns` always false, `EnsureAdapterDns`
+   no-op; Release/crash-recovery restore kept) -- adapter
+   DNS untouched in both checkbox states, as in the GUI
+   setup.
+4. `main/AppLog.hpp` Split snapshot + settings snapshot
+   record the checkbox/DNS decision; help text updated.
+   `main/AppUpdate.hpp`: perfect build = mod61 only,
+   BUG += mod59/mod60.
+
+Harness: `test/mod62_harness.cpp`. GUI cross-compile;
+not tested on real Windows. Latest/stable/perfect =
+mod61 (only perfect build); mod62 PRE-RELEASE.

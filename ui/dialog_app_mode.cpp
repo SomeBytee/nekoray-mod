@@ -103,20 +103,26 @@ void ShowSplitConnectionHelp(QWidget *parent) {
             "through your config, TCP direct on your own internet.</li>"
             "<li><b>Neither ticked — direct/excluded</b>: the entry "
             "stays in the list but nothing of it is captured.</li>"
-            "<li>Routed apps never resolve through your adapter "
-            "DNS: conventional DNS itself is tunneled through "
-            "the Split config whenever any routed entry exists "
-            "(Windows Dnscache/svchost sends those queries, "
-            "not the app, so per-app capture alone could never "
-            "see them), and hostnames are also read from "
-            "connections (TLS SNI / HTTP Host / QUIC) and "
-            "re-resolved through the Split config. Nothing "
-            "reaches your adapter resolver/AdGuard with your "
-            "real IP. Honest scope: DNS tunneling is global, "
-            "so Direct/unlisted programs' conventional DNS "
-            "queries may also be tunneled while Split runs; "
-            "their traffic itself stays direct/untouched, and "
-            "with no routed entry DNS is untouched (mod50).</li>"
+            "<li>With <b>DNS through Split config (ProxiFyre DNS "
+            "Proxy)</b> ticked (default), routed apps never resolve "
+            "through your adapter DNS: conventional DNS itself is "
+            "tunneled through the Split config whenever any routed "
+            "entry exists (Windows Dnscache/svchost sends those "
+            "queries, not the app, so per-app capture alone could "
+            "never see them), exactly like the ProxiFyre GUI setup "
+            "(dns mode Proxy, first routed rule selected, server "
+            "override empty) and your adapter DNS is left completely "
+            "untouched. Hostnames are also read from connections "
+            "(TLS SNI / HTTP Host / QUIC) and re-resolved through "
+            "the Split config. Nothing reaches your adapter "
+            "resolver/AdGuard with your real IP. Honest scope: DNS "
+            "tunneling is global, so Direct/unlisted programs' "
+            "conventional DNS queries may also be tunneled while "
+            "Split runs; their traffic itself stays "
+            "direct/untouched, and with no routed entry DNS is "
+            "untouched. Untick the checkbox and conventional DNS "
+            "stays on your adapter/system resolver (dns mode "
+            "Direct).</li>"
             "</ul>"
             "<p><b>What happens</b></p>"
             "<ul>"
@@ -132,16 +138,22 @@ void ShowSplitConnectionHelp(QWidget *parent) {
             "adapter DNS gave a filtered/poisoned answer "
             "(127.0.0.1, private, CDN/avatar domains included). "
             "Conventional DNS itself is tunneled via the "
-            "engine DNS Proxy whenever any routed entry "
-            "exists (Full, TCP-only or UDP-only; Everything "
-            "on or off), because Windows Dnscache (svchost) "
-            "sends those queries, not the routed app — "
-            "per-app capture alone let them escape to your "
-            "adapter resolver/AdGuard, whose poisoned answer "
-            "broke e.g. Twitch icons. So AdGuard/adapter sees "
-            "no conventional query and no real IP while Split "
-            "runs, and the Windows DNS cache is flushed on "
-            "Start so stale poisoned answers are dropped. "
+            "engine DNS Proxy while <b>DNS through Split config "
+            "(ProxiFyre DNS Proxy)</b> is ticked (default) and "
+            "any routed entry exists (Full, TCP-only or "
+            "UDP-only; Everything on or off) -- dns mode Proxy, "
+            "first routed rule selected, server override empty, "
+            "adapter DNS untouched, exactly like the ProxiFyre "
+            "GUI setup -- because Windows Dnscache (svchost) "
+            "sends those queries, not the routed app: per-app "
+            "capture alone let them escape to your adapter "
+            "resolver/AdGuard, whose poisoned answer broke e.g. "
+            "Twitch icons. So AdGuard/adapter sees no "
+            "conventional query and no real IP while Split runs, "
+            "and the Windows DNS cache is flushed on Start so "
+            "stale poisoned answers are dropped. Unticked, dns "
+            "mode is Direct and conventional DNS uses your "
+            "adapter/system resolver. "
             "Honest scope: engine DNS policy is global and "
             "Dnscache queries cannot be attributed per app, "
             "so Direct/unlisted programs' conventional DNS "
@@ -423,35 +435,40 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
         tr("Programs launched by a selected app (helpers, updaters, game "
            "launchers' children) use the same config, even from other folders."));
     vbox->addWidget(includeChildrenCheck);
-    // mod31: the old "Route DNS through tunnel" checkbox is
-    // gone. The stored appmode_dns_proxy value is neither
-    // read nor written, so old settings files load
-    // unchanged. mod54 honest note instead: DNS Proxy runs
-    // whenever any routed entry exists, because Dnscache
-    // (svchost), not the routed app, sends conventional DNS.
-    auto *dnsNote = new QLabel(
-        tr("DNS: whenever any routed entry exists, conventional DNS "
-           "(Windows Dnscache/svchost) is tunneled through the Split "
-           "config, so AdGuard/adapter sees no query. Global scope: "
-           "Direct/unlisted DNS queries may also be tunneled; their "
-           "traffic stays direct. No routed entry: DNS untouched."),
-        this);
-    dnsNote->setWordWrap(true);
-    dnsNote->setToolTip(
-        tr("Windows resolves names centrally via Dnscache (svchost.exe), "
-           "not per app, so per-app capture alone let routed apps' DNS "
-           "escape to your adapter resolver (e.g. AdGuard) and a "
-           "poisoned answer broke sites before any connection existed. "
-           "Split therefore tunnels conventional DNS itself (engine DNS "
-           "Proxy, dedicated DNS rule to the private core's dns-out "
-           "through the pinned Split config, resolver 1.1.1.1) whenever "
-           "any routed entry exists, and flushes the Windows DNS cache "
-           "on Start. Because Dnscache queries cannot be attributed per "
-           "app, Direct/unlisted programs' conventional DNS queries may "
-           "also be tunneled while Split runs; their traffic itself "
-           "stays direct/untouched. A routed app's hostname is also "
-           "re-resolved through the Split config (SNI/Host/QUIC)."));
-    vbox->addWidget(dnsNote);
+    // mod62: DNS checkbox, replacing the mod54 note label
+    // (panel stays compact). Default ON, persisted as
+    // appmode_dns_through_split, staged like every other
+    // Split edit (pending until Apply; Discard reverts).
+    // ON replicates the working ProxiFyre GUI setup:
+    // dns mode Proxy, first routed real rule selected,
+    // serverOverride empty, adapter DNS untouched.
+    // OFF = dns mode Direct.
+    dnsThroughSplitCheck = new QCheckBox(
+        tr("DNS through Split config (ProxiFyre DNS Proxy)"), this);
+    dnsThroughSplitCheck->setChecked(
+        NekoRay::dataStore->appmode_dns_through_split);
+    dnsThroughSplitCheck->setToolTip(
+        tr("ON (default): whenever any routed entry exists, conventional "
+           "DNS is tunneled through the Split config exactly like the "
+           "ProxiFyre GUI setup -- engine dns mode Proxy, the first "
+           "routed rule selected, server override empty, and your "
+           "adapter DNS is left completely untouched. Windows resolves "
+           "names centrally via Dnscache (svchost.exe), not per app, so "
+           "per-app capture alone let routed apps' DNS escape to your "
+           "adapter resolver (e.g. AdGuard) and a poisoned answer broke "
+           "sites before any connection existed. Because Dnscache "
+           "queries cannot be attributed per app, Direct/unlisted "
+           "programs' conventional DNS queries may also be tunneled "
+           "while Split runs; their traffic itself stays "
+           "direct/untouched. No routed entry: DNS untouched.\n"
+           "OFF: engine dns mode Direct -- conventional DNS stays on "
+           "your adapter/system resolver exactly as without Split "
+           "(routed hostnames are still re-resolved through the Split "
+           "config from the connection itself).\n"
+           "Changing this while Split runs is a pending change: click "
+           "Apply to apply it live (the engine restarts briefly), or "
+           "Discard to revert."));
+    vbox->addWidget(dnsThroughSplitCheck);
     bypassLanCheck = new QCheckBox(
         tr("Keep LAN destinations direct"), this);
     bypassLanCheck->setChecked(NekoRay::dataStore->appmode_bypass_lan);
@@ -706,11 +723,12 @@ DialogAppMode::DialogAppMode(MainWindow *mw_, QWidget *parent) : QDialog(parent)
         mw->logSplitSnapshot("Split Discard");
         fillProfiles(); fillApps();
         includeChildrenCheck->setChecked(NekoRay::dataStore->appmode_include_children);
+        dnsThroughSplitCheck->setChecked(NekoRay::dataStore->appmode_dns_through_split);
         bypassLanCheck->setChecked(NekoRay::dataStore->appmode_bypass_lan);
         hintLabel->setText(tr("Pending changes discarded."));
         refreshStatus();
     });
-    for (auto *check: {includeChildrenCheck, bypassLanCheck}) {
+    for (auto *check: {includeChildrenCheck, dnsThroughSplitCheck, bypassLanCheck}) {
         connect(check, &QCheckBox::toggled, this, [this](bool) {
             saveSettings();
             refreshStatus();
@@ -1577,6 +1595,8 @@ void DialogAppMode::openDomainManager(const QString &scope, const QString &title
                 fillApps();
                 includeChildrenCheck->setChecked(
                     NekoRay::dataStore->appmode_include_children);
+                dnsThroughSplitCheck->setChecked(
+                    NekoRay::dataStore->appmode_dns_through_split);
                 bypassLanCheck->setChecked(NekoRay::dataStore->appmode_bypass_lan);
                 fill();
                 hint->setText(tr("Pending changes discarded."));
@@ -1758,8 +1778,11 @@ void DialogAppMode::saveSettings() {
     }
     if (includeChildrenCheck != nullptr)
         NekoRay::dataStore->appmode_include_children = includeChildrenCheck->isChecked();
-    // mod31: appmode_dns_proxy is legacy and intentionally not
-    // written here, so the stored value survives untouched.
+    // mod62: DNS checkbox persisted (legacy appmode_dns_proxy
+    // still intentionally untouched).
+    if (dnsThroughSplitCheck != nullptr)
+        NekoRay::dataStore->appmode_dns_through_split =
+            dnsThroughSplitCheck->isChecked();
     if (bypassLanCheck != nullptr)
         NekoRay::dataStore->appmode_bypass_lan = bypassLanCheck->isChecked();
     if (noMainRefreshCheck != nullptr)
@@ -1823,6 +1846,7 @@ bool DialogAppMode::splitSettingsDirty() const {
                canonGroups(mw->appModeAppliedGroups) ||
            ds->appmode_profile_id != mw->appModeAppliedProfileSetting ||
            ds->appmode_include_children != mw->appModeAppliedChildren ||
+           ds->appmode_dns_through_split != mw->appModeAppliedDnsThroughSplit ||
            ds->appmode_bypass_lan != mw->appModeAppliedBypassLan;
 }
 // mod46: human pending-change list vs applied snapshot.
@@ -1905,6 +1929,11 @@ QStringList DialogAppMode::pendingChanges() const {
     }
     if (ds->appmode_include_children != mw->appModeAppliedChildren)
         out << tr("child processes %1").arg(ds->appmode_include_children ? tr("on") : tr("off"));
+    if (ds->appmode_dns_through_split != mw->appModeAppliedDnsThroughSplit)
+        out << tr("DNS through Split config (ProxiFyre DNS Proxy) %1")
+                   .arg(ds->appmode_dns_through_split
+                            ? tr("ON (dns mode Proxy, adapter DNS untouched)")
+                            : tr("OFF (dns mode Direct)"));
     if (ds->appmode_bypass_lan != mw->appModeAppliedBypassLan)
         out << tr("LAN direct %1").arg(ds->appmode_bypass_lan ? tr("on") : tr("off"));
     return out;

@@ -204,9 +204,10 @@ namespace NekoRay::appupdate {
     }
     inline bool IsBugVersion(const QString &tag) {
         const int n = ModNumberOf(tag);
-        return (n >= 10 && n <= 16) || n == 23 || (n >= 26 && n <= 28) || n == 38 || n == 39 || n == 40; // mod41
+        return (n >= 10 && n <= 16) || n == 23 || (n >= 26 && n <= 28) || n == 38 || n == 39 || n == 40 || n == 59 || n == 60; // mod62: +59/60
     }
-    inline bool IsPerfectBuild(const QString &tag) { return ModNumberOf(tag) == 42 || ModNumberOf(tag) == 37 || ModNumberOf(tag) == 18; } // mod41: mod37 perfect
+    // mod62: mod61 is Latest/stable and the sole perfect build.
+    inline bool IsPerfectBuild(const QString &tag) { return ModNumberOf(tag) == 61; }
     inline bool IsCurrentVersion(const QString &tag, const QString &current) {
         return CompareVersions(tag, current) == 0;
     }

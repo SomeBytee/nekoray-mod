@@ -217,7 +217,8 @@ namespace NekoRay::applog {
         const QString &groupsStored, const QString &rowMetaStored,
         bool catchAllEnabled, const QString &catchAllMode,
         const QString &configName, const QString &configProtocol,
-        bool splitRunning, bool systemProxy, bool vpn) {
+        bool splitRunning, bool systemProxy, bool vpn,
+        bool dnsThroughSplit = true) { // mod62 checkbox
         const auto apps = ParseAppRoutingEntries(appsStored);
         const auto groups = ParseSplitDomainGroups(groupsStored);
         const auto rules = ParseSplitDomainRules(rulesStored);
@@ -237,19 +238,31 @@ namespace NekoRay::applog {
                      .arg(splitRunning ? QStringLiteral("RUNNING") : QStringLiteral("stopped"),
                           systemProxy ? QStringLiteral("on") : QStringLiteral("off"),
                           vpn ? QStringLiteral("on") : QStringLiteral("off"));
-        const bool dnsTunnel = SplitDnsProxyNeeded(withCatchAll, effective);
+        const bool dnsNeeded = SplitDnsProxyNeeded(withCatchAll, effective);
+        const bool dnsTunnel = dnsThroughSplit && dnsNeeded;
         lines << QStringLiteral("DNS decision: %1")
-                     .arg(dnsTunnel
-                              ? QStringLiteral("conventional DNS tunneled through the Split config "
-                                               "(engine DNS Proxy -> dns-out, resolver 1.1.1.1; "
-                                               "Dnscache queries are global, Direct/unlisted DNS may "
-                                               "also tunnel, their traffic stays direct). Routed "
-                                               "hostnames re-resolve through the tunnel; Direct "
+                     .arg(!dnsThroughSplit
+                              ? QStringLiteral("checkbox OFF: engine dns mode Direct, "
+                                               "conventional DNS stays on adapter/system "
+                                               "DNS untouched. Routed hostnames re-resolve "
+                                               "through the tunnel; Direct decisions use "
+                                               "adapter/system DNS.")
+                          : dnsTunnel
+                              ? QStringLiteral("checkbox ON: engine dns mode Proxy via the "
+                                               "first routed real rule, empty serverOverride, "
+                                               "adapter DNS untouched; conventional DNS "
+                                               "tunneled through the Split config (dns-out, "
+                                               "resolver 1.1.1.1; Dnscache queries are global, "
+                                               "Direct/unlisted DNS may also tunnel, their "
+                                               "traffic stays direct). Routed hostnames "
+                                               "re-resolve through the tunnel; Direct "
                                                "decisions use adapter/system DNS.")
-                              : QStringLiteral("no routed entry: conventional DNS stays on "
+                              : QStringLiteral("checkbox ON but no routed entry: engine dns "
+                                               "mode Direct, conventional DNS stays on "
                                                "adapter/system DNS untouched. Routed domain "
-                                               "hostnames (if any) re-resolve through the tunnel; "
-                                               "Direct decisions use adapter/system DNS."));
+                                               "hostnames (if any) re-resolve through the "
+                                               "tunnel; Direct decisions use adapter/system "
+                                               "DNS."));
 
         // Rows in panel order: saved order first, then
         // unordered apps, then groups; Everything last.
